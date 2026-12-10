@@ -1,0 +1,46 @@
+{
+  "name": "agent-braid",
+  "version": "0.1.0",
+  "description": "Weave rules, skills, MCP servers, hooks, subagents, and cross-agent handoff memory across Antigravity, Claude, Codex, Cursor, Windsurf, Copilot, Gemini CLI, and OpenCode from one canonical .agents/ source.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "braid": "./bin/braid.mjs",
+    "agent-braid": "./bin/braid.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test test/unit/*.test.mjs test/integration/*.test.mjs",
+    "test:unit": "node --test test/unit/*.test.mjs",
+    "test:integration": "node --test test/integration/*.test.mjs",
+    "pack:check": "npm pack --dry-run"
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "mcp",
+    "skills",
+    "antigravity",
+    "claude-code",
+    "claude-desktop",
+    "codex",
+    "cursor",
+    "windsurf",
+    "copilot",
+    "gemini-cli",
+    "opencode",
+    "agents-md"
+  ]
+}
