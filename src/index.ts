@@ -1,0 +1,10 @@
+export { ALL_ADAPTERS, ADAPTER_MAP, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from './adapters/index.js';
+export { parseCliArgs, runCli } from './cli.js';
+export { runDetect } from './commands/detect.js';
+export { runDoctor } from './commands/doctor.js';
+export { runHandoff } from './commands/handoff.js';
+export { runInit } from './commands/init.js';
+export { runSync } from './commands/sync.js';
+export { detectInstalledClients } from './core/detect.js';
+export { getClientPaths, resolveClaudeDesktopConfig } from './core/paths.js';
+export * from './types.js';

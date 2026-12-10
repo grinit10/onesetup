@@ -4,28 +4,41 @@
   "description": "Weave rules, skills, MCP servers, hooks, subagents, and cross-agent handoff memory across Antigravity, Claude, Codex, Cursor, Windsurf, Copilot, Gemini CLI, and OpenCode from one canonical .agents/ source.",
   "type": "module",
   "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": {
-    "braid": "./bin/braid.mjs",
-    "agent-braid": "./bin/braid.mjs"
+    "braid": "./dist/bin/braid.js",
+    "agent-braid": "./dist/bin/braid.js"
   },
   "exports": {
-    ".": "./src/index.mjs"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
   "engines": {
     "node": ">=20.0.0"
   },
   "files": [
-    "bin",
-    "src",
+    "dist",
+    "templates",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node --test test/unit/*.test.mjs test/integration/*.test.mjs",
-    "test:unit": "node --test test/unit/*.test.mjs",
-    "test:integration": "node --test test/integration/*.test.mjs",
-    "pack:check": "npm pack --dry-run"
+    "clean": "node -e \"import('node:fs').then((fs)=>{fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.test-build',{recursive:true,force:true});})\"",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/unit/*.test.js .test-build/test/integration/*.test.js",
+    "test:unit": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/unit/*.test.js",
+    "test:integration": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/integration/*.test.js",
+    "pack:check": "npm run build && npm pack --dry-run",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
   },
   "keywords": [
     "ai",
@@ -41,6 +54,7 @@
     "copilot",
     "gemini-cli",
     "opencode",
-    "agents-md"
+    "agents-md",
+    "typescript"
   ]
 }
