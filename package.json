@@ -34,7 +34,11 @@
     "test:unit": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/unit/*.test.js",
     "test:integration": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/integration/*.test.js",
     "pack:check": "npm run build && npm pack --dry-run",
-    "prepublishOnly": "npm run typecheck && npm test"
+    "prepublishOnly": "npm run typecheck && npm test",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop:dev": "npm run build && npm --prefix desktop run dev",
+    "desktop:build": "npm run build && npm --prefix desktop run build",
+    "desktop:test": "npm run build && npm --prefix desktop test"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

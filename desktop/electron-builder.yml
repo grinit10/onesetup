@@ -1,0 +1,27 @@
+appId: dev.agentbraid.desktop
+productName: Braid
+directories:
+  output: release
+files:
+  - dist-electron/**/*
+  - dist-renderer/**/*
+  - package.json
+  - node_modules/agent-braid/dist/**/*
+  - node_modules/agent-braid/templates/**/*
+  - node_modules/agent-braid/package.json
+asarUnpack:
+  - node_modules/agent-braid/templates/**/*
+win:
+  target:
+    - nsis
+    - portable
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+linux:
+  category: Development
+  target:
+    - AppImage
+    - deb

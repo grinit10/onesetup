@@ -7,3 +7,8 @@ Thumbs.db
 .tmp/
 .agents/memory/local/
 .agents/.state/
+desktop/node_modules/
+desktop/dist-renderer/
+desktop/dist-electron/
+desktop/.test-build/
+desktop/release/

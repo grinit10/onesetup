@@ -131,6 +131,7 @@ if (!result.inSync) {
 
 ## Deep-Dive Documentation
 
+- **[Braid Desktop (Electron UI)](./docs/desktop.md)** — Cross-platform GUI app (`desktop/`), security model, development, and native installers.
 - **[How `braid` Works](./docs/how-it-works.md)** — Execution lifecycle, adapter resolution, semantic JSON diffing, NTFS junctions vs symlinks, surgical TOML patching, and authoring custom adapters.
 - **[Architecture & Canonical Schemas](./docs/architecture.md)** — Exact JSON/Markdown schemas and directory layouts for global and workspace scopes.
 - **[Client Adapters & Paths](./docs/clients.md)** — Every path on Windows, macOS, and Linux plus side-by-side compiled output examples for all 9 clients.

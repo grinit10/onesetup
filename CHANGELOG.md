@@ -12,3 +12,4 @@ All notable changes to `agent-braid` (`braid`) are documented in this file.
 - Automatic lazy timestamped backups, semantic JSON diffing, and surgical Codex TOML patching (`node_repl`, `preferences`, `permissions`, `.system` skills preserved).
 - Comprehensive documentation (`docs/how-it-works.md`, `docs/architecture.md`, `docs/clients.md`, `docs/hooks.md`, `docs/handoff.md`, `docs/troubleshooting.md`).
 - Cross-platform automated TypeScript unit & integration test suite (`node --test`) and GitHub Actions CI matrix.
+- Cross-platform **Braid Desktop** Electron + React + Tailwind CSS app in `desktop/` (Loom Topology, visual MCP/Rules/Skills/Hooks/Subagents editors, Handoff Center, Dry-Run Diff & Backup Browser, and `electron-builder` installers).
