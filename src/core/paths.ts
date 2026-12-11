@@ -42,14 +42,14 @@ export function resolveClaudeDesktopConfig({
 }
 
 /** Antigravity plugin folder. One created when the project was called braid stays in use, so agents are not listed twice. */
-function resolvePluginDir(plugins: string, kind: 'agents' | 'workspace', p: path.PlatformPath): string {
+function resolvePluginDir(plugins: string, kind: 'agents' | 'workspace', p: typeof path.posix): string {
   const current = p.join(plugins, `onesetup-${kind}`);
   const old = p.join(plugins, `braid-${kind}`);
   return !fs.existsSync(current) && fs.existsSync(p.join(old, 'plugin.json')) ? old : current;
 }
 
 /** OpenCode reads either `opencode.json` or `opencode.jsonc`; use the one that is already there. */
-function resolveOpenCodeConfig(dir: string, p: path.PlatformPath): string {
+function resolveOpenCodeConfig(dir: string, p: typeof path.posix): string {
   const jsonc = p.join(dir, 'opencode.jsonc');
   const json = p.join(dir, 'opencode.json');
   return !fs.existsSync(json) && fs.existsSync(jsonc) ? jsonc : json;
