@@ -1,0 +1,38 @@
+# Publishes the CLI package of a GitHub release to npm, exactly as it was built for that release.
+# Run it from the Actions tab, or with: gh workflow run npm.yml -f tag=v0.2.0
+#
+# Before the first run:
+#   1. Make the repository public. npm provenance requires it.
+#   2. Publish the first version by hand (npm login, then npm publish), because a package must exist for step 3.
+#   3. Configure this workflow as a trusted publisher for the package on npmjs.com. No token is needed.
+#   4. Create the "npm" environment in the repository settings and add a required reviewer.
+name: Publish to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to take the package from, such as v0.2.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - run: gh release download "$TAG" --pattern 'onesetup-*.tgz' --dir package
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - run: npm publish ./package/*.tgz --provenance --access public --ignore-scripts

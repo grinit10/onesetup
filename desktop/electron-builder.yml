@@ -14,13 +14,17 @@ files:
 asarUnpack:
   - node_modules/onesetup/templates/**/*
 nsis:
+  artifactName: Onesetup-${version}-windows-setup.${ext}
   include: build/installer.nsh
+portable:
+  artifactName: Onesetup-${version}-windows-portable.${ext}
 win:
   target:
     - nsis
     - portable
 mac:
   category: public.app-category.developer-tools
+  artifactName: Onesetup-${version}-mac-${arch}.${ext}
   # No Apple certificate yet. Apps for Apple silicon do not start without at least this local signature.
   identity: '-'
   target:
@@ -28,6 +32,7 @@ mac:
     - zip
 linux:
   category: Development
+  artifactName: Onesetup-${version}-linux-${arch}.${ext}
   # Required for .deb packages.
   maintainer: Onesetup <grinit10@users.noreply.github.com>
   target:

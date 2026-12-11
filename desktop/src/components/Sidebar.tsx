@@ -9,6 +9,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { version } from '../../package.json';
 import type { NavTab } from '../types/ipc';
 
 interface SidebarProps {
@@ -97,7 +98,7 @@ export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarP
       </nav>
 
       <div className="border-t border-[#242C38] px-4 py-3 text-[11px] text-[#8B97A8]">
-        <div>onesetup v0.1.0</div>
+        <div>onesetup v{version}</div>
         <div className="mt-0.5 text-[10px] text-[#8B97A8]">10 client adapters • local-first</div>
       </div>
     </aside>

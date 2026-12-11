@@ -96,3 +96,5 @@ npm run dist:linux   # Linux AppImage & .deb
 Packaged outputs are emitted to `desktop/release/`.
 
 To build all of them on GitHub, run the **Installers** workflow from the Actions tab. The files are attached to the finished run as artifacts for 30 days. They are not signed, so Windows and macOS warn before opening them.
+
+Pushing a version tag such as `v0.2.0` builds the same files, together with the CLI package and their checksums, and attaches them to a draft release.
