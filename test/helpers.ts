@@ -17,7 +17,8 @@ export interface Sandbox {
 /** A throwaway home directory with a repository inside it. Paths are relative to the home directory. */
 export function createSandbox(t: TestContext): Sandbox {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-test-')));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  // A capture running in the background may still be using the folder for a moment.
+  t.after(() => fs.promises.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const repo = path.join(home, 'code', 'repo');
   fs.mkdirSync(repo, { recursive: true });
   const at = (file: string): string => path.join(home, file);

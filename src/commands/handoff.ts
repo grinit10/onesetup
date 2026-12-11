@@ -33,7 +33,10 @@ export function resolveRepoRoot(workspace: string, home: string): string {
   const dir = path.resolve(workspace);
   if (fs.existsSync(path.join(dir, '.agents'))) return dir;
   const top = git(dir, 'rev-parse', '--show-toplevel');
-  return top && !isSameLocation(top, home) ? path.resolve(top) : dir;
+  if (!top || isSameLocation(top, home)) return dir;
+  // Git reports the real location. Agents record the path they were started with, so keep that one when it leads there.
+  for (let d = dir; d !== path.dirname(d); d = path.dirname(d)) if (isSameLocation(d, top)) return d;
+  return path.resolve(top);
 }
 
 /** Shorten long text, keeping the start and the end: replies open with the result and close with what is next. */
