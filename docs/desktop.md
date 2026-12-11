@@ -17,8 +17,11 @@ desktop/
 │   ├── service.ts     # Pure Node/TS service calling onesetup APIs (unit-tested)
 │   └── terminal-command.ts # Installs and removes the onesetup command (unit-tested)
 ├── src/               # React + Tailwind v4 UI
-│   ├── components/    # SwitchPanel, DiffView, AutoCapturePanel, SetupMap SVG, Modal, Sidebar, Topbar, Toast
-│   ├── pages/         # Overview, MCP, Rules, Skills, Hooks & Subagents, Handoff, Security, Backups
+│   ├── components/    # SwitchPanel, DiffView, AutoCapturePanel, InheritedList, Modal, Sidebar, Topbar, Toast, ui
+│   ├── pages/         # Overview (Home), Handoff (Continue work), Rules (Instructions), Skills, MCP, Hooks & Subagents, Security, Backups
+│   ├── index.css      # The Fallout theme: every colour, light and dark
+│   ├── theme.ts       # Auto, Light or Dark
+│   ├── words.ts      # Names and explanations shown in the app
 │   └── types/ipc.ts
 ├── test/              # Service tests (npm test), and UI tests in a hidden window (npm run test:ui)
 ├── vite.config.ts
@@ -34,18 +37,31 @@ desktop/
 ---
 
 ## Features
-1. **Continue Work**: Pick a session and the agent that continues it, [review the handoff](#reviewing-a-handoff), and open the agent in a new terminal window. Turn automatic capture on or off. Edit `HANDOFF.md`, `DECISIONS.md`, global `MEMORY.md`, and `active-context.md`, or run `Capture`, `Init from Git`, and `Archive` yourself.
-2. **Overview & Setup Map**: Interactive SVG mapping Rules, Skills, MCPs, Hooks, and Subagents to all 10 clients, plus live drift checks, Doctor diagnostics, and one-click `Init` / `Init & Import`.
-3. **MCP Server Registry**: Visual editor for `stdio`, `http`, and `sse` servers, enable/disable toggles, and per-client target pills (`mcp.json`).
-4. **Rules Editor (`AGENTS.md`)**: Split-pane Markdown editor with live compiled previews for Claude Code, Cursor (`.mdc`), GitHub Copilot, and Windsurf.
-5. **Skills Manager**: Searchable skills list, `SKILL.md` viewer, per-client junction/symlink health badges, and skill creation modal.
-6. **Hooks & Subagents**: Enable/disable lifecycle hooks in `hooks.manifest.json` and author/edit/delete Markdown subagents compiled to Antigravity, Claude Code, Codex, and Cursor.
-7. **Security Check**: The findings of `onesetup audit` for your global setup and the selected repository, with the affected files.
-8. **Dry-Run Diff & Backup Browser**: See the diff of every planned change and any conflicts before writing, inspect `.agents/.backups/`, undo a whole run, or restore a single file.
+
+At the top you choose which setup you see. The command line calls these the global and the workspace scope:
+- **All projects** (global, `~/.agents/`): your personal setup, which your agents use everywhere.
+- **Only \<project\>** (workspace, `.agents/` in the project): a setup for everyone who works on that project. Its pages also list what comes from **All projects**.
+
+| Page | What it is for |
+| :--- | :--- |
+| **Home** | See whether your agents have your latest setup, look at the changes first, and update them. Also shows what each installed agent gets, and the result of `onesetup doctor` under **Technical details**. |
+| **Continue work** | Move a task to another agent: pick a session and an agent, [preview the handoff](#reviewing-a-handoff), and open the agent in a new terminal window. **Always keep a note ready** turns automatic capture on. You can also edit the shared notes: `HANDOFF.md`, `DECISIONS.md`, and the global `MEMORY.md` and `active-context.md`. |
+| **Instructions** | Edit `AGENTS.md`, and see what an agent receives. |
+| **Skills** | Search and read skills, see which agents have them, and write a new one. |
+| **MCP servers** | Add, edit, and turn off servers, and choose which agents may use each one (`mcp.json`). Choose **Update agents** afterwards. |
+| **Hooks & subagents** | Turn hooks on or off, and write subagents. |
+| **Security check** | The findings of `onesetup audit` for both setups, with the affected files. |
+| **Undo & backups** | Undo one whole change, or bring back a single file. |
+
+### Light and dark
+
+The app follows the light or dark setting of your computer. Choose **Light** or **Dark** at the bottom left to keep one.
+
+The colours are the [Fallout](https://tweakcn.com/themes/cmoqms5x8000504lbhwlu5snm) theme from tweakcn, defined once in `desktop/src/index.css` under shadcn/ui's names. A few shades differ from the original, so small text stays readable; a UI test checks the contrast.
 
 ### Reviewing a handoff
 
-**Review the handoff** shows three things together before anything is written or started:
+**Preview** shows three things together before anything is written or started:
 - the note, which you can edit
 - what the chosen agent can take over: instructions, skills, MCP servers, hooks, and subagents
 - the exact changes to its configuration
@@ -77,7 +93,7 @@ The app includes the CLI. Choose **Install command** to use `onesetup` in your t
 - **With an npm copy:** the npm copy is the one that runs. If it is already there, the app does not add another.
 - **Updates:** the command is updated the next time you open a newer version of the app.
 - **Node.js:** the command uses your Node.js 20 or later. Without it, the installed app runs the command instead, but hooks do not work, and on Windows `onesetup switch` shows the command to run rather than opening the agent. The AppImage and the Windows version without an installer always need Node.js.
-- **Removing it:** choose **Remove command** on the Overview page. Uninstalling the app on Windows does it for you. On macOS and Linux, remove the command before you delete the app.
+- **Removing it:** choose **Remove command** on the Home page. Uninstalling the app on Windows does it for you. On macOS and Linux, remove the command before you delete the app.
 
 Scripts can use `--install-terminal-command` and `--remove-terminal-command` with the app's program.
 

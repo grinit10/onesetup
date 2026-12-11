@@ -31,7 +31,9 @@ Initial release.
 
 ### Desktop app (experimental)
 - Installers for Windows, macOS, and Linux. They are not signed yet.
-- Edit rules, skills, MCP servers, hooks, and subagents. The Workspace view also shows what comes from your global setup.
-- Continue Work: pick a session, edit the note, and review the exact setup changes before the next agent starts.
+- A Home page that says whether your agents are up to date, and what each of them gets.
+- Edit instructions, skills, MCP servers, hooks, and subagents, for all projects or for one. A project also shows what it gets from your setup for all projects.
+- Continue work: pick a session, edit the note, and review the exact setup changes before the next agent starts.
 - Preview changes, undo a whole run, and run a security check.
 - **Install command** makes `onesetup` available in your terminal without npm or administrator rights.
+- Light and dark versions of the Fallout theme. The app follows your computer, or the version you choose.

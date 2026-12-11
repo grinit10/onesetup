@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
-import { TerminalCommandPanel } from './components/TerminalCommandPanel';
 import { Toast, type ToastState } from './components/Toast';
 import { Topbar } from './components/Topbar';
 import { BackupsPage } from './pages/BackupsPage';
@@ -12,6 +11,7 @@ import { SecurityPage } from './pages/SecurityPage';
 import { RulesPage } from './pages/RulesPage';
 import { SkillsPage } from './pages/SkillsPage';
 import type { ActiveScope, NavTab, OnesetupApi } from './types/ipc';
+import { plural } from './words';
 
 const WORKSPACE_STORAGE_KEY = 'onesetup.desktop.workspace';
 
@@ -45,14 +45,14 @@ type Outcome = string | { kind: 'success' | 'error'; message: string };
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 function Notice({ children }: { children: string }) {
-  return <div className="flex h-full items-center justify-center text-xs text-[#8B97A8]">{children}</div>;
+  return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{children}</div>;
 }
 
 export function App() {
   const [scope, setScope] = useState<ActiveScope>('global');
   /** Empty until a folder is chosen; the service then picks its own default. */
   const [workspace, setWorkspace] = useState<string>(() => localStorage.getItem(WORKSPACE_STORAGE_KEY) || '');
-  const [activeTab, setActiveTab] = useState<NavTab>('handoff');
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -169,15 +169,18 @@ export function App() {
 
   const current = loaded && loaded.scope === scope && (!workspace || loaded.workspace === workspace) ? loaded : null;
   const dashboard = current?.dashboard;
-  const driftCount = dashboard ? dashboard.check.changes.length + dashboard.check.conflicts.length : 0;
+  const isSetUp = dashboard && (scope === 'workspace' ? dashboard.workspaceInitialized : dashboard.globalInitialized);
+  const status = isSetUp ? { changes: dashboard.check.changes.length, conflicts: dashboard.check.conflicts.length } : null;
+  /** These pages are about the project as a whole, so there is no setup to choose. */
+  const hasScope = activeTab !== 'handoff' && activeTab !== 'security';
 
   const syncNow = () =>
     act(async () => {
       const res = await window.onesetupApi.syncNow({ scope, workspace: current?.workspace ?? workspace, scopeAll: scope });
       if (res.conflicts.length > 0) {
-        return { kind: 'error', message: `Synced ${res.changes.length} item(s). ${res.conflicts.length} conflict(s) were left untouched; see Overview.` };
+        return { kind: 'error', message: `${plural(res.changes.length, 'change')} made. ${plural(res.conflicts.length, 'conflict')} left alone; see Home.` };
       }
-      return res.changes.length === 0 ? 'Already in sync (0 changes).' : `Synced ${res.changes.length} item(s).`;
+      return res.changes.length === 0 ? 'Your agents were already up to date.' : `Your agents are up to date. ${plural(res.changes.length, 'change')} made.`;
     });
 
   const renderPage = (data: Loaded) => {
@@ -186,7 +189,7 @@ export function App() {
     /** Sync after an edit that was already saved. */
     const thenSync = async (done: string): Promise<Outcome> => {
       const { conflicts } = await api.syncNow({ ...opts, scopeAll: data.scope });
-      return conflicts.length === 0 ? done : { kind: 'error', message: `${done} ${conflicts.length} conflict(s) were left untouched; see Overview.` };
+      return conflicts.length === 0 ? done : { kind: 'error', message: `${done} ${plural(conflicts.length, 'conflict')} left alone; see Home.` };
     };
     const inherit = <T,>(items: T | null) => (items ? { items, onOpenGlobal: () => selectScope('global') } : null);
     // Selections on a page belong to one scope and workspace, so each combination gets a fresh page.
@@ -200,10 +203,11 @@ export function App() {
             scope={data.scope}
             dashboard={data.dashboard}
             busy={busy}
+            onOpen={selectTab}
             onInitScope={(importExisting) =>
               act(async () => {
                 const res = await api.initScope({ ...opts, importExisting });
-                return `Initialized ${data.scope}: ${res.created.length} file(s) created.`;
+                return `Your setup is ready. ${plural(res.created.length, 'file')} created.`;
               })
             }
             onSyncNow={syncNow}
@@ -221,19 +225,19 @@ export function App() {
             onUpsert={(id, def) =>
               act(async () => {
                 await api.upsertMcpServer({ ...opts, id, def });
-                return `Saved MCP server "${id}". Click Sync Now to propagate.`;
+                return `Saved "${id}". Choose “Update agents” to start using it.`;
               })
             }
             onToggle={(id, enabled) =>
               act(async () => {
                 await api.toggleMcpServer({ ...opts, id, enabled });
-                return `${enabled ? 'Enabled' : 'Disabled'} "${id}".`;
+                return `Turned ${enabled ? 'on' : 'off'} "${id}". Choose “Update agents” to apply it.`;
               })
             }
             onDelete={(id) =>
               act(async () => {
                 await api.deleteMcpServer({ ...opts, id });
-                return `Removed "${id}" from mcp.json. You can undo this in Diff & Backups.`;
+                return `Removed "${id}". Choose “Update agents” to apply it, or “Undo & backups” to get it back.`;
               })
             }
           />
@@ -252,7 +256,7 @@ export function App() {
             onSaveAndSync={(content) =>
               act(async () => {
                 await api.saveRules({ ...opts, content });
-                return thenSync('Saved AGENTS.md and synced rules.');
+                return thenSync('Saved. Your agents have the new instructions.');
               })
             }
           />
@@ -264,12 +268,17 @@ export function App() {
             key={key}
             scope={data.scope}
             skills={data.skills}
+            agents={
+              data.dashboard.configuredClients.length > 0
+                ? data.dashboard.configuredClients
+                : data.dashboard.clients.filter((c) => c.installed).map((c) => c.id)
+            }
             inherited={inherit(data.global.skills)}
             notify={notify}
             onCreateSkill={(args) =>
               act(async () => {
                 await api.createSkill({ ...opts, ...args });
-                return thenSync(`Created and linked skill "${args.name}".`);
+                return thenSync(`Created "${args.name}". Your agents can use it now.`);
               })
             }
           />
@@ -286,19 +295,19 @@ export function App() {
             onToggleHook={(id, enabled) =>
               act(async () => {
                 await api.toggleHook({ ...opts, id, enabled });
-                return thenSync(`${enabled ? 'Enabled' : 'Disabled'} hook "${id}".`);
+                return thenSync(`Turned ${enabled ? 'on' : 'off'} the hook.`);
               })
             }
             onSaveSubagent={(args) =>
               act(async () => {
                 await api.saveSubagent({ ...opts, ...args });
-                return thenSync(`Saved and synced subagent "${args.name}".`);
+                return thenSync(`Saved "${args.name}". Your agents can use it now.`);
               })
             }
             onDeleteSubagent={(name) =>
               act(async () => {
                 await api.deleteSubagent({ ...opts, name });
-                return thenSync(`Deleted subagent "${name}". You can undo this in Diff & Backups.`);
+                return thenSync(`Deleted "${name}". You can get it back in “Undo & backups”.`);
               })
             }
           />
@@ -316,25 +325,25 @@ export function App() {
             onSaveMemory={(kind, content) =>
               act(async () => {
                 await api.saveMemoryFile({ kind, content, workspace: data.workspace });
-                return `Saved ${kind} memory.`;
+                return 'Saved the note.';
               })
             }
             onInitHandoff={() =>
               act(async () => {
                 await api.initHandoff({ workspace: data.workspace });
-                return 'Initialized HANDOFF.md with current git context.';
+                return 'Started a new handoff note.';
               })
             }
             onCaptureHandoff={(from) =>
               act(async () => {
                 const res = await api.captureHandoff({ workspace: data.workspace, from });
-                return 'Captured the latest session. Read the note before sharing it.' + (res.archivedTo ? ' The previous handoff was archived.' : '');
+                return 'Wrote the note. Read it before you share it.' + (res.archivedTo ? ' The earlier one is under “Older handoff notes”.' : '');
               })
             }
-            onArchiveHandoff={(slug) =>
+            onArchiveHandoff={() =>
               act(async () => {
-                const res = await api.archiveHandoff({ workspace: data.workspace, slug });
-                return res.archivedTo ? `Archived to ${res.archivedTo}` : 'Nothing to archive.';
+                const res = await api.archiveHandoff({ workspace: data.workspace, slug: 'session' });
+                return res.archivedTo ? 'Moved the note to “Older handoff notes”.' : 'There is no note to put away.';
               })
             }
           />
@@ -353,14 +362,14 @@ export function App() {
             onRestoreSnapshot={(id) =>
               act(async () => {
                 const res = await api.restoreSnapshot({ ...opts, id });
-                const skipped = res.conflicts.length > 0 ? ` Skipped ${res.conflicts.length} changed since then.` : '';
-                return { kind: skipped ? 'error' : 'success', message: `Restored ${res.changes.length} path(s).${skipped}` };
+                const skipped = res.conflicts.length > 0 ? ` ${plural(res.conflicts.length, 'file')} changed since then, so left alone.` : '';
+                return { kind: skipped ? 'error' : 'success', message: `Undone. ${plural(res.changes.length, 'file')} put back.${skipped}` };
               })
             }
             onRestoreBackup={(backupFilePath, targetPath) =>
               act(async () => {
                 const res = await api.restoreBackupFile({ ...opts, backupFilePath, targetPath });
-                return `Restored backup to ${res.restoredTo}`;
+                return `Put back ${res.restoredTo}`;
               })
             }
           />
@@ -369,35 +378,33 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#0E1116] text-[#E6ECF4]">
+    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={selectTab}
-        driftCount={driftCount}
+        waiting={status ? status.changes + status.conflicts : 0}
         counts={dashboard?.counts}
         inherited={dashboard?.inherited}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
-          scope={scope}
+          scope={hasScope ? scope : null}
           onChangeScope={selectScope}
           workspace={workspace || loaded?.workspace || '...'}
           onPickWorkspace={() => void pickWorkspace()}
-          inSync={dashboard?.check.inSync ?? true}
-          driftCount={driftCount}
+          status={status}
           busy={busy}
           onSync={() => void syncNow()}
           onRefresh={() => void refresh()}
-          onJumpToDiff={() => selectTab('backups')}
+          onShowConflicts={() => selectTab('overview')}
         />
 
         <main className="flex-1 overflow-y-auto p-5">
-          {activeTab !== 'overview' && <TerminalCommandPanel offer notify={notify} />}
           {current ? (
             renderPage(current)
           ) : (
-            <Notice>{loadFailed ? 'This setup could not be loaded. Fix the problem, then choose Refresh.' : 'Loading Onesetup workbench...'}</Notice>
+            <Notice>{loadFailed ? 'This setup could not be loaded. Fix the problem, then choose Refresh.' : 'Loading your setup...'}</Notice>
           )}
         </main>
       </div>

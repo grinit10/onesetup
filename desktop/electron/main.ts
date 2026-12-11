@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,6 +109,10 @@ function registerIpc(): void {
     return res.filePaths[0] ?? null;
   });
 
+  handle('onesetup:setTheme', (_e, theme: unknown) => {
+    nativeTheme.themeSource = theme === 'light' || theme === 'dark' ? theme : 'system';
+  });
+
   handle('onesetup:openPathInExplorer', (_e, targetPath: string) => {
     if (!targetPath) return;
     if (fs.existsSync(targetPath)) {
@@ -132,7 +136,7 @@ async function createMainWindow(): Promise<void> {
     minWidth: 980,
     minHeight: 660,
     show: !isSmokeTest,
-    backgroundColor: '#0E1116',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#050505' : '#f2e1c1',
     title: 'Onesetup',
     autoHideMenuBar: true,
     webPreferences: {

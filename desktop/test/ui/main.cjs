@@ -31,11 +31,11 @@ const HELPERS = `
 
 const TESTS = {
   'New Subagent starts with an empty form': async (run) => {
-    assert.equal(await run(`await click('Hooks'); await click('New Subagent'); return (await element('input[placeholder="security-auditor"]')).value;`), '');
+    assert.equal(await run(`await click('Hooks'); await click('New subagent'); return (await element('input[placeholder="security-auditor"]')).value;`), '');
   },
   'a failed action is reported and keeps the dialog open': async (run) => {
     const result = await run(`
-      await click('Skills'); await click('New Skill');
+      await click('Skills'); await click('New skill');
       const [name, description] = (await element('dialog')).querySelectorAll('input');
       await type(name, 'x'); await type(description, 'd'); await click('Create');
       const alert = await element('[role=alert]');
@@ -44,7 +44,7 @@ const TESTS = {
   },
   'a dialog closes on Escape': async (run) => {
     assert.equal(
-      await run(`await click('MCP'); await click('Add MCP Server');
+      await run(`await click('MCP'); await click('Add MCP server');
         (await element('dialog')).dispatchEvent(new Event('cancel', { cancelable: true })); await pause(60);
         return document.querySelector('dialog') === null;`),
       true
@@ -60,24 +60,24 @@ const TESTS = {
   },
   'adding a server does not silently replace one with the same ID': async (run) => {
     assert.equal(
-      await run(`await click('MCP'); await click('Add MCP Server'); await type(await element('input[placeholder=context7]'), 'git');
-        answerConfirm(false); await click('Save Server'); return testCalls.of('upsertMcpServer').length;`),
+      await run(`await click('MCP'); await click('Add MCP server'); await type(await element('input[placeholder=context7]'), 'git');
+        answerConfirm(false); await click('Save'); return testCalls.of('upsertMcpServer').length;`),
       0
     );
   },
   'a broken mcp.json does not leave the rules of another scope on screen': async (run) => {
     const saved = await run(`
-      await click('Rules'); await element('textarea'); await click('Workspace');
+      await click('Instructions'); await element('textarea'); await click('Only repo');
       const editor = await until(() => [...document.querySelectorAll('textarea')].find((t) => t.value === 'Rules of workspace'), 'the rules of the workspace');
-      await type(editor, editor.value + ', edited'); await click('Save & Sync');
+      await type(editor, editor.value + ', edited'); await click('Save and update agents');
       return testCalls.of('saveRules');`);
     assert.deepEqual(saved, [{ scope: 'workspace', workspace: '/repo', content: 'Rules of workspace, edited' }]);
   },
   'leaving a page with unsaved edits asks first': async (run) => {
     const result = await run(`
-      await click('Rules'); await type(await element('textarea'), 'Unsaved'); answerConfirm(false);
+      await click('Instructions'); await type(await element('textarea'), 'Unsaved'); answerConfirm(false);
       await click('Skills'); const kept = document.querySelector('textarea')?.value; const asked = window.confirmed.length;
-      answerConfirm(true); await click('Skills'); await button('New Skill'); answerConfirm(false); await click('Overview');
+      answerConfirm(true); await click('Skills'); await button('New skill'); answerConfirm(false); await click('Home');
       return { kept, asked, askedAgain: window.confirmed.length };`);
     assert.deepEqual(result, { kept: 'Unsaved', asked: 1, askedAgain: 0 });
   },
@@ -86,28 +86,41 @@ const TESTS = {
       const offered = (await button('Install command')).closest('section').textContent.includes('/home/.zshrc');
       await click('Install command');
       await until(() => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Install command'), 'the offer to go away');
-      await click('Overview'); await click('Remove command'); await button('Install command');
+      await click('Home'); await click('Remove command'); await button('Install command');
       return { offered, installs: testCalls.of('installTerminalCommand').length, removals: testCalls.of('removeTerminalCommand').length };`);
     assert.deepEqual(result, { offered: true, installs: 1, removals: 1 });
   },
-  'the offer to install the command can be dismissed, and stays on Overview': async (run) => {
-    const offered = await run(`
-      await click('Not now'); await click('Skills'); await button('New Skill');
-      const offered = document.body.textContent.includes('Install command');
-      await click('Overview'); await button('Install command');
-      return offered;`);
-    assert.equal(offered, false);
+  'a page that has no setup to choose does not offer the choice': async (run) => {
+    const result = await run(`
+      const choice = () => document.querySelector('[role=group][aria-label="Setup for"]') !== null;
+      const home = choice(); await click('Continue work'); const work = choice(); await click('Skills');
+      return { home, work, skills: choice() };`);
+    assert.deepEqual(result, { home: true, work: false, skills: true });
+  },
+  'a change that agents do not have yet is shown and applied from Home': async (run) => {
+    const result = await run(`
+      await click('Only repo'); await click('Show the changes first');
+      const shown = (await element('[aria-label="List of changes"]')).textContent;
+      await click('Update agents');
+      return { shown, calls: testCalls.of('syncNow').map((c) => [c.scopeAll, c.dryRun ?? false]) };`);
+    assert.deepEqual(result, { shown: 'updated CLAUDE.md', calls: [['workspace', true], ['workspace', false]] });
+  },
+  'an agent that is not installed does not make a skill look unfinished': async (run) => {
+    const result = await run(`
+      await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the skill');
+      return { done: document.querySelectorAll('[aria-label="Your agents have it"]').length, cursor: document.body.textContent.includes('Cursor: not yet') };`);
+    assert.deepEqual(result, { done: 1, cursor: false });
   },
   'the preview of a handoff can be closed without continuing': async (run) => {
     const result = await run(`
       const note = () => document.querySelector('#review-note');
-      await click('Review the handoff'); await element('#review-note');
+      await click('Continue work'); await click('Preview'); await element('#review-note');
       await click('Cancel'); const cancelled = note() === null && window.confirmed.length === 0;
-      await click('Review the handoff'); await type(await element('#review-note'), 'Edited');
+      await click('Preview'); await type(await element('#review-note'), 'Edited');
       const close = await element('[aria-label="Close preview"]');
       answerConfirm(false); close.click(); await pause(60); const kept = note()?.value;
       answerConfirm(true); close.click(); await pause(60); const closed = note() === null;
-      await click('Review the handoff'); const fresh = (await element('#review-note')).value;
+      await click('Preview'); const fresh = (await element('#review-note')).value;
       return { cancelled, kept, closed, fresh, started: testCalls.of('switchAgent').filter((c) => !c.dryRun).length };`);
     assert.deepEqual(result, { cancelled: true, kept: 'Edited', closed: true, fresh: 'Note to review', started: 0 });
   },
@@ -121,21 +134,50 @@ const TESTS = {
   },
   'a workspace shows what it gets from the global setup': async (run) => {
     const result = await run(`
-      const badge = async () => (await button('Skills')).textContent;
+      const badge = async () => (await button('Skills')).lastElementChild.textContent;
       await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the global skill');
-      const globalBadge = await badge(); const globalList = document.querySelector('[aria-label="Global skills"]');
-      await click('Workspace'); const list = await element('[aria-label="Global skills"]');
+      const globalBadge = await badge(); const globalList = document.querySelector('[aria-label="From All projects: skills"]');
+      await click('Only repo'); const list = await element('[aria-label="From All projects: skills"]');
       const workspaceBadge = await badge(); const listed = list.textContent.includes('shared-skill');
-      await click('Edit in Global'); await until(() => document.body.textContent.includes('Skill text'), 'the global page');
+      await click('Edit in All projects'); await until(() => document.body.textContent.includes('Skill text'), 'the global page');
       return { globalBadge, globalList, workspaceBadge, listed };`);
-    assert.deepEqual(result, { globalBadge: 'Skills0', globalList: null, workspaceBadge: 'Skills0 + 1', listed: true });
+    assert.deepEqual(result, { globalBadge: '1', globalList: null, workspaceBadge: '1', listed: true });
   },
   'a backup is read from the selected workspace': async (run) => {
     const result = await run(`
-      await click('Workspace'); await click('Diff & Backups'); await click('a.md');
+      await click('Only repo'); await click('Undo & backups'); await click('a.md');
       await until(() => document.body.textContent.includes('Backup text'), 'the backup');
       return testCalls.of('readBackupFile');`);
     assert.deepEqual(result, [{ scope: 'workspace', workspace: '/repo', filePath: '/b/a.md' }]);
+  },
+  'the light and dark versions are remembered, and small text is readable in both': async (run) => {
+    const result = await run(`
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const brightness = (name) => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = 'var(--' + name + ')';
+        pen.fillStyle = getComputedStyle(probe).color;
+        probe.remove();
+        pen.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const contrast = (a, b) => { const [x, y] = [brightness(a), brightness(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const texts = ['foreground', 'muted-foreground', 'link', 'success', 'warning', 'destructive', 'info'];
+      const pairs = [['primary-foreground', 'primary'], ['primary-foreground', 'primary-hover'], ['muted-foreground', 'muted'],
+        ...texts.flatMap((t) => [[t, 'background'], [t, 'card'], [t, 'sidebar']])];
+      const look = () => ({ dark: brightness('background') < 0.1, saved: localStorage.getItem('onesetup:theme'),
+        hard: pairs.map(([a, b]) => [a, b, contrast(a, b)]).filter(([, , c]) => c < 4.5).map(([a, b, c]) => a + ' on ' + b + ': ' + c.toFixed(2)) });
+      await click('Light'); const light = look();
+      await click('Dark'); const dark = look();
+      await click('Auto'); const auto = { saved: look().saved, forced: document.documentElement.dataset.theme ?? null };
+      return { light, dark, auto, font: (await document.fonts.load('12px "Roboto Condensed"')).length };`);
+    assert.deepEqual(result, {
+      light: { dark: false, saved: 'light', hard: [] },
+      dark: { dark: true, saved: 'dark', hard: [] },
+      auto: { saved: 'system', forced: null },
+      font: 1,
+    });
   },
 };
 

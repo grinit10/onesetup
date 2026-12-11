@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Archive, GitBranch, History, Save, Sparkles } from 'lucide-react';
 import { AutoCapturePanel } from '../components/AutoCapturePanel';
 import { SwitchPanel } from '../components/SwitchPanel';
+import { More, PageHeader, primaryButton, secondaryButton } from '../components/ui';
 import type { CaptureSource } from '../types/ipc';
+
+const NOTES = [
+  ['handoff', 'Handoff note', 'Where the current task stands. The next agent reads this first.'],
+  ['decisions', 'Team decisions', 'Choices that everyone on this project should respect. Saved in the project.'],
+  ['global-memory', 'About me', 'What agents should remember about how you work, in every project.'],
+  ['global-active', 'Work outside projects', 'Where a task stands that does not belong to a project folder.'],
+] as const;
 
 interface HandoffPageProps {
   workspace: string;
@@ -18,7 +25,7 @@ interface HandoffPageProps {
   onInitHandoff: () => Promise<boolean>;
   /** Resolves to false when nothing was captured, like the other actions when they fail. */
   onCaptureHandoff: (from: CaptureSource) => Promise<boolean>;
-  onArchiveHandoff: (slug: string) => Promise<boolean>;
+  onArchiveHandoff: () => Promise<boolean>;
   notify: (kind: 'success' | 'error', message: string) => void;
   /** Load the note again after something else wrote it. */
   onChanged: () => Promise<void>;
@@ -39,7 +46,6 @@ export function HandoffPage({
   const [tab, setTab] = useState<'handoff' | 'decisions' | 'global-memory' | 'global-active'>('handoff');
   const [draft, setDraft] = useState(data.handoff);
   const [noteEdited, setNoteEdited] = useState(false);
-  const [slug, setSlug] = useState('session');
   const [source, setSource] = useState<CaptureSource>('auto');
   const [capturing, setCapturing] = useState(false);
 
@@ -62,7 +68,7 @@ export function HandoffPage({
   const mayDiscard = (action: string) => !dirty || window.confirm(`${action} and discard your unsaved edits?`);
 
   const handleCapture = async () => {
-    if (!mayDiscard('Capture a session')) return;
+    if (!mayDiscard('Write a new note')) return;
     setCapturing(true);
     try {
       if (await onCaptureHandoff(source)) setTab('handoff');
@@ -72,7 +78,8 @@ export function HandoffPage({
   };
 
   return (
-    <div className="flex min-h-full flex-col gap-4">
+    <div className="space-y-4">
+      <PageHeader title="Continue work" about="Move a task you started in one agent to another, without explaining it again." />
       <SwitchPanel
         workspace={workspace}
         notify={notify}
@@ -82,147 +89,100 @@ export function HandoffPage({
       />
       <AutoCapturePanel workspace={workspace} notify={notify} onChanged={onChanged} />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-[#E6ECF4]">Handoff Note &amp; Memory</h2>
-          <p className="font-mono text-[11px] text-[#8B97A8]">Workspace: {workspace}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#242C38] bg-[#151A22]">
-            <select
-              value={source}
-              onChange={(e) => setSource(e.target.value as CaptureSource)}
-              aria-label="Session to capture"
-              className="bg-[#151A22] px-2.5 py-1.5 text-xs text-[#E6ECF4] focus:outline-none"
-            >
-              <option value="auto">Latest session</option>
-              <option value="claude-code">Claude Code</option>
-              <option value="codex">Codex</option>
-              <option value="copilot">Copilot</option>
-              <option value="gemini-cli">Gemini CLI</option>
-              <option value="cursor">Cursor</option>
-            </select>
+      <More title="Read or edit the notes yourself" hint="Optional. These are the notes your agents share with each other.">
+        <div className="flex flex-wrap gap-1.5">
+          {NOTES.map(([key, label]) => (
             <button
+              key={key}
               type="button"
-              disabled={capturing}
-              onClick={() => void handleCapture()}
-              title="Write HANDOFF.md from the latest session in this repository"
-              className="inline-flex items-center gap-1.5 border-l border-[#242C38] px-2.5 py-1.5 text-xs font-medium text-[#E6ECF4] hover:bg-[#4F8BFF]/15 disabled:opacity-40"
-            >
-              <History className="h-3.5 w-3.5 text-[#4F8BFF]" />
-              {capturing ? 'Capturing...' : 'Capture'}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (mayDiscard('Start a new note')) void onInitHandoff();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#242C38] bg-[#151A22] px-3 py-1.5 text-xs font-medium text-[#E6ECF4] hover:border-[#4F8BFF]"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[#4F8BFF]" />
-            Init from Git
-          </button>
-
-          <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#242C38] bg-[#151A22]">
-            <input
-              value={slug}
-              onChange={(e) => setSlug(e.target.value)}
-              placeholder="slug"
-              aria-label="Archive slug"
-              className="mono w-24 bg-transparent px-2.5 py-1.5 text-xs text-[#E6ECF4] focus:outline-none"
-            />
-            <button
-              type="button"
+              aria-pressed={tab === key}
               onClick={() => {
-                if (mayDiscard('Archive the saved note')) void onArchiveHandoff(slug);
+                if (key !== tab && mayDiscard('Open another note')) setTab(key);
               }}
-              className="inline-flex items-center gap-1 border-l border-[#242C38] px-2.5 py-1.5 text-xs font-medium text-[#E5A93C] hover:bg-[#E5A93C]/10"
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${tab === key ? 'border-primary bg-primary/15 text-foreground' : 'border-border text-muted-foreground hover:text-foreground'}`}
             >
-              <Archive className="h-3.5 w-3.5" />
-              Archive
+              {label}
             </button>
-          </div>
-
-          <button
-            type="button"
-            disabled={!dirty}
-            onClick={() => void onSaveMemory(tab, draft)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
-          >
-            <Save className="h-3.5 w-3.5" />
-            Save
-          </button>
+          ))}
         </div>
-      </div>
-
-      <div className="flex flex-wrap gap-1.5">
-        {(
-          [
-            ['handoff', 'Active HANDOFF.md'],
-            ['decisions', 'Team DECISIONS.md'],
-            ['global-memory', 'Global MEMORY.md'],
-            ['global-active', 'Global active-context.md'],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={tab === key}
-            onClick={() => {
-              if (key !== tab && mayDiscard('Open another file')) setTab(key);
-            }}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              tab === key
-                ? 'border-[#4F8BFF] bg-[#4F8BFF]/15 text-[#E6ECF4]'
-                : 'border-[#242C38] bg-[#151A22] text-[#8B97A8] hover:text-[#E6ECF4]'
-            }`}
-          >
-            {label}
+        <p className="my-3 text-xs text-muted-foreground">{NOTES.find(([key]) => key === tab)?.[2]}</p>
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          spellCheck={false}
+          aria-label="Note"
+          placeholder="This note is empty."
+          className="mono h-80 w-full resize-y rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
+        />
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!dirty} onClick={() => void onSaveMemory(tab, draft)} className={primaryButton}>
+            Save note
           </button>
-        ))}
-      </div>
-
-      <div className="grid min-h-[430px] flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="flex flex-col rounded-xl border border-[#242C38] bg-[#151A22] p-3 lg:col-span-2">
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            spellCheck={false}
-            aria-label="Note"
-            placeholder="No content yet..."
-            className="mono flex-1 resize-none rounded-lg border border-[#242C38] bg-[#0E1116] p-3 text-xs leading-relaxed text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
-          />
+          {tab === 'handoff' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (mayDiscard('Start a new note')) void onInitHandoff();
+                }}
+                className={secondaryButton}
+              >
+                Start a new note
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (mayDiscard('Put the saved note away')) void onArchiveHandoff();
+                }}
+                className={secondaryButton}
+              >
+                Put it away
+              </button>
+              <div className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <label className="flex items-center gap-2">
+                  Write it from
+                  <select
+                    value={source}
+                    onChange={(e) => setSource(e.target.value as CaptureSource)}
+                    className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                  >
+                    <option value="auto">my latest session</option>
+                    <option value="claude-code">my latest Claude Code session</option>
+                    <option value="codex">my latest Codex session</option>
+                    <option value="copilot">my latest Copilot session</option>
+                    <option value="gemini-cli">my latest Gemini CLI session</option>
+                    <option value="cursor">my latest Cursor session</option>
+                  </select>
+                </label>
+                <button type="button" disabled={capturing} onClick={() => void handleCapture()} className={secondaryButton}>
+                  {capturing ? 'Writing...' : 'Write note'}
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="flex flex-col gap-3 rounded-xl border border-[#242C38] bg-[#151A22] p-4">
-          <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#8B97A8]">
-            <GitBranch className="h-3.5 w-3.5 text-[#4F8BFF]" />
-            Archived Handoffs ({data.archives.length})
-          </h3>
-          {data.archives.length === 0 ? (
-            <p className="text-xs text-[#8B97A8]">No archived handoffs yet.</p>
-          ) : (
-            <ul className="flex-1 space-y-1.5 overflow-y-auto text-xs">
+        {data.archives.length > 0 && (
+          <div className="mt-4 border-t border-border/30 pt-3">
+            <h3 className="text-xs font-semibold text-foreground">Older handoff notes</h3>
+            <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
               {data.archives.map((a) => (
                 <li key={a.fullPath}>
                   <button
                     type="button"
                     title="Show in folder"
                     onClick={() => void window.onesetupApi.openPathInExplorer(a.fullPath)}
-                    className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-2.5 py-2 text-left hover:border-[#4F8BFF]/50"
+                    className="flex w-full items-center justify-between gap-3 rounded-lg bg-background px-3 py-2 text-left text-xs hover:text-link"
                   >
-                    <span className="block break-all font-mono text-[11px] text-[#E6ECF4]">{a.name}</span>
-                    <span className="mt-0.5 block text-[10px] text-[#8B97A8]">{new Date(a.mtime).toLocaleDateString()}</span>
+                    <span className="break-all font-mono text-[11px]">{a.name}</span>
+                    <span className="shrink-0 text-muted-foreground">{new Date(a.mtime).toLocaleDateString()}</span>
                   </button>
                 </li>
               ))}
             </ul>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </More>
     </div>
   );
 }

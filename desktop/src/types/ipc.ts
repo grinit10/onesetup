@@ -284,6 +284,8 @@ export interface OnesetupApi {
   installTerminalCommand(): Promise<TerminalCommandStatus>;
   removeTerminalCommand(): Promise<TerminalCommandStatus>;
   pickWorkspaceFolder(): Promise<string | null>;
+  /** Light or dark window frame; "system" follows the computer. */
+  setTheme(theme: 'system' | 'light' | 'dark'): Promise<void>;
   openPathInExplorer(targetPath: string): Promise<void>;
 }
 

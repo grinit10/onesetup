@@ -38,5 +38,6 @@ contextBridge.exposeInMainWorld('onesetupApi', {
   installTerminalCommand: () => invoke('onesetup:installTerminalCommand'),
   removeTerminalCommand: () => invoke('onesetup:removeTerminalCommand'),
   pickWorkspaceFolder: () => invoke<string | null>('onesetup:pickWorkspaceFolder'),
+  setTheme: (theme: unknown) => invoke<void>('onesetup:setTheme', theme),
   openPathInExplorer: (targetPath: string) => invoke<void>('onesetup:openPathInExplorer', targetPath),
 });

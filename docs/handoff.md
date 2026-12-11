@@ -50,7 +50,7 @@ Details worth knowing:
 - A repository does not have to use Onesetup. The only thing added to it is the note, which git ignores.
 - An agent that runs this command gets the next command to pass on to you, because it cannot give away its terminal.
 
-The desktop app has the same options under **Continue Work**. There you can also [review the handoff](./desktop.md#reviewing-a-handoff) and edit the note before the next agent starts.
+The desktop app has the same options under **Continue work**. There you can also [review the handoff](./desktop.md#reviewing-a-handoff) and edit the note before the next agent starts.
 
 ## Automatic capture
 
@@ -95,7 +95,7 @@ onesetup handoff capture --from claude-code   # or pick one
 onesetup handoff capture --session 3f2a       # or an earlier session
 onesetup handoff capture --dry-run            # print the note without saving it
 ```
-The desktop app has the same option: **Continue Work → Capture**.
+The desktop app has the same option: **Continue work → Read or edit the notes yourself → Write note**.
 
 This works even when the agent can no longer answer, for example after reaching a usage limit. The note contains:
 - the latest request, and the message it was answering when the request is short or unfinished

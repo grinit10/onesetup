@@ -1,45 +1,113 @@
 @import "tailwindcss";
 
-@theme {
-  --color-canvas: #0E1116;
-  --color-panel: #151A22;
-  --color-panel-alt: #1A212C;
-  --color-border: #242C38;
-  --color-ink: #E6ECF4;
-  --color-muted: #8B97A8;
-  --color-cobalt: #4F8BFF;
-  --color-emerald: #2EC486;
-  --color-amber: #E5A93C;
-  --color-coral: #E55D5D;
+/* Fallout, from https://tweakcn.com/themes/cmoqms5x8000504lbhwlu5snm: the same light theme as the Langoedge apps.
+   Every colour is light-dark(light, dark). `color-scheme` picks the side: the system's, or the choice in theme.ts. */
+:root {
+  color-scheme: light dark;
+  accent-color: var(--primary);
 
-  --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --background: light-dark(oklch(0.9153 0.0461 83.2827), oklch(0.1149 0 0));
+  --foreground: light-dark(oklch(0.1997 0.0140 71.9628), oklch(0.8652 0.1768 90.3816));
+  --card: light-dark(oklch(0.8854 0.0531 83.9626), oklch(0.1822 0 0));
+  --muted: light-dark(oklch(0.8326 0.0603 81.9263), oklch(0.1930 0.0396 95.1885));
+  --muted-foreground: light-dark(oklch(0.4340 0.0345 71.8029), oklch(0.7119 0.1460 84.6103));
+  --accent: light-dark(oklch(0.8276 0.0869 80.5434), oklch(0.2549 0.0523 94.2588));
+  --border: light-dark(oklch(0.1997 0.0140 71.9628), oklch(0.8652 0.1768 90.3816));
+  --sidebar: light-dark(oklch(0.8753 0.0528 85.0877), oklch(0 0 0));
+  --primary-foreground: light-dark(oklch(0.9723 0.0216 83.2643), oklch(0 0 0));
+
+  /* The theme's light orange is oklch(0.5930 …). It is a little darker here, so small button text stays readable. */
+  --primary: light-dark(oklch(0.5500 0.1420 52.0222), oklch(0.8652 0.1768 90.3816));
+  --primary-hover: light-dark(oklch(0.4900 0.1270 52.0222), oklch(0.9200 0.1500 95.0000));
+
+  /* Not part of the theme: its own hues, in shades that are readable as small text. */
+  --link: light-dark(oklch(0.4500 0.1170 52.0222), oklch(0.8652 0.1768 90.3816));
+  --success: light-dark(oklch(0.4200 0.1000 130.0000), oklch(0.8718 0.2547 147.6377));
+  --warning: light-dark(oklch(0.4400 0.1200 42.0000), oklch(0.7600 0.1700 55.0000));
+  --destructive: light-dark(oklch(0.4400 0.1800 29.2339), oklch(0.7200 0.1900 25.0000));
+  --info: light-dark(oklch(0.4200 0.0800 220.0000), oklch(0.8442 0.1457 209.2851));
+
+  --shadow-hard: light-dark(oklch(0.1997 0.0140 71.9628 / 0.5), oklch(0.8652 0.1768 90.3816 / 0.5));
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-sidebar: var(--sidebar);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-link: var(--link);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --color-info: var(--info);
+
+  /* Square corners and shadows without blur are what make it Fallout. */
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --shadow-sm: 2px 2px 0 0 var(--shadow-hard);
+  --shadow-lg: 4px 4px 0 0 var(--shadow-hard);
+
+  --font-sans: "Roboto Condensed", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", Consolas, ui-monospace, Menlo, monospace;
+}
+
+/* Bundled, because the app has to look the same without a connection. Licence: public/roboto-condensed-LICENSE.txt */
+@font-face {
+  font-family: "Roboto Condensed";
+  font-weight: 100 900;
+  src: url("./fonts/roboto-condensed-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Roboto Condensed";
+  font-weight: 100 900;
+  src: url("./fonts/roboto-condensed-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #242C38 transparent;
+  scrollbar-color: var(--muted-foreground) transparent;
 }
 
-:root {
-  color-scheme: dark;
+::selection {
+  background-color: color-mix(in oklab, var(--primary) 30%, transparent);
 }
 
 /* Outside any layer, so it also applies where a utility removes the outline for mouse users. */
 :focus-visible {
-  outline: 2px solid var(--color-cobalt);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
 body {
   font-family: var(--font-sans);
-  background-color: var(--color-canvas);
-  color: var(--color-ink);
+  letter-spacing: 0.02em;
+  background-color: var(--background);
+  color: var(--foreground);
   overflow: hidden;
 }
 
 code, pre, textarea.mono, input.mono {
   font-family: var(--font-mono);
+  letter-spacing: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {

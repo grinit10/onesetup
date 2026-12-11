@@ -19,9 +19,9 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         e.preventDefault();
         onClose();
       }}
-      className="m-auto w-full max-w-lg overscroll-contain rounded-xl border border-[#242C38] bg-[#151A22] p-5 text-[#E6ECF4] shadow-2xl backdrop:bg-black/70"
+      className="m-auto w-full max-w-lg overscroll-contain rounded-xl border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-black/70"
     >
-      <h3 id={titleId} className="mb-4 text-sm font-semibold text-[#E6ECF4]">
+      <h3 id={titleId} className="mb-4 text-sm font-semibold text-foreground">
         {title}
       </h3>
       {children}

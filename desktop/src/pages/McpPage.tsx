@@ -2,20 +2,9 @@ import { useState } from 'react';
 import { Globe, Plus, Terminal, Trash2, Pencil } from 'lucide-react';
 import { InheritedList, type Inherited } from '../components/InheritedList';
 import { Modal } from '../components/Modal';
+import { EmptyState, PageHeader, primaryButton, Switch } from '../components/ui';
 import type { ActiveScope, ClientId, McpServerDef } from '../types/ipc';
-
-const ALL_CLIENT_IDS: ClientId[] = [
-  'antigravity',
-  'claude-code',
-  'claude-desktop',
-  'codex',
-  'cursor',
-  'windsurf',
-  'devin',
-  'copilot',
-  'gemini-cli',
-  'opencode',
-];
+import { AGENT_NAMES, ALL_AGENTS, globalReaders } from '../words';
 
 interface McpPageProps {
   scope: ActiveScope;
@@ -71,7 +60,7 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
           .join('\n')
       );
     }
-    setTargets(def.targets || ALL_CLIENT_IDS);
+    setTargets(def.targets || ALL_AGENTS);
     setModalOpen(true);
   };
 
@@ -83,7 +72,7 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
 
     const enabled = editingId ? servers[editingId]?.enabled !== false : true;
     // An entry without targets applies to every client, including ones Onesetup supports later.
-    const targeting = targets.length === ALL_CLIENT_IDS.length ? {} : { targets };
+    const targeting = targets.length === ALL_AGENTS.length ? {} : { targets };
     let def: McpServerDef;
     if (transport !== 'stdio') {
       def = {
@@ -125,27 +114,20 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-[#E6ECF4]">MCP Server Registry ({scope})</h2>
-          <p className="text-xs text-[#8B97A8]">
-            Manage stdio and Streamable HTTP servers once in <code className="text-[#E6ECF4]">mcp.json</code>.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
-        >
+      <PageHeader
+        title="MCP servers"
+        about="Connections that let your agents use other tools and data, such as a browser, a database, or documentation. Add one here once, and every agent you choose can use it."
+      >
+        <button type="button" onClick={openNew} className={primaryButton}>
           <Plus className="h-3.5 w-3.5" />
-          Add MCP Server
+          Add MCP server
         </button>
-      </div>
+      </PageHeader>
 
       {entries.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[#242C38] bg-[#151A22] p-8 text-center text-xs text-[#8B97A8]">
-          {scope === 'workspace' ? 'This repository has no MCP servers of its own.' : 'No MCP servers configured yet.'} Click <span className="text-[#E6ECF4]">Add MCP Server</span> to add one.
-        </div>
+        <EmptyState>
+          {scope === 'workspace' ? 'This project has no MCP servers of its own.' : 'You have no MCP servers yet.'} Choose <span className="text-foreground">Add MCP server</span> to add one.
+        </EmptyState>
       ) : (
         <div className="space-y-3">
           {entries.map(([srvId, def]) => {
@@ -154,61 +136,38 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
             return (
               <div
                 key={srvId}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#242C38] bg-[#151A22] p-4"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-4"
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-center gap-2.5">
-                    <span className="text-sm font-semibold text-[#E6ECF4]">{srvId}</span>
+                    <span className="text-sm font-semibold text-foreground">{srvId}</span>
                     <span
-                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        isHttp ? 'bg-[#8B7CFF]/15 text-[#8B7CFF]' : 'bg-[#4F8BFF]/15 text-[#4F8BFF]'
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                        isHttp ? 'bg-info/15 text-info' : 'bg-primary/15 text-link'
                       }`}
                     >
                       {isHttp ? <Globe className="h-3 w-3" /> : <Terminal className="h-3 w-3" />}
-                      {def.transport ?? 'stdio'}
+                      {isHttp ? 'Online' : 'On this computer'}
                     </span>
-                    {!isEnabled && (
-                      <span className="rounded bg-[#242C38] px-2 py-0.5 text-[10px] text-[#8B97A8]">disabled</span>
-                    )}
                   </div>
 
-                  <div className="truncate font-mono text-xs text-[#8B97A8]">
+                  <div className="truncate font-mono text-xs text-muted-foreground">
                     {'url' in def
                       ? def.url
                       : `${def.command} ${(def.args || []).join(' ')}`}
                   </div>
 
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {(def.targets || ALL_CLIENT_IDS).map((t) => (
-                      <span
-                        key={t}
-                        className="rounded border border-[#242C38] bg-[#0E1116] px-1.5 py-0.5 text-[10px] text-[#8B97A8]"
-                      >
-                        {t}
-                      </span>
-                    ))}
+                  <div className="text-xs text-muted-foreground">
+                    For {def.targets ? def.targets.map((t) => AGENT_NAMES[t]).join(', ') || 'no agent' : 'every agent that supports it'}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isEnabled}
-                    aria-label={`Enable ${srvId}`}
-                    onClick={() => void onToggle(srvId, !isEnabled)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                      isEnabled
-                        ? 'border-[#2EC486]/40 bg-[#2EC486]/15 text-[#2EC486]'
-                        : 'border-[#242C38] bg-[#0E1116] text-[#8B97A8]'
-                    }`}
-                  >
-                    {isEnabled ? 'Enabled' : 'Disabled'}
-                  </button>
+                  <Switch label={`Use ${srvId}`} checked={isEnabled} onChange={(next) => void onToggle(srvId, next)} />
                   <button
                     type="button"
                     onClick={() => openEdit(srvId, def)}
-                    className="rounded-lg border border-[#242C38] p-1.5 text-[#8B97A8] hover:border-[#4F8BFF] hover:text-[#E6ECF4]"
+                    className="rounded-lg border border-border p-1.5 text-muted-foreground hover:border-primary hover:text-foreground"
                     aria-label={`Edit ${srvId}`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -218,7 +177,7 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
                     onClick={() => {
                       if (window.confirm(`Delete the MCP server "${srvId}"? A backup is kept.`)) void onDelete(srvId);
                     }}
-                    className="rounded-lg border border-[#242C38] p-1.5 text-[#8B97A8] hover:border-[#E55D5D] hover:text-[#E55D5D]"
+                    className="rounded-lg border border-border p-1.5 text-muted-foreground hover:border-destructive hover:text-destructive"
                     aria-label={`Delete ${srvId}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -233,7 +192,7 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
       {inherited && (
         <InheritedList
           kind="MCP servers"
-          agents="all except Copilot, unless a server is limited to certain agents"
+          agents={`${globalReaders('mcp')}, unless a server is only for certain agents`}
           items={Object.entries(inherited.items).map(([name, def]) => ({
             name,
             detail: 'url' in def ? def.url : `${def.command} ${(def.args || []).join(' ')}`,
@@ -245,86 +204,86 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
       )}
 
       {modalOpen && (
-        <Modal title={editingId ? `Edit MCP Server: ${editingId}` : 'Add MCP Server'} onClose={() => setModalOpen(false)}>
+        <Modal title={editingId ? `Edit ${editingId}` : 'Add MCP server'} onClose={() => setModalOpen(false)}>
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="mb-1 block text-xs text-[#8B97A8]">Server ID</span>
+                <span className="mb-1 block text-xs text-muted-foreground">Name</span>
                 <input
                   required
                   disabled={Boolean(editingId)}
                   value={id}
                   onChange={(e) => setId(e.target.value)}
                   placeholder="context7"
-                  className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none disabled:opacity-60"
+                  className="mono w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none disabled:opacity-60"
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs text-[#8B97A8]">Transport</span>
+                <span className="mb-1 block text-xs text-muted-foreground">Where does it run?</span>
                 <select
                   value={transport}
                   onChange={(e) => setTransport(e.target.value as 'stdio' | 'http' | 'sse')}
-                  className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                 >
-                  <option value="stdio">stdio (local command)</option>
-                  <option value="http">http (Streamable HTTP)</option>
-                  <option value="sse">sse (legacy HTTP+SSE)</option>
+                  <option value="stdio">On this computer (stdio)</option>
+                  <option value="http">Online (HTTP)</option>
+                  <option value="sse">Online, older kind (SSE)</option>
                 </select>
               </label>
             </div>
 
             {transport !== 'stdio' ? (
               <label className="block">
-                <span className="mb-1 block text-xs text-[#8B97A8]">Endpoint URL</span>
+                <span className="mb-1 block text-xs text-muted-foreground">Web address</span>
                 <input
                   required
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://mcp.example.com/mcp"
-                  className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
+                  className="mono w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                 />
               </label>
             ) : (
               <>
                 <div className="grid grid-cols-3 gap-3">
                   <label className="block">
-                    <span className="mb-1 block text-xs text-[#8B97A8]">Command</span>
+                    <span className="mb-1 block text-xs text-muted-foreground">Command</span>
                     <input
                       required
                       value={command}
                       onChange={(e) => setCommand(e.target.value)}
                       placeholder="uvx"
-                      className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
+                      className="mono w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                     />
                   </label>
                   <label className="block col-span-2">
-                    <span className="mb-1 block text-xs text-[#8B97A8]">Args (one per line)</span>
+                    <span className="mb-1 block text-xs text-muted-foreground">Arguments, one per line</span>
                     <textarea
                       rows={2}
                       value={argsText}
                       onChange={(e) => setArgsText(e.target.value)}
                       placeholder="mcp-server-git"
-                      className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
+                      className="mono w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                     />
                   </label>
                 </div>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-[#8B97A8]">Env Vars (KEY=VALUE per line, optional)</span>
+                  <span className="mb-1 block text-xs text-muted-foreground">Settings it needs, one NAME=value per line (optional)</span>
                   <textarea
                     rows={2}
                     value={envText}
                     onChange={(e) => setEnvText(e.target.value)}
                     placeholder="API_TOKEN=${MY_TOKEN}"
-                    className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
+                    className="mono w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                   />
                 </label>
               </>
             )}
 
             <div role="group" aria-labelledby="mcp-targets">
-              <span id="mcp-targets" className="mb-1.5 block text-xs text-[#8B97A8]">Target Clients</span>
+              <span id="mcp-targets" className="mb-1.5 block text-xs text-muted-foreground">Which agents may use it?</span>
               <div className="flex flex-wrap gap-1.5">
-                {ALL_CLIENT_IDS.map((cid) => {
+                {ALL_AGENTS.map((cid) => {
                   const selected = targets.includes(cid);
                   return (
                     <button
@@ -334,11 +293,11 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
                       onClick={() => toggleTarget(cid)}
                       className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
                         selected
-                          ? 'border-[#4F8BFF] bg-[#4F8BFF]/20 text-[#E6ECF4]'
-                          : 'border-[#242C38] bg-[#0E1116] text-[#8B97A8]'
+                          ? 'border-primary bg-primary/20 text-foreground'
+                          : 'border-border bg-background text-muted-foreground'
                       }`}
                     >
-                      {cid}
+                      {AGENT_NAMES[cid]}
                     </button>
                   );
                 })}
@@ -349,15 +308,15 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded-lg border border-[#242C38] px-3 py-1.5 text-xs text-[#8B97A8] hover:text-[#E6ECF4]"
+                className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                className="rounded-lg bg-primary shadow-sm px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
               >
-                Save Server
+                Save
               </button>
             </div>
           </form>

@@ -1,108 +1,135 @@
-import {
-  Activity,
-  BookOpen,
-  Cpu,
-  FileText,
-  GitBranch,
-  History,
-  Layers,
-  ShieldAlert,
-  ShieldCheck,
-} from 'lucide-react';
+import { useState } from 'react';
+import { BookOpen, FileText, GitBranch, History, Home, Layers, Plug, ShieldAlert, Zap } from 'lucide-react';
 import { version } from '../../package.json';
+import { applyTheme, savedTheme, type Theme } from '../theme';
 import type { NavTab, SetupCounts } from '../types/ipc';
-import { countLabel } from './SetupMap';
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  driftCount: number;
+  /** Changes and conflicts that wait for an answer on the Home page. */
+  waiting: number;
   /** Undefined while loading. */
   counts: SetupCounts | undefined;
   inherited: SetupCounts | null | undefined;
 }
 
-const NAV_ITEMS: Array<{
+interface NavItem {
   id: NavTab;
   label: string;
-  icon: typeof Activity;
-  badgeKey?: 'drift' | 'mcp' | 'skills' | 'hooks';
-}> = [
-  { id: 'handoff', label: 'Continue Work', icon: GitBranch },
-  { id: 'overview', label: 'Overview', icon: Activity, badgeKey: 'drift' },
-  { id: 'mcp', label: 'MCP Servers', icon: Cpu, badgeKey: 'mcp' },
-  { id: 'rules', label: 'Rules (AGENTS.md)', icon: FileText },
-  { id: 'skills', label: 'Skills', icon: BookOpen, badgeKey: 'skills' },
-  { id: 'hooks', label: 'Hooks & Subagents', icon: ShieldCheck, badgeKey: 'hooks' },
-  { id: 'security', label: 'Security Check', icon: ShieldAlert },
-  { id: 'backups', label: 'Diff & Backups', icon: History },
+  what: string;
+  icon: typeof Home;
+  count?: (counts: SetupCounts) => number;
+}
+
+const GROUPS: Array<{ title: string | null; items: NavItem[] }> = [
+  {
+    title: null,
+    items: [
+      { id: 'overview', label: 'Home', what: 'Is everything working?', icon: Home },
+      { id: 'handoff', label: 'Continue work', what: 'Move a task to another agent', icon: GitBranch },
+    ],
+  },
+  {
+    title: 'Your setup',
+    items: [
+      { id: 'rules', label: 'Instructions', what: 'What all agents should know', icon: FileText },
+      { id: 'skills', label: 'Skills', what: 'How-to guides for tasks', icon: BookOpen, count: (c) => c.skills },
+      { id: 'mcp', label: 'MCP servers', what: 'Connections to other tools', icon: Plug, count: (c) => c.mcpServers },
+      { id: 'hooks', label: 'Hooks & subagents', what: 'Automatic scripts, helpers', icon: Zap, count: (c) => c.hooks + c.subagents },
+    ],
+  },
+  {
+    title: 'Safety',
+    items: [
+      { id: 'security', label: 'Security check', what: 'Find leaked keys and risks', icon: ShieldAlert },
+      { id: 'backups', label: 'Undo & backups', what: 'Go back to an earlier setup', icon: History },
+    ],
+  },
 ];
 
-export function Sidebar({ activeTab, onSelectTab, driftCount, counts, inherited }: SidebarProps) {
+const THEMES: Array<[Theme, string, string]> = [
+  ['system', 'Auto', 'Same as your computer'],
+  ['light', 'Light', 'Always light'],
+  ['dark', 'Dark', 'Always dark'],
+];
+
+function ThemeChoice() {
+  const [theme, setTheme] = useState(savedTheme);
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-[#242C38] bg-[#11151C]">
-      <div className="flex items-center gap-2.5 border-b border-[#242C38] px-4 py-4">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#4F8BFF]/15 text-[#4F8BFF]">
+    <div role="group" aria-label="Colours" className="flex border border-border bg-background p-0.5">
+      {THEMES.map(([value, label, hint]) => (
+        <button
+          key={value}
+          type="button"
+          title={hint}
+          aria-pressed={theme === value}
+          onClick={() => {
+            applyTheme(value);
+            setTheme(value);
+          }}
+          className={`flex-1 px-2 py-1 text-xs font-medium ${theme === value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Sidebar({ activeTab, onSelectTab, waiting, counts, inherited }: SidebarProps) {
+  return (
+    <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar">
+      <div className="flex items-center gap-2.5 border-b border-border px-4 py-3.5">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/15 text-link">
           <Layers className="h-4.5 w-4.5" />
         </div>
         <div>
-          <div className="text-sm font-bold tracking-tight text-[#E6ECF4]">Onesetup</div>
-          <div className="text-[11px] text-[#8B97A8]">Continue in any agent</div>
+          <div className="text-sm font-bold tracking-tight text-foreground">Onesetup</div>
+          <div className="text-[11px] text-muted-foreground">One setup for all your AI agents</div>
         </div>
       </div>
 
-      <nav className="flex-1 space-y-1 p-3" aria-label="Primary navigation">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          let badge: string | null = null;
-          let badgeTone = 'bg-[#242C38] text-[#8B97A8]';
-
-          if (item.badgeKey === 'drift' && driftCount > 0) {
-            badge = `${driftCount}`;
-            badgeTone = 'bg-[#E5A93C]/20 text-[#E5A93C]';
-          } else if (!counts) {
-            badge = null;
-          } else if (item.badgeKey === 'mcp') {
-            badge = countLabel(counts.mcpServers, inherited?.mcpServers);
-          } else if (item.badgeKey === 'skills') {
-            badge = countLabel(counts.skills, inherited?.skills);
-          } else if (item.badgeKey === 'hooks') {
-            badge = countLabel(counts.hooks + counts.subagents, inherited ? inherited.hooks + inherited.subagents : 0);
-          }
-
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={active ? 'page' : undefined}
-              onClick={() => onSelectTab(item.id)}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
-                active
-                  ? 'bg-[#4F8BFF]/15 text-[#E6ECF4] ring-1 ring-[#4F8BFF]/40'
-                  : 'text-[#8B97A8] hover:bg-[#151A22] hover:text-[#E6ECF4]'
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Icon className={`h-4 w-4 ${active ? 'text-[#4F8BFF]' : 'text-[#8B97A8]'}`} />
-                {item.label}
-              </span>
-              {badge !== null && (
-                <span
-                  title={inherited && item.badgeKey !== 'drift' ? 'This repository + your global setup' : undefined}
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeTone}`}
+      <nav className="flex-1 space-y-4 overflow-y-auto p-3" aria-label="Pages">
+        {GROUPS.map((group) => (
+          <div key={group.title ?? 'main'} className="space-y-0.5">
+            {group.title && <h2 className="px-3 pb-1 text-[11px] font-semibold text-muted-foreground">{group.title}</h2>}
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              const needsAnswer = item.id === 'overview' && waiting > 0;
+              const total = counts && item.count ? item.count(counts) + (inherited ? item.count(inherited) : 0) : null;
+              const badge = needsAnswer ? waiting : total;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onSelectTab(item.id)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-left transition ${
+                    active ? 'bg-primary/15 ring-1 ring-primary/40' : 'hover:bg-card'
+                  }`}
                 >
-                  {badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-link' : 'text-muted-foreground'}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium text-foreground">{item.label}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{item.what}</span>
+                  </span>
+                  {badge !== null && (
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${needsAnswer ? 'bg-warning/20 text-warning' : 'bg-muted text-muted-foreground'}`}>
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
-      <div className="border-t border-[#242C38] px-4 py-3 text-[11px] text-[#8B97A8]">
-        <div>onesetup v{version}</div>
-        <div className="mt-0.5 text-[10px] text-[#8B97A8]">10 client adapters • local-first</div>
+      <div className="space-y-2 border-t border-border px-4 py-3">
+        <ThemeChoice />
+        <div className="text-[11px] text-muted-foreground">Version {version}</div>
       </div>
     </aside>
   );

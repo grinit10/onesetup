@@ -4,10 +4,12 @@ const { contextBridge } = require('electron');
 const calls = [];
 const capabilities = { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true };
 const check = { inSync: true, changes: [], conflicts: [], warnings: [], notes: [], backups: [], syncedAdapters: {}, exitCode: 0 };
+const pending = { ...check, inSync: false, changes: ['updated CLAUDE.md'] };
 
 let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
 
 const api = {
+  setTheme: () => undefined,
   getDashboard: ({ scope, workspace }) => ({
     home: '/home',
     platform: 'linux',
@@ -16,15 +18,16 @@ const api = {
     workspaceInitialized: true,
     globalRoot: '/home/.agents',
     workspaceRoot: '/repo/.agents',
-    clients: [{ id: 'codex', label: 'Codex', installed: true, scopeSupport: ['global', 'workspace'], primaryPath: '/p', detectedPaths: [] }],
+    clients: [{ id: 'codex', label: 'Codex', installed: true, scopeSupport: ['global', 'workspace'], primaryPath: '/p', detectedPaths: [] },
+      { id: 'cursor', label: 'Cursor', installed: false, scopeSupport: ['global', 'workspace'], primaryPath: '/c', detectedPaths: [] }],
     capabilities: { codex: capabilities },
-    check,
+    check: scope === 'workspace' ? pending : check,
     doctor: { ok: true, summary: [], issues: [], exitCode: 0 },
-    counts: { rulesChars: 1, skills: 0, mcpServers: 1, hooks: 0, subagents: 1 },
+    counts: { rulesChars: 1, skills: scope === 'workspace' ? 0 : 1, mcpServers: 1, hooks: 0, subagents: 1 },
     inherited: scope === 'workspace' ? { rulesChars: 1, skills: 1, mcpServers: 1, hooks: 0, subagents: 1 } : null,
     configuredClients: [],
   }),
-  syncNow: () => check,
+  syncNow: () => pending,
   // The repository has a broken mcp.json, while the global one is fine.
   getMcpServers: ({ scope }) => {
     if (scope === 'workspace') throw new Error('Cannot parse mcp.json');
@@ -32,7 +35,7 @@ const api = {
   },
   getRules: ({ scope }) => ({ filePath: scope, content: `Rules of ${scope}`, previews: { claude: '', cursor: '', copilot: '', windsurf: '' } }),
   getSkills: ({ scope }) =>
-    scope === 'workspace' ? [] : [{ name: 'shared-skill', path: '/s', skillMdPath: '/s/SKILL.md', description: 'Works everywhere', clientLinks: [] }],
+    scope === 'workspace' ? [] : [{ name: 'shared-skill', path: '/s', skillMdPath: '/s/SKILL.md', description: 'Works everywhere', clientLinks: [{ clientId: 'codex', linked: true, targetPath: '/l' }, { clientId: 'cursor', linked: false, targetPath: '/m' }] }],
   readSkill: () => 'Skill text\n'.repeat(500),
   createSkill: () => {
     throw new Error('A skill called "x" already exists.');

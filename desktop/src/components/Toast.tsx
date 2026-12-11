@@ -12,13 +12,13 @@ export function Toast({ toast, onDismiss }: { toast: ToastState | null; onDismis
   return (
     <div
       role={isErr ? 'alert' : 'status'}
-      className={`fixed bottom-4 right-4 z-50 flex max-w-md items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs shadow-xl ${
+      className={`fixed bottom-4 right-4 z-50 flex max-w-md items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs shadow-lg ${
         isErr
-          ? 'border-[#E55D5D]/50 bg-[#231418] text-[#F8B4B4]'
-          : 'border-[#2EC486]/40 bg-[#13221C] text-[#A7F3D0]'
+          ? 'border-destructive/50 bg-card text-destructive'
+          : 'border-success/40 bg-card text-success'
       }`}
     >
-      {isErr ? <AlertCircle className="h-4 w-4 shrink-0 text-[#E55D5D]" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2EC486]" />}
+      {isErr ? <AlertCircle className="h-4 w-4 shrink-0 text-destructive" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{toast.message}</span>
       <button type="button" onClick={onDismiss} className="shrink-0 opacity-70 hover:opacity-100" aria-label="Dismiss">
         <X className="h-3.5 w-3.5" />
