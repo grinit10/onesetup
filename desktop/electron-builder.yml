@@ -19,11 +19,15 @@ win:
     - portable
 mac:
   category: public.app-category.developer-tools
+  # No Apple certificate yet. Apps for Apple silicon do not start without at least this local signature.
+  identity: '-'
   target:
     - dmg
     - zip
 linux:
   category: Development
+  # Required for .deb packages.
+  maintainer: Onesetup <grinit10@users.noreply.github.com>
   target:
     - AppImage
     - deb
