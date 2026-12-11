@@ -6,7 +6,7 @@ import test from 'node:test';
 import zlib from 'node:zlib';
 import { runHandoff } from '../../src/commands/handoff.js';
 import { getTemplatePath } from '../../src/templates/index.js';
-import { createSandbox, snapshot, type Sandbox } from '../helpers.js';
+import { createSandbox, snapshot, writeClaudeSession, type Sandbox } from '../helpers.js';
 
 type Json = Record<string, unknown>;
 const ACTIVE = 'code/repo/.agents/memory/local/HANDOFF.md';
@@ -172,4 +172,15 @@ test('the session hook hands the whole captured note to the next agent', (t) => 
   });
   assert.equal(res.status, 0);
   assert.ok(res.stdout.includes(note.replace(/<!-- onesetup:capture .*/, '').trim()));
+});
+
+test('a session started through a link to the repository is found, also from a subfolder', (t) => {
+  const s = createSandbox(t);
+  execFileSync('git', ['init', '-q'], { cwd: s.repo });
+  fs.mkdirSync(path.join(s.repo, 'src'));
+  const link = path.join(s.home, 'link');
+  fs.symlinkSync(s.repo, link, process.platform === 'win32' ? 'junction' : 'dir');
+  writeClaudeSession(s, [['user', 'Fix the linked build'], ['assistant', 'On it.']], undefined, 'linked', link);
+  assert.match(capture(s, { workspace: path.join(link, 'src') }), /> Fix the linked build/);
+  assert.ok(s.exists(ACTIVE), 'the note is in the repository itself');
 });
