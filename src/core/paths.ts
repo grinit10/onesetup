@@ -41,9 +41,21 @@ export function resolveClaudeDesktopConfig({
   return p.join(xdgConfig, 'Claude', 'claude_desktop_config.json');
 }
 
-/**
- * Pure path resolver for canonical roots and all 9 supported clients.
- */
+/** Antigravity plugin folder. One created when the project was called braid stays in use, so agents are not listed twice. */
+function resolvePluginDir(plugins: string, kind: 'agents' | 'workspace', p: path.PlatformPath): string {
+  const current = p.join(plugins, `onesetup-${kind}`);
+  const old = p.join(plugins, `braid-${kind}`);
+  return !fs.existsSync(current) && fs.existsSync(p.join(old, 'plugin.json')) ? old : current;
+}
+
+/** OpenCode reads either `opencode.json` or `opencode.jsonc`; use the one that is already there. */
+function resolveOpenCodeConfig(dir: string, p: path.PlatformPath): string {
+  const jsonc = p.join(dir, 'opencode.jsonc');
+  const json = p.join(dir, 'opencode.json');
+  return !fs.existsSync(json) && fs.existsSync(jsonc) ? jsonc : json;
+}
+
+/** Resolve canonical roots and every supported client's configuration paths. */
 export function getClientPaths({
   home = os.homedir(),
   platform = process.platform,
@@ -53,10 +65,13 @@ export function getClientPaths({
   const p = platform === 'win32' ? path.win32 : path.posix;
   const ws = p.resolve(workspace);
   const xdgConfig = env.XDG_CONFIG_HOME || p.join(home, '.config');
+  const devinDir =
+    platform === 'win32' ? p.join(env.APPDATA || p.join(home, 'AppData', 'Roaming'), 'devin') : p.join(home, '.config', 'devin');
 
   return {
     canonical: {
       globalRoot: p.join(home, '.agents'),
+      globalSkills: p.join(home, '.agents', 'skills'),
       workspaceRoot: p.join(ws, '.agents'),
       workspaceAgentsMd: p.join(ws, 'AGENTS.md'),
     },
@@ -66,14 +81,14 @@ export function getClientPaths({
         skills: p.join(home, '.gemini', 'config', 'skills'),
         mcp: p.join(home, '.gemini', 'config', 'mcp_config.json'),
         hooks: p.join(home, '.gemini', 'config', 'hooks.json'),
-        pluginDir: p.join(home, '.gemini', 'config', 'plugins', 'braid-agents'),
+        pluginDir: resolvePluginDir(p.join(home, '.gemini', 'config', 'plugins'), 'agents', p),
         legacyPluginDir: p.join(home, '.gemini', 'config', 'plugins', 'unified-agents'),
       },
       workspace: {
         rules: p.join(ws, 'AGENTS.md'),
         skills: p.join(ws, '.agents', 'skills'),
         hooks: p.join(ws, '.agents', 'hooks.json'),
-        pluginDir: p.join(ws, '.agents', 'plugins', 'braid-workspace'),
+        pluginDir: resolvePluginDir(p.join(ws, '.agents', 'plugins'), 'workspace', p),
       },
     },
     'claude-code': {
@@ -117,11 +132,15 @@ export function getClientPaths({
       global: {
         skills: p.join(home, '.cursor', 'skills'),
         mcp: p.join(home, '.cursor', 'mcp.json'),
+        hooks: p.join(home, '.cursor', 'hooks.json'),
+        agents: p.join(home, '.cursor', 'agents'),
       },
       workspace: {
         rules: p.join(ws, '.cursor', 'rules', 'agents.mdc'),
         skills: p.join(ws, '.cursor', 'skills'),
         mcp: p.join(ws, '.cursor', 'mcp.json'),
+        hooks: p.join(ws, '.cursor', 'hooks.json'),
+        agents: p.join(ws, '.cursor', 'agents'),
       },
     },
     windsurf: {
@@ -130,6 +149,16 @@ export function getClientPaths({
       },
       workspace: {
         rules: p.join(ws, '.windsurf', 'rules', 'agents.md'),
+      },
+    },
+    devin: {
+      global: {
+        rules: p.join(devinDir, 'AGENTS.md'),
+        mcp: p.join(devinDir, 'mcp_config.json'),
+      },
+      workspace: {
+        rules: p.join(ws, 'AGENTS.md'),
+        mcp: p.join(ws, '.devin', 'mcp_config.json'),
       },
     },
     copilot: {
@@ -153,12 +182,12 @@ export function getClientPaths({
     },
     opencode: {
       global: {
-        config: p.join(xdgConfig, 'opencode', 'opencode.json'),
+        config: resolveOpenCodeConfig(p.join(xdgConfig, 'opencode'), p),
         skills: p.join(xdgConfig, 'opencode', 'skills'),
       },
       workspace: {
         rules: p.join(ws, 'AGENTS.md'),
-        config: p.join(ws, 'opencode.json'),
+        config: resolveOpenCodeConfig(ws, p),
       },
     },
   };

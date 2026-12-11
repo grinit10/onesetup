@@ -1,55 +1,50 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTomlMcpServers, updateCodexConfigToml } from '../../src/core/toml.js';
+import { deepEqual } from '../../src/core/fs-utils.js';
+import { fencedServerIds, parseToml, tomlMultiline, tomlString, updateCodexConfigToml } from '../../src/core/toml.js';
 
-const SAMPLE_TOML = `model = "gpt-6.2-sol"
+const update = (existingToml: string, managed: Record<string, Record<string, unknown>>, remove: string[] = []): string =>
+  updateCodexConfigToml({ existingToml, filePath: 'config.toml', managed, remove });
+
+const SAMPLE = `model = "gpt"
+notes = """
+[mcp_servers.git]
+this is text, not a table
+"""
 
 [mcp_servers.node_repl]
 command = 'C:\\Program Files\\Codex\\node_repl.exe'
-args = []
 
 [mcp_servers.node_repl.env]
 NODE_ENV = "production"
 
-[mcp_servers.context7]
+[mcp_servers.git]
 command = "uvx"
-args = [ "context7" ]
 
 [plugins."codex-app-tools@openai-bundled"]
 enabled = true
 `;
 
-test('updateCodexConfigToml preserves unmanaged tables and replaces managed servers cleanly', () => {
-  const updated = updateCodexConfigToml({
-    existingToml: SAMPLE_TOML,
-    allManagedIds: new Set(['context7', 'git']),
-    activeServers: {
-      context7: { transport: 'stdio', command: 'uvx', args: ['context7'] },
-      git: { transport: 'stdio', command: 'uvx', args: ['mcp-server-git'] },
-    },
-  });
+test('updateCodexConfigToml replaces managed servers and keeps everything else', () => {
+  const updated = update(SAMPLE, { git: { command: 'new' } });
+  const before = parseToml(SAMPLE, 'x') as { mcp_servers: object };
+  assert.ok(deepEqual(parseToml(updated, 'x'), { ...before, mcp_servers: { ...before.mcp_servers, git: { command: 'new' } } }));
+  assert.deepEqual(fencedServerIds(updated), ['git']);
 
-  assert.match(updated, /\[mcp_servers\.node_repl\]/);
-  assert.match(updated, /\[mcp_servers\.node_repl\.env\]/);
-  assert.match(updated, /\[plugins\."codex-app-tools@openai-bundled"\]/);
-  assert.match(updated, /\[mcp_servers\.git\]/);
-  const matches = updated.match(/\[mcp_servers\.context7\]/g) || [];
-  assert.equal(matches.length, 1);
-
-  const pruned = updateCodexConfigToml({
-    existingToml: updated,
-    allManagedIds: new Set(['context7', 'git']),
-    activeServers: {
-      context7: { transport: 'stdio', command: 'uvx', args: ['context7'] },
-    },
-  });
-  assert.doesNotMatch(pruned, /\[mcp_servers\.git\]/);
-  assert.match(pruned, /\[mcp_servers\.node_repl\]/);
+  const removed = update(updated, {}, ['git']);
+  assert.doesNotMatch(removed, /ONESETUP MANAGED/);
+  assert.deepEqual(Object.keys((parseToml(removed, 'x') as { mcp_servers: object }).mcp_servers), ['node_repl']);
 });
 
-test('parseTomlMcpServers extracts stdio and http servers', () => {
-  const parsed = parseTomlMcpServers(SAMPLE_TOML);
-  assert.equal(parsed.context7?.command, 'uvx');
-  assert.deepEqual(parsed.context7?.args, ['context7']);
-  assert.equal(parsed.node_repl?.env?.NODE_ENV, 'production');
+test('updateCodexConfigToml refuses to write when a server is defined in a form it cannot edit safely', () => {
+  assert.throws(() => update('[mcp_servers]\ngit = { command = "uvx" }\n', { git: { command: 'new' } }), /Refusing to write/);
+});
+
+test('TOML strings decode to the original text', () => {
+  const samples = ['C:\\Users\\me', '`\\d+` """quoted""""', "it's", 'tab\tnul\u0000 del\u007f', 'line1\nline2\n', '"'];
+  for (const text of samples) {
+    const doc = parseToml(`a = ${tomlString(text)}\nb = ${tomlMultiline(text)}\n`, 'x');
+    assert.equal(doc.a, text);
+    assert.equal(doc.b, `${text}\n`);
+  }
 });

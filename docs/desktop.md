@@ -1,6 +1,9 @@
-# Braid Desktop (Electron App)
+# Onesetup Desktop
 
-Braid Desktop provides a cross-platform GUI (Windows, macOS, Linux) built with **Electron**, **React**, **TypeScript**, **Vite**, and **Tailwind CSS** on top of the zero-dependency `agent-braid` core library.
+> [!IMPORTANT]
+> The desktop app is **experimental**. It is not part of the npm package, its installers are not signed, and it may change or be removed. The CLI is the supported way to use Onesetup.
+
+Onesetup Desktop provides a cross-platform GUI (Windows, macOS, Linux) built with **Electron**, **React**, **TypeScript**, **Vite**, and **Tailwind CSS** on top of the `onesetup` library.
 
 ---
 
@@ -10,38 +13,49 @@ Braid Desktop provides a cross-platform GUI (Windows, macOS, Linux) built with *
 desktop/
 ├── electron/
 │   ├── main.ts        # BrowserWindow, IPC handlers, dialog & shell integration, --smoke-test
-│   ├── preload.cts    # Sandboxed CommonJS preload exposing typed window.braidApi
-│   └── service.ts     # Pure Node/TS service calling agent-braid APIs (unit-tested)
+│   ├── preload.cts    # Sandboxed CommonJS preload exposing typed window.onesetupApi
+│   └── service.ts     # Pure Node/TS service calling onesetup APIs (unit-tested)
 ├── src/               # React + Tailwind v4 UI
-│   ├── components/    # LoomTopology SVG, Sidebar, Topbar, Toast
-│   ├── pages/         # Overview, MCP, Rules, Skills, Hooks & Subagents, Handoff, Backups
+│   ├── components/    # SwitchPanel, DiffView, AutoCapturePanel, SetupMap SVG, Modal, Sidebar, Topbar, Toast
+│   ├── pages/         # Overview, MCP, Rules, Skills, Hooks & Subagents, Handoff, Security, Backups
 │   └── types/ipc.ts
-├── test/              # Automated service tests (node --test)
+├── test/              # Service tests (npm test), and UI tests in a hidden window (npm run test:ui)
 ├── vite.config.ts
 └── electron-builder.yml
 ```
 
 ### Security Boundaries
 - `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` are enforced on the renderer window.
-- All filesystem and CLI operations run exclusively in Electron's main process (`electron/service.ts`) via typed `ipcRenderer.invoke('braid:*')` channels exposed by `electron/preload.cts`.
+- All filesystem and CLI operations run exclusively in Electron's main process (`electron/service.ts`) via typed `ipcRenderer.invoke('onesetup:*')` channels exposed by `electron/preload.cts`.
+- The window cannot navigate away from the bundled UI or open new windows, its content security policy blocks inline scripts, and the main process refuses requests from any other page.
 - Backup reading/restoration validates that source paths resolve strictly inside `.agents/.backups/`.
 
 ---
 
 ## Features
-1. **Overview & Loom Topology**: Interactive SVG mapping Rules, Skills, MCPs, Hooks, and Subagents to all 9 clients, plus live drift checks, Doctor diagnostics, and one-click `Init` / `Init & Import`.
-2. **MCP Server Registry**: Visual CRUD editor for `stdio` and `http` servers, enable/disable toggles, and per-client target pills (`mcp.json`).
-3. **Rules Editor (`AGENTS.md`)**: Split-pane Markdown editor with live compiled previews for Claude Code, Cursor (`.mdc`), GitHub Copilot, and Windsurf.
-4. **Skills Manager**: Searchable skills list, `SKILL.md` viewer, per-client junction/symlink health badges, and skill creation modal.
-5. **Hooks & Subagents**: Enable/disable lifecycle hooks in `hooks.manifest.json` and author/edit/delete Markdown subagents compiled to Antigravity, Claude Code, and Codex.
-6. **Cross-Agent Handoff & Memory Center**: Edit active `HANDOFF.md`, `DECISIONS.md`, global `MEMORY.md`, and `active-context.md`; run `Init from Git` or `Archive` milestones.
-7. **Dry-Run Diff & Backup Browser**: Preview every planned sync action before writing, inspect timestamped `.agents/.backups/` snapshots, and restore files safely.
+1. **Continue Work**: Pick a session and the agent that continues it, [review the handoff](#reviewing-a-handoff), and open the agent in a new terminal window. Turn automatic capture on or off. Edit `HANDOFF.md`, `DECISIONS.md`, global `MEMORY.md`, and `active-context.md`, or run `Capture`, `Init from Git`, and `Archive` yourself.
+2. **Overview & Setup Map**: Interactive SVG mapping Rules, Skills, MCPs, Hooks, and Subagents to all 10 clients, plus live drift checks, Doctor diagnostics, and one-click `Init` / `Init & Import`.
+3. **MCP Server Registry**: Visual editor for `stdio`, `http`, and `sse` servers, enable/disable toggles, and per-client target pills (`mcp.json`).
+4. **Rules Editor (`AGENTS.md`)**: Split-pane Markdown editor with live compiled previews for Claude Code, Cursor (`.mdc`), GitHub Copilot, and Windsurf.
+5. **Skills Manager**: Searchable skills list, `SKILL.md` viewer, per-client junction/symlink health badges, and skill creation modal.
+6. **Hooks & Subagents**: Enable/disable lifecycle hooks in `hooks.manifest.json` and author/edit/delete Markdown subagents compiled to Antigravity, Claude Code, Codex, and Cursor.
+7. **Security Check**: The findings of `onesetup audit` for your global setup and the selected repository, with the affected files.
+8. **Dry-Run Diff & Backup Browser**: See the diff of every planned change and any conflicts before writing, inspect `.agents/.backups/`, undo a whole run, or restore a single file.
+
+### Reviewing a handoff
+
+**Review the handoff** shows three things together before anything is written or started:
+- the note, which you can edit
+- what the chosen agent can take over: instructions, skills, MCP servers, hooks, and subagents
+- the exact changes to its configuration
+
+Your edits are kept when you choose another agent. The agent then starts with the note and the changes you reviewed. If the setup changed in the meantime, nothing is written and you are asked to review it again.
 
 ---
 
 ## Local Development
 
-From the repository root (`C:\Projects\braid`):
+From the repository root:
 
 ```bash
 npm run build

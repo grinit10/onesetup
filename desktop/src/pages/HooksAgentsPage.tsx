@@ -6,9 +6,10 @@ interface HooksAgentsPageProps {
   scope: ActiveScope;
   hooks: HookManifestEntry[];
   subagents: SubagentItem[];
-  onToggleHook: (id: string, enabled: boolean) => Promise<void>;
-  onSaveSubagent: (args: { name: string; description: string; readonly: boolean; body: string }) => Promise<void>;
-  onDeleteSubagent: (name: string) => Promise<void>;
+  /** Actions resolve to false when they failed. */
+  onToggleHook: (id: string, enabled: boolean) => Promise<boolean>;
+  onSaveSubagent: (args: { name: string; description: string; readonly: boolean; body: string }) => Promise<boolean>;
+  onDeleteSubagent: (name: string) => Promise<boolean>;
 }
 
 export function HooksAgentsPage({
@@ -19,13 +20,15 @@ export function HooksAgentsPage({
   onSaveSubagent,
   onDeleteSubagent,
 }: HooksAgentsPageProps) {
-  const [selectedName, setSelectedName] = useState<string>(subagents[0]?.name || '');
+  /** Null while the form holds a new subagent. */
+  const [selectedName, setSelectedName] = useState<string | null>(subagents[0]?.name ?? null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [readonly, setReadonly] = useState(true);
   const [body, setBody] = useState('');
 
   useEffect(() => {
+    if (selectedName === null) return;
     const found = subagents.find((s) => s.name === selectedName) || subagents[0];
     if (found) {
       setSelectedName(found.name);
@@ -37,7 +40,7 @@ export function HooksAgentsPage({
   }, [subagents, selectedName]);
 
   const startNew = () => {
-    setSelectedName('__new__');
+    setSelectedName(null);
     setName('');
     setDescription('Specializes in ...');
     setReadonly(true);
@@ -47,8 +50,10 @@ export function HooksAgentsPage({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await onSaveSubagent({ name, description, readonly, body });
-    setSelectedName(name.trim().toLowerCase());
+    if (!(await onSaveSubagent({ name, description, readonly, body }))) return;
+    // A new subagent is saved under a simplified name.
+    const known = subagents.some((s) => s.name === name.trim());
+    setSelectedName(known ? name.trim() : name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, ''));
   };
 
   return (
@@ -79,6 +84,9 @@ export function HooksAgentsPage({
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={`Enable ${h.id}`}
                   onClick={() => void onToggleHook(h.id, !enabled)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                     enabled
@@ -106,7 +114,7 @@ export function HooksAgentsPage({
           <button
             type="button"
             onClick={startNew}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
           >
             <Plus className="h-3.5 w-3.5" />
             New Subagent
@@ -118,22 +126,25 @@ export function HooksAgentsPage({
             {subagents.map((sa) => (
               <div
                 key={sa.name}
-                onClick={() => setSelectedName(sa.name)}
-                className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-xs transition ${
+                className={`flex items-center justify-between rounded-lg pr-3 text-xs transition ${
                   selectedName === sa.name
                     ? 'bg-[#4F8BFF]/15 text-[#E6ECF4]'
                     : 'text-[#8B97A8] hover:bg-[#0E1116] hover:text-[#E6ECF4]'
                 }`}
               >
-                <span className="flex items-center gap-2 font-medium">
-                  <Bot className="h-3.5 w-3.5 text-[#38BDF8]" />
-                  {sa.name}
-                </span>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onDeleteSubagent(sa.name);
+                  aria-current={selectedName === sa.name}
+                  onClick={() => setSelectedName(sa.name)}
+                  className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left font-medium"
+                >
+                  <Bot className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                  <span className="truncate">{sa.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Delete the subagent "${sa.name}"? A backup is kept.`)) void onDeleteSubagent(sa.name);
                   }}
                   className="text-[#8B97A8] hover:text-[#E55D5D]"
                   aria-label={`Delete ${sa.name}`}
@@ -149,8 +160,8 @@ export function HooksAgentsPage({
             className="space-y-3 rounded-xl border border-[#242C38] bg-[#151A22] p-4 lg:col-span-2"
           >
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-[#8B97A8]">Subagent Name</label>
+              <label className="block">
+                <span className="mb-1 block text-xs text-[#8B97A8]">Subagent Name</span>
                 <input
                   required
                   value={name}
@@ -158,7 +169,7 @@ export function HooksAgentsPage({
                   placeholder="security-auditor"
                   className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                 />
-              </div>
+              </label>
               <div className="flex items-end">
                 <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4]">
                   <input
@@ -172,30 +183,30 @@ export function HooksAgentsPage({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs text-[#8B97A8]">Description</label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-[#8B97A8]">Description</span>
               <input
                 required
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="mb-1 block text-xs text-[#8B97A8]">System Instructions</label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-[#8B97A8]">System Instructions</span>
               <textarea
                 rows={7}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] p-3 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
               />
-            </div>
+            </label>
 
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
               >
                 <Save className="h-3.5 w-3.5" />
                 Save &amp; Sync Subagent

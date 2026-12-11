@@ -21,6 +21,16 @@
   scrollbar-color: #242C38 transparent;
 }
 
+:root {
+  color-scheme: dark;
+}
+
+/* Outside any layer, so it also applies where a utility removes the outline for mouse users. */
+:focus-visible {
+  outline: 2px solid var(--color-cobalt);
+  outline-offset: 2px;
+}
+
 body {
   font-family: var(--font-sans);
   background-color: var(--color-canvas);

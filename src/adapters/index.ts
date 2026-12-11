@@ -5,6 +5,7 @@ import { claudeDesktopAdapter } from './claude-desktop.js';
 import { codexAdapter } from './codex.js';
 import { copilotAdapter } from './copilot.js';
 import { cursorAdapter } from './cursor.js';
+import { devinAdapter } from './devin.js';
 import { geminiCliAdapter } from './gemini-cli.js';
 import { opencodeAdapter } from './opencode.js';
 import { windsurfAdapter } from './windsurf.js';
@@ -16,6 +17,7 @@ export const ALL_ADAPTERS: readonly ClientAdapter[] = [
   codexAdapter,
   cursorAdapter,
   windsurfAdapter,
+  devinAdapter,
   copilotAdapter,
   geminiCliAdapter,
   opencodeAdapter,

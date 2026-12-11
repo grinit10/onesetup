@@ -32,13 +32,14 @@ export function Topbar({
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#242C38] bg-[#11151C] px-5 py-3">
       <div className="flex flex-wrap items-center gap-3">
         {/* Scope Switcher */}
-        <div className="inline-flex rounded-lg border border-[#242C38] bg-[#0E1116] p-0.5 text-xs">
+        <div role="group" aria-label="Scope" className="inline-flex rounded-lg border border-[#242C38] bg-[#0E1116] p-0.5 text-xs">
           <button
             type="button"
+            aria-pressed={scope === 'global'}
             onClick={() => onChangeScope('global')}
             className={`rounded-md px-3 py-1 font-medium transition ${
               scope === 'global'
-                ? 'bg-[#4F8BFF] text-white'
+                ? 'bg-[#2563EB] text-white'
                 : 'text-[#8B97A8] hover:text-[#E6ECF4]'
             }`}
           >
@@ -46,10 +47,11 @@ export function Topbar({
           </button>
           <button
             type="button"
+            aria-pressed={scope === 'workspace'}
             onClick={() => onChangeScope('workspace')}
             className={`rounded-md px-3 py-1 font-medium transition ${
               scope === 'workspace'
-                ? 'bg-[#4F8BFF] text-white'
+                ? 'bg-[#2563EB] text-white'
                 : 'text-[#8B97A8] hover:text-[#E6ECF4]'
             }`}
           >
@@ -107,7 +109,7 @@ export function Topbar({
           type="button"
           onClick={onSync}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#3E7BFA] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
         >
           <Play className="h-3.5 w-3.5" />
           Sync Now

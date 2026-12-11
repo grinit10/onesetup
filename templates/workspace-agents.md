@@ -1,10 +1,10 @@
 # Project Agent Instructions
 
-Canonical repository instructions synced across AI coding clients via `braid` (`agent-braid`).
+Canonical repository instructions synced across AI coding clients via Onesetup.
 
 ## Repository Conventions
 - Edit `AGENTS.md` and `.agents/*`, never generated client shims (`CLAUDE.md`, `.cursor/rules/agents.mdc`, `.windsurf/rules/agents.md`, `.github/copilot-instructions.md`, `.codex/hooks.json`, `.agents/hooks.json`).
-- Run `braid sync --scope workspace` (and `braid check --scope workspace`) after updating `.agents/` or `AGENTS.md`.
+- Run `onesetup sync --scope workspace` (and `onesetup check --scope workspace`) after updating `.agents/` or `AGENTS.md`.
 
 ## Safety & Secrets
 - Never commit `.env*` files, API keys, tokens, or `.agents/memory/local/`.

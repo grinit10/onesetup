@@ -1,30 +1,47 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Eye, Play, RotateCcw } from 'lucide-react';
+import { DiffView } from '../components/DiffView';
 import type { ActiveScope, BackupEntry, SyncResult } from '../types/ipc';
 
 interface BackupsPageProps {
   scope: ActiveScope;
+  workspace: string;
   backups: BackupEntry[];
-  onRunDryRun: () => Promise<SyncResult>;
-  onRestoreBackup: (backupFilePath: string, targetPath: string) => Promise<void>;
+  notify: (kind: 'success' | 'error', message: string) => void;
+  /** Actions resolve to false when they failed. */
+  onRestoreSnapshot: (id: string) => Promise<boolean>;
+  onRestoreBackup: (backupFilePath: string, targetPath: string) => Promise<boolean>;
 }
 
-export function BackupsPage({ scope, backups, onRunDryRun, onRestoreBackup }: BackupsPageProps) {
+export function BackupsPage({ scope, workspace, backups, notify, onRestoreSnapshot, onRestoreBackup }: BackupsPageProps) {
   const [dryRunRes, setDryRunRes] = useState<SyncResult | null>(null);
   const [selectedFile, setSelectedFile] = useState<BackupEntry['files'][number] | null>(null);
   const [previewText, setPreviewText] = useState('');
   const [restoreTarget, setRestoreTarget] = useState('');
 
+  const inspected = useRef('');
+  const fail = (err: unknown) => notify('error', err instanceof Error ? err.message : String(err));
+
   const handleDryRun = async () => {
-    const res = await onRunDryRun();
-    setDryRunRes(res);
+    try {
+      setDryRunRes(await window.onesetupApi.syncNow({ scope, workspace, dryRun: true, scopeAll: scope }));
+    } catch (err) {
+      fail(err);
+    }
   };
 
   const handleInspect = async (f: BackupEntry['files'][number]) => {
     setSelectedFile(f);
     setRestoreTarget(f.guessedTarget || '');
-    const txt = await window.braidApi.readBackupFile({ scope, filePath: f.fullPath });
-    setPreviewText(txt);
+    setPreviewText('');
+    inspected.current = f.fullPath;
+    try {
+      const text = await window.onesetupApi.readBackupFile({ scope, workspace, filePath: f.fullPath });
+      // Another file may have been chosen in the meantime.
+      if (inspected.current === f.fullPath) setPreviewText(text);
+    } catch (err) {
+      fail(err);
+    }
   };
 
   return (
@@ -57,6 +74,12 @@ export function BackupsPage({ scope, backups, onRunDryRun, onRestoreBackup }: Ba
                 </div>
               ))
             )}
+            {dryRunRes.conflicts.map((c) => (
+              <div key={c} className="text-[#E55D5D]">
+                CONFLICT (left untouched): {c}
+              </div>
+            ))}
+            {dryRunRes.diff && <DiffView diff={dryRunRes.diff} />}
           </div>
         )}
       </section>
@@ -77,11 +100,25 @@ export function BackupsPage({ scope, backups, onRunDryRun, onRestoreBackup }: Ba
             ) : (
               backups.map((b) => (
                 <div key={b.timestamp} className="space-y-1">
-                  <div className="font-mono text-[11px] font-semibold text-[#4F8BFF]">{b.timestamp}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-[#4F8BFF]">{b.timestamp}</span>
+                    {b.restorable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Undo the run of ${b.timestamp}? The current state is backed up first.`)) void onRestoreSnapshot(b.timestamp);
+                        }}
+                        className="rounded border border-[#242C38] px-2 py-0.5 text-[11px] text-[#8B97A8] hover:text-[#E6ECF4]"
+                      >
+                        Undo this run
+                      </button>
+                    )}
+                  </div>
                   {b.files.map((f) => (
                     <button
                       key={f.fullPath}
                       type="button"
+                      aria-current={selectedFile?.fullPath === f.fullPath}
                       onClick={() => void handleInspect(f)}
                       className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
                         selectedFile?.fullPath === f.fullPath
@@ -105,13 +142,16 @@ export function BackupsPage({ scope, backups, onRunDryRun, onRestoreBackup }: Ba
                   <input
                     value={restoreTarget}
                     onChange={(e) => setRestoreTarget(e.target.value)}
+                    aria-label="Restore to"
                     placeholder="Target restore path (e.g. C:\Users\...\.claude.json)"
                     className="mono flex-1 rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={!restoreTarget.trim()}
-                    onClick={() => void onRestoreBackup(selectedFile.fullPath, restoreTarget)}
+                    onClick={() => {
+                      if (window.confirm(`Replace ${restoreTarget} with this backup?`)) void onRestoreBackup(selectedFile.fullPath, restoreTarget);
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 py-1.5 text-xs font-semibold text-[#0E1116] hover:bg-[#f0b74f] disabled:opacity-40"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />

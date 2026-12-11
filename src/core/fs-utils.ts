@@ -1,6 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BackupManager, SyncContext, TextWriter } from '../types.js';
+import { foldPath } from './names.js';
 
 export function toPosix(p: string): string {
   return p.replace(/\\/g, '/');
@@ -13,8 +14,11 @@ export function nowStamp(): string {
 }
 
 export function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.toISOString() === b.toISOString();
+  }
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
@@ -22,188 +26,96 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   const recA = a as Record<string, unknown>;
   const recB = b as Record<string, unknown>;
   const ka = Object.keys(recA);
-  const kb = Object.keys(recB);
-  if (ka.length !== kb.length) return false;
-  return ka.every((k) => Object.prototype.hasOwnProperty.call(recB, k) && deepEqual(recA[k], recB[k]));
+  if (ka.length !== Object.keys(recB).length) return false;
+  return ka.every((k) => Object.hasOwn(recB, k) && deepEqual(recA[k], recB[k]));
 }
 
-export function readJsonSafe<T = Record<string, unknown>>(filePath: string, fallback: T | null = null): T | null {
-  if (!fs.existsSync(filePath)) return fallback;
-  const raw = fs.readFileSync(filePath, 'utf8').trim();
-  if (!raw) return fallback;
-  return JSON.parse(raw) as T;
+export function normalizeEol(text: string): string {
+  return text.replace(/\r\n/g, '\n');
 }
 
-export function ensureDir(dirPath: string, dryRun = false): void {
-  if (!dryRun && !fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
+export function sha256(text: string): string {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+export function ensureDir(dirPath: string): void {
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
+export function lstatOrNull(p: string): fs.Stats | null {
+  return fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
 }
 
 export function isSymlinkEntry(p: string): boolean {
+  return lstatOrNull(p)?.isSymbolicLink() ?? false;
+}
+
+/** True when both paths exist and resolve to the same location. */
+export function isSameLocation(a: string, b: string): boolean {
   try {
-    return fs.lstatSync(p).isSymbolicLink();
+    return foldPath(fs.realpathSync(a)) === foldPath(fs.realpathSync(b));
   } catch {
     return false;
   }
 }
 
-export function isLinkTargetEqual(linkPath: string, expectedTarget: string): boolean {
+/** Byte-for-byte comparison of two directory trees. */
+export function dirsEqual(a: string, b: string): boolean {
+  const ea = fs.readdirSync(a).sort();
+  const eb = fs.readdirSync(b).sort();
+  if (!deepEqual(ea, eb)) return false;
+  return ea.every((name) => {
+    const pa = path.join(a, name);
+    const pb = path.join(b, name);
+    const sa = fs.statSync(pa, { throwIfNoEntry: false });
+    const sb = fs.statSync(pb, { throwIfNoEntry: false });
+    if (!sa || !sb || sa.isDirectory() !== sb.isDirectory()) return false;
+    if (sa.isDirectory()) return dirsEqual(pa, pb);
+    return sa.size === sb.size && fs.readFileSync(pa).equals(fs.readFileSync(pb));
+  });
+}
+
+function sleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Replace a file by writing a sibling temp file and renaming it, so readers never see a half-written
+ * config. Existing permissions are kept, and a symlinked file is updated at its real location.
+ */
+export function atomicWriteFile(filePath: string, content: string | Uint8Array, newFileMode = 0o644): void {
+  ensureDir(path.dirname(filePath));
+  const real = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
+  const mode = fs.statSync(real, { throwIfNoEntry: false })?.mode ?? newFileMode;
+  const tmp = `${real}.onesetup-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    const st = fs.lstatSync(linkPath);
-    if (!st.isSymbolicLink()) return false;
-    const real = fs.realpathSync(linkPath);
-    return path.resolve(real).toLowerCase() === path.resolve(expectedTarget).toLowerCase();
-  } catch {
-    return false;
-  }
-}
-
-export function createBackupManager(backupBaseDir: string, disabled = false): BackupManager {
-  let created = false;
-  const backedUp = new Set<string>();
-
-  return {
-    backupFile(targetPath: string): void {
-      if (disabled || !fs.existsSync(targetPath)) return;
-      const resolved = path.resolve(targetPath);
-      if (backedUp.has(resolved)) return;
-      backedUp.add(resolved);
-      if (!created) {
-        fs.mkdirSync(backupBaseDir, { recursive: true });
-        created = true;
-      }
-      const rel = resolved.replace(/^[A-Za-z]:\\?/, '').replace(/[\\/:]/g, '_');
-      fs.copyFileSync(targetPath, path.join(backupBaseDir, rel));
-    },
-    backupDir(targetPath: string, label: string): void {
-      if (disabled || !fs.existsSync(targetPath)) return;
-      const resolved = path.resolve(targetPath);
-      if (backedUp.has(resolved)) return;
-      backedUp.add(resolved);
-      if (!created) {
-        fs.mkdirSync(backupBaseDir, { recursive: true });
-        created = true;
-      }
-      const dest = path.join(backupBaseDir, label);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.cpSync(targetPath, dest, { recursive: true, force: true });
-    },
-  };
-}
-
-export function createTextWriter(ctx: Pick<SyncContext, 'check' | 'dryRun' | 'changes' | 'backups'>): TextWriter {
-  return {
-    writeText(targetPath: string, nextContent: string, label: string, { backup = true } = {}): boolean {
-      const exists = fs.existsSync(targetPath);
-      const prevContent = exists ? fs.readFileSync(targetPath, 'utf8') : null;
-      const normPrev = prevContent === null ? null : prevContent.replace(/\r\n/g, '\n');
-      const normNext = nextContent.replace(/\r\n/g, '\n');
-      if (normPrev === normNext) {
-        return false;
-      }
-      ctx.changes.push(`${exists ? 'UPDATE' : 'CREATE'} ${label} (${targetPath})`);
-      if (ctx.check || ctx.dryRun) {
-        return true;
-      }
-      if (backup && exists) {
-        ctx.backups.backupFile(targetPath);
-      }
-      ensureDir(path.dirname(targetPath), false);
-      fs.writeFileSync(targetPath, normNext, 'utf8');
-      return true;
-    },
-    writeJsonSection(
-      targetPath: string,
-      existingObj: Record<string, unknown> | null,
-      sectionKey: string,
-      nextSectionVal: unknown,
-      label: string,
-      { backup = true } = {}
-    ): boolean {
-      const prevSectionVal = existingObj?.[sectionKey];
-      if (fs.existsSync(targetPath) && deepEqual(prevSectionVal, nextSectionVal)) {
-        return false;
-      }
-      const nextObj = { ...(existingObj || {}), [sectionKey]: nextSectionVal };
-      return this.writeText(targetPath, JSON.stringify(nextObj, null, 2) + '\n', label, { backup });
-    },
-    deleteFile(targetPath: string, label: string): boolean {
-      if (!fs.existsSync(targetPath)) return false;
-      ctx.changes.push(`DELETE ${label} (${targetPath})`);
-      if (ctx.check || ctx.dryRun) return true;
-      ctx.backups.backupFile(targetPath);
-      fs.unlinkSync(targetPath);
-      return true;
-    },
-  };
-}
-
-export function syncSkillsDirectory(args: {
-  ctx: SyncContext;
-  clientName: string;
-  canonicalSkillsDir: string;
-  canonicalSkills: Map<string, string>;
-  targetDir: string;
-  ignoredDirs: Set<string>;
-}): void {
-  const { ctx, clientName, canonicalSkillsDir, canonicalSkills, targetDir, ignoredDirs } = args;
-  const linkType = ctx.platform === 'win32' ? 'junction' : 'dir';
-  if (canonicalSkills.size > 0) {
-    ensureDir(targetDir, ctx.check || ctx.dryRun);
-  }
-
-  for (const [skillName, srcDir] of canonicalSkills.entries()) {
-    const linkPath = path.join(targetDir, skillName);
-    if (fs.existsSync(linkPath) || isSymlinkEntry(linkPath)) {
-      const lstat = fs.lstatSync(linkPath);
-      if (lstat.isSymbolicLink() && isLinkTargetEqual(linkPath, srcDir)) {
-        continue;
-      }
-      ctx.changes.push(`LINK_SKILL ${clientName}/${skillName} -> ${srcDir}`);
-      if (!ctx.check && !ctx.dryRun) {
-        if (lstat.isSymbolicLink()) {
-          fs.unlinkSync(linkPath);
-        } else {
-          ctx.backups.backupDir(linkPath, path.join(`${clientName}-skills`, skillName));
-          fs.rmSync(linkPath, { recursive: true, force: true });
-        }
-        fs.symlinkSync(srcDir, linkPath, linkType);
-      }
-    } else {
-      ctx.changes.push(`LINK_SKILL ${clientName}/${skillName} -> ${srcDir}`);
-      if (!ctx.check && !ctx.dryRun) {
-        ensureDir(targetDir, false);
-        fs.symlinkSync(srcDir, linkPath, linkType);
+    const fd = fs.openSync(tmp, 'wx', mode & 0o777);
+    try {
+      fs.writeFileSync(fd, content, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(tmp, real);
+        return;
+      } catch (err) {
+        // Windows refuses the rename while another process briefly holds the target open.
+        const code = (err as NodeJS.ErrnoException).code ?? '';
+        if (attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw err;
+        sleep(50);
       }
     }
+  } finally {
+    fs.rmSync(tmp, { force: true });
   }
+}
 
-  if (fs.existsSync(targetDir)) {
-    for (const entry of fs.readdirSync(targetDir)) {
-      if (ignoredDirs.has(entry)) continue;
-      const entryPath = path.join(targetDir, entry);
-      let lstat: fs.Stats;
-      try {
-        lstat = fs.lstatSync(entryPath);
-      } catch {
-        continue;
-      }
-      if (!lstat.isSymbolicLink()) continue;
-      let rawTarget = '';
-      try {
-        rawTarget = fs.readlinkSync(entryPath);
-      } catch {
-        rawTarget = '';
-      }
-      const resolvedTarget = path.resolve(path.dirname(entryPath), rawTarget).toLowerCase();
-      const canonicalPrefix = path.resolve(canonicalSkillsDir).toLowerCase();
-      if (resolvedTarget.startsWith(canonicalPrefix) && !canonicalSkills.has(entry)) {
-        ctx.changes.push(`PRUNE_SKILL_LINK ${clientName}/${entry}`);
-        if (!ctx.check && !ctx.dryRun) {
-          fs.unlinkSync(entryPath);
-        }
-      }
-    }
+/** Return `<dir>/<base><ext>`, adding `-2`, `-3`, ... until the name is free. */
+export function uniquePath(dir: string, base: string, ext = ''): string {
+  for (let i = 1; ; i += 1) {
+    const candidate = path.join(dir, `${base}${i === 1 ? '' : `-${i}`}${ext}`);
+    if (!lstatOrNull(candidate)) return candidate;
   }
 }

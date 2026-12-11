@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { CheckCircle2, ExternalLink, FolderPlus, AlertTriangle, Stethoscope } from 'lucide-react';
-import { LoomTopology } from '../components/LoomTopology';
+import { SetupMap } from '../components/SetupMap';
 import type { ActiveScope, ClientId, DashboardData } from '../types/ipc';
 
 interface OverviewPageProps {
   scope: ActiveScope;
   dashboard: DashboardData;
   busy: boolean;
-  onInitScope: (importExisting: boolean) => Promise<void>;
-  onSyncNow: () => Promise<void>;
+  onInitScope: (importExisting: boolean) => Promise<boolean>;
+  onSyncNow: () => Promise<boolean>;
 }
 
 export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }: OverviewPageProps) {
@@ -43,7 +43,7 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }:
                 type="button"
                 disabled={busy}
                 onClick={() => void onInitScope(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 Initialize &amp; Import Existing
@@ -53,8 +53,8 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }:
         </div>
       )}
 
-      {/* Loom Topology Signature Component */}
-      <LoomTopology
+      {/* Setup map */}
+      <SetupMap
         scope={scope}
         clients={dashboard.clients}
         capabilities={dashboard.capabilities}
@@ -94,7 +94,7 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }:
             </p>
           ) : (
             <ul className="max-h-48 space-y-1.5 overflow-y-auto font-mono text-[11px] text-[#E5A93C]">
-              {dashboard.check.changes.map((c, idx) => (
+              {[...dashboard.check.conflicts.map((c) => `CONFLICT (left untouched): ${c}`), ...dashboard.check.changes].map((c, idx) => (
                 <li key={idx} className="rounded bg-[#0E1116] px-2.5 py-1.5">
                   {c}
                 </li>
@@ -132,7 +132,7 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }:
         </div>
       </div>
 
-      {/* 9-Client Matrix Grid */}
+      {/* Client grid */}
       <div>
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#8B97A8]">
           Detected Client Matrix
@@ -148,32 +148,31 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }:
             return (
               <div
                 key={client.id}
-                onClick={() => setSelectedClientId(client.id)}
-                className={`cursor-pointer rounded-xl border p-3.5 transition ${
+                className={`rounded-xl border p-3.5 transition ${
                   isSelected
                     ? 'border-[#4F8BFF] bg-[#1A212C]'
                     : 'border-[#242C38] bg-[#151A22] hover:border-[#344052]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
+                  <button type="button" aria-pressed={isSelected} onClick={() => setSelectedClientId(isSelected ? null : client.id)} className="min-w-0 flex-1 text-left">
+                    <span className="flex items-center gap-2">
                       <span
+                        role="img"
+                        aria-label={client.installed ? 'Installed' : 'Not detected'}
                         className={`h-2 w-2 rounded-full ${
                           client.installed ? 'bg-[#2EC486]' : 'bg-[#4B5565]'
                         }`}
                       />
                       <span className="text-sm font-semibold text-[#E6ECF4]">{client.label}</span>
-                    </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-[#8B97A8]">{client.id}</div>
-                  </div>
+                    </span>
+                    <span className="mt-0.5 block font-mono text-[11px] text-[#8B97A8]">{client.id}</span>
+                  </button>
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void window.braidApi.openPathInExplorer(client.primaryPath);
-                    }}
+                    onClick={() => void window.onesetupApi.openPathInExplorer(client.primaryPath)}
                     title="Open config location"
+                    aria-label={`Open config location of ${client.label}`}
                     className="rounded-md border border-[#242C38] p-1 text-[#8B97A8] hover:border-[#4F8BFF] hover:text-[#E6ECF4]"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />

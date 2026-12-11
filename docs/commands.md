@@ -1,0 +1,59 @@
+# Command reference
+
+`onesetup --help` prints the same information in your terminal.
+
+## Continue work
+
+| Command | What it does |
+| :--- | :--- |
+| `onesetup switch <agent>` | Capture the current work, sync the agent's setup, and continue there |
+| `onesetup handoff status` | Show the current note |
+| `onesetup handoff sessions` | List earlier sessions you can continue |
+| `onesetup handoff capture` | Save a note from the latest session without switching |
+| `onesetup handoff init` | Start a note that you fill in yourself |
+| `onesetup handoff archive` | File the note away when the work is done |
+| `onesetup handoff auto` | Show whether automatic capture is on, and what stands in its way |
+| `onesetup handoff auto on` or `auto off` | Turn automatic capture on or off |
+
+| Option | For | What it does |
+| :--- | :--- | :--- |
+| `--from <agent>` | `switch`, `handoff capture`, `handoff sessions` | Use sessions of this agent: `claude-code`, `codex`, `copilot`, `gemini-cli`, or `cursor`. Without it, the most recent session is used. `switch` leaves out the agent it opens |
+| `--session <id>` | `switch`, `handoff capture` | Use this session. The first few characters of the id are enough |
+| `--no-sync` | `switch` | Leave the agent's configuration alone |
+| `--no-open` | `switch` | Prepare everything, but do not start the agent |
+| `--auto` | `handoff capture` | Only refresh a captured note, never one written by hand |
+| `--slug <name>` | `handoff archive` | Name of the archived note |
+
+`claude`, `gemini`, and `agy` are short for `claude-code`, `gemini-cli`, and `antigravity` in `onesetup switch`.
+
+## Manage your setup
+
+| Command | What it does | Changes files |
+| :--- | :--- | :---: |
+| `onesetup init` | Create `~/.agents/`, or a repository's `.agents/` | ✓ |
+| `onesetup sync` | Write your setup to your agents. Also runs when you give no command | ✓ |
+| `onesetup check` | Exit with 1 if anything is out of sync or in conflict | — |
+| `onesetup restore` | Undo a sync or an init | ✓ |
+| `onesetup doctor` | Check that every configuration file can be read and every skill link works | — |
+| `onesetup detect` | List the supported agents, whether they are installed, and their paths | — |
+| `onesetup audit` | Look for leaked keys, risky MCP servers, and unsafe hooks. Exits with 1 if it finds a serious problem | — |
+
+| Option | For | What it does |
+| :--- | :--- | :--- |
+| `--scope <scope>` | Most commands | `global` for your computer, `workspace` for the repository, or `all`. Without it, `init` uses `global` and the others use `all`. `restore` needs one of the first two |
+| `--clients <list>` | `init`, `sync`, `check` | Only these agents, such as `claude-code,codex`. Also `all` or `auto` |
+| `--import`, `--no-import` | `init` | Bring in your existing instructions, skills, and MCP servers, or do not. On by default the first time in a repository |
+| `--adopt` | `sync` | Replace content that is in the way. The old version is saved first |
+| `--list`, `--id <backup>` | `restore` | List the backups, or choose one. Without `--id`, the latest is used |
+| `--force` | `init`, `restore`, `handoff auto on` | `init`: reset your files to the templates. `restore`: overwrite later edits. `auto on`: replace a session hook you edited. A backup is kept |
+| `--check` | `sync` | Same as `onesetup check` |
+
+## Everywhere
+
+| Option | What it does |
+| :--- | :--- |
+| `--diff` | Show every change line by line and write nothing. For `switch`, `sync`, and `restore` |
+| `--dry-run` | Show what would happen and write nothing. For `switch`, `sync`, `restore`, and `handoff capture` |
+| `--workspace <path>` | Use this repository instead of the current folder |
+| `-h`, `--help` | Show the help |
+| `-v`, `--version` | Show the version |

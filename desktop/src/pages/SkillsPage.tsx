@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Plus, Search, XCircle } from 'lucide-react';
+import { Modal } from '../components/Modal';
 import type { ActiveScope, SkillEntry } from '../types/ipc';
 
 interface SkillsPageProps {
   scope: ActiveScope;
   skills: SkillEntry[];
-  onCreateSkill: (args: { name: string; description: string; body: string }) => Promise<void>;
+  notify: (kind: 'success' | 'error', message: string) => void;
+  /** Resolves to false when it failed. */
+  onCreateSkill: (args: { name: string; description: string; body: string }) => Promise<boolean>;
 }
 
-export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
+export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageProps) {
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<SkillEntry | null>(skills[0] || null);
+  const [selectedName, setSelectedName] = useState<string | null>(null);
+  // Looked up every time, so its link status is the current one.
+  const selected = skills.find((s) => s.name === selectedName) ?? skills[0] ?? null;
+  const skillMdPath = selected?.skillMdPath;
   const [content, setContent] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -25,20 +31,25 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
   );
 
   useEffect(() => {
-    if (!selected && skills[0]) setSelected(skills[0]);
-  }, [skills, selected]);
-
-  useEffect(() => {
-    if (!selected) {
-      setContent('');
-      return;
-    }
-    void window.braidApi.readSkill({ skillMdPath: selected.skillMdPath }).then(setContent);
-  }, [selected]);
+    setContent('');
+    if (!skillMdPath) return;
+    let stale = false;
+    window.onesetupApi
+      .readSkill({ skillMdPath })
+      .then((text) => {
+        if (!stale) setContent(text);
+      })
+      .catch((err: unknown) => {
+        if (!stale) notify('error', err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      stale = true;
+    };
+  }, [skillMdPath, notify]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onCreateSkill({ name: newName, description: newDesc, body: newBody });
+    if (!(await onCreateSkill({ name: newName, description: newDesc, body: newBody }))) return;
     setModalOpen(false);
     setNewName('');
     setNewDesc('');
@@ -56,7 +67,7 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
         >
           <Plus className="h-3.5 w-3.5" />
           New Skill
@@ -70,6 +81,7 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              aria-label="Filter skills"
               placeholder="Filter skills..."
               className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] py-1.5 pl-8 pr-3 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
             />
@@ -82,16 +94,17 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
                 <button
                   key={s.name}
                   type="button"
-                  onClick={() => setSelected(s)}
+                  aria-current={active}
+                  onClick={() => setSelectedName(s.name)}
                   className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
                     active ? 'bg-[#4F8BFF]/15 text-[#E6ECF4]' : 'text-[#8B97A8] hover:bg-[#0E1116] hover:text-[#E6ECF4]'
                   }`}
                 >
                   <span className="truncate font-medium">{s.name}</span>
                   {allLinked ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#2EC486]" />
+                    <CheckCircle2 aria-label="linked" className="h-3.5 w-3.5 shrink-0 text-[#2EC486]" />
                   ) : (
-                    <XCircle className="h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
+                    <XCircle aria-label="pending sync" className="h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
                   )}
                 </button>
               );
@@ -135,14 +148,10 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={(e) => void handleCreate(e)}
-            className="w-full max-w-lg space-y-4 rounded-xl border border-[#242C38] bg-[#151A22] p-5 shadow-2xl"
-          >
-            <h3 className="text-sm font-semibold text-[#E6ECF4]">Create New Canonical Skill</h3>
-            <div>
-              <label className="mb-1 block text-xs text-[#8B97A8]">Skill Slug</label>
+        <Modal title="Create New Canonical Skill" onClose={() => setModalOpen(false)}>
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
+            <label className="block">
+              <span className="mb-1 block text-xs text-[#8B97A8]">Skill Slug</span>
               <input
                 required
                 value={newName}
@@ -150,9 +159,9 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
                 placeholder="release-checklist"
                 className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#8B97A8]">Description (trigger prompt)</label>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-[#8B97A8]">Description (trigger prompt)</span>
               <input
                 required
                 value={newDesc}
@@ -160,16 +169,16 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
                 placeholder="Use this skill when preparing a release PR or npm publish."
                 className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#8B97A8]">SKILL.md Instructions</label>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-[#8B97A8]">SKILL.md Instructions</span>
               <textarea
                 rows={6}
                 value={newBody}
                 onChange={(e) => setNewBody(e.target.value)}
                 className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] p-3 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
               />
-            </div>
+            </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -180,13 +189,13 @@ export function SkillsPage({ scope, skills, onCreateSkill }: SkillsPageProps) {
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+                className="rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
               >
                 Create &amp; Link
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

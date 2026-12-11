@@ -1,0 +1,24 @@
+name: Client format change or new client
+description: A client changed its configuration format, or Onesetup should support another one
+labels: [client]
+body:
+  - type: input
+    id: client
+    attributes:
+      label: Client and version
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official documentation
+      description: Link to the page that describes the path or format.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What should Onesetup read or write?
+      description: Include a minimal config file the client accepts.
+    validations:
+      required: true

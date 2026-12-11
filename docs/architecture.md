@@ -1,4 +1,6 @@
-# `braid` Architecture & Canonical Schemas
+# The `.agents/` folder
+
+This page describes the files you edit. Onesetup reads them and writes each client's own format; see the [client reference](./clients.md) for the results.
 
 ## Directory Layouts
 
@@ -6,8 +8,8 @@
 ```text
 ~/.agents/
 ├── AGENTS.md                  # Global instructions & safety guardrails
-├── braid.config.json          # Enabled global client adapters & ignored skill dirs
-├── mcp.json                   # Global MCP server registry (stdio + http)
+├── onesetup.config.json       # Enabled global client adapters & ignored skill dirs
+├── mcp.json                   # Global MCP server registry
 ├── hooks.manifest.json        # Global lifecycle hook declarations
 ├── hooks/
 │   ├── guard-dangerous-git.mjs
@@ -23,7 +25,7 @@
 │   ├── active-context.md      # Cross-project scratchpad injected on SessionStart
 │   └── handoffs/              # Archived completed handoffs
 ├── .state/                    # Managed ID tracking (managed-global.json)
-└── .backups/                  # Timestamped pre-mutation backups
+└── .backups/                  # One folder per run, used by `onesetup restore`
 ```
 
 ### Workspace Canonical Root (`<repo>/`)
@@ -31,7 +33,7 @@
 <repo>/
 ├── AGENTS.md                  # Canonical repo instructions (committed)
 └── .agents/
-    ├── braid.config.json      # Enabled workspace clients (committed)
+    ├── onesetup.config.json   # Enabled workspace clients (committed)
     ├── mcp.json               # Team-shareable repo MCP servers (committed)
     ├── hooks.manifest.json    # Repo lifecycle hook declarations (committed)
     ├── hooks/                 # Portable Node hooks (committed)
@@ -42,7 +44,7 @@
     │   └── local/             # Gitignored personal session state
     │       ├── HANDOFF.md
     │       └── SESSION_LOG.md
-    ├── .state/                # Gitignored managed ID tracking
+    ├── .state/                # What Onesetup wrote, so it can clean up after itself (committed)
     └── .backups/              # Gitignored local backups
 ```
 
@@ -50,7 +52,7 @@
 
 ## Configuration Schemas
 
-### `braid.config.json`
+### `onesetup.config.json`
 ```json
 {
   "version": 1,
@@ -87,8 +89,24 @@
   }
 }
 ```
-- `enabled`: Set `false` to temporarily disable and remove the server from all clients on next `braid sync`.
-- `targets`: Optional `ClientId[]` allowlist; omit to include all clients that support the transport (`claude-desktop` automatically skips `http` entries with a warning).
+- `enabled`: Set to `false` to remove the server from all clients on the next sync while keeping its definition.
+- `transport`: `stdio` (the default), `http` for Streamable HTTP, or `sse` for the older HTTP+SSE transport. A client that does not support the transport is skipped with a warning.
+- `targets`: Clients that should get this server. Omit it to include every client.
+- `native`: Settings that only one client understands. They are copied as they are into that client's entry and nowhere else:
+
+```json
+{
+  "command": "uvx",
+  "args": ["mcp-server-git"],
+  "native": {
+    "codex": { "startup_timeout_sec": 60 }
+  }
+}
+```
+
+`onesetup init --import` fills in `native` for you. Settings you add directly in a client's entry are preserved too.
+
+Values such as `${GITHUB_TOKEN}` are copied unchanged. Whether they are expanded, and with which syntax, depends on the client. Do not commit real tokens in a repository's `mcp.json`.
 
 ### `hooks.manifest.json`
 ```json
@@ -96,7 +114,7 @@
   "version": 1,
   "hooks": [
     {
-      "id": "braid-git-guardrails",
+      "id": "onesetup-git-guardrails",
       "enabled": true,
       "event": "PreToolUse",
       "toolCategory": "shell",
@@ -104,7 +122,7 @@
       "timeout": 10
     },
     {
-      "id": "braid-session-memory",
+      "id": "onesetup-session-memory",
       "enabled": true,
       "event": "SessionStart",
       "script": "hooks/session-memory-inject.mjs",
@@ -113,7 +131,12 @@
   ]
 }
 ```
-- `toolCategory: "shell"` automatically maps to `"run_command"` in Antigravity and `"Bash"` in Claude Code & Codex.
+- `script`: Path relative to `.agents/`. Only letters, digits, spaces, and `_ - . @ /` are allowed.
+- `event`: `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, or `Stop`.
+- `targets`: optional list of clients that get the hook. Defaults to all of them.
+- `toolCategory: "shell"` selects each client's shell tool. For any other tool, set `matcher` to the client's own pattern.
+
+See [Hooks](./hooks.md) for how each client runs them.
 
 ### `subagents/<name>.md`
 ```markdown
@@ -125,4 +148,5 @@ readonly: true
 
 Instructions for the subagent...
 ```
-- `readonly: true` restricts compiled tool lists (`view_file, run_command, search_web, send_message` in Antigravity; `Read, Grep, Glob, Bash` in Claude Code). Set `readonly: false` to grant write/edit tools.
+- `name` must be a plain file name, because it becomes one in each client.
+- `readonly: true` leaves out the file editing tools in Antigravity and Claude Code, and sets `readonly` in Cursor. Antigravity and Claude Code subagents keep the shell tool, so this is guidance for the agent and not a security boundary. Onesetup does not apply it in Codex.

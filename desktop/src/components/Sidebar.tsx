@@ -6,6 +6,7 @@ import {
   GitBranch,
   History,
   Layers,
+  ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import type { NavTab } from '../types/ipc';
@@ -28,12 +29,13 @@ const NAV_ITEMS: Array<{
   icon: typeof Activity;
   badgeKey?: 'drift' | 'mcp' | 'skills' | 'hooks';
 }> = [
+  { id: 'handoff', label: 'Continue Work', icon: GitBranch },
   { id: 'overview', label: 'Overview', icon: Activity, badgeKey: 'drift' },
   { id: 'mcp', label: 'MCP Servers', icon: Cpu, badgeKey: 'mcp' },
   { id: 'rules', label: 'Rules (AGENTS.md)', icon: FileText },
   { id: 'skills', label: 'Skills', icon: BookOpen, badgeKey: 'skills' },
   { id: 'hooks', label: 'Hooks & Subagents', icon: ShieldCheck, badgeKey: 'hooks' },
-  { id: 'handoff', label: 'Handoff & Memory', icon: GitBranch },
+  { id: 'security', label: 'Security Check', icon: ShieldAlert },
   { id: 'backups', label: 'Diff & Backups', icon: History },
 ];
 
@@ -45,8 +47,8 @@ export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarP
           <Layers className="h-4.5 w-4.5" />
         </div>
         <div>
-          <div className="text-sm font-bold tracking-tight text-[#E6ECF4]">Braid</div>
-          <div className="text-[11px] text-[#8B97A8]">Unified Agentic Layer</div>
+          <div className="text-sm font-bold tracking-tight text-[#E6ECF4]">Onesetup</div>
+          <div className="text-[11px] text-[#8B97A8]">Continue in any agent</div>
         </div>
       </div>
 
@@ -72,6 +74,7 @@ export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarP
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => onSelectTab(item.id)}
               className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
                 active
@@ -94,8 +97,8 @@ export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarP
       </nav>
 
       <div className="border-t border-[#242C38] px-4 py-3 text-[11px] text-[#8B97A8]">
-        <div>agent-braid v0.1.0</div>
-        <div className="mt-0.5 text-[10px] text-[#6B7688]">9 client adapters • local-first</div>
+        <div>onesetup v0.1.0</div>
+        <div className="mt-0.5 text-[10px] text-[#8B97A8]">10 client adapters • local-first</div>
       </div>
     </aside>
   );

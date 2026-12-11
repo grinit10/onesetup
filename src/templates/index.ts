@@ -17,7 +17,7 @@ function findTemplatesDir(): string {
     if (!parent || parent === cur) break;
     cur = parent;
   }
-  throw new Error('Could not locate braid templates/ directory.');
+  throw new Error('Could not locate Onesetup templates/ directory.');
 }
 
 const TEMPLATES_DIR = findTemplatesDir();

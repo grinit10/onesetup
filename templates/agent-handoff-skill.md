@@ -19,7 +19,7 @@ Use this protocol so any agent can pick up work cleanly without repeating discov
 
 ## When Saving a Handoff Before Switching Agents
 
-1. Ensure `.agents/memory/local/HANDOFF.md` exists (run `braid handoff init`) or update `~/.agents/memory/active-context.md` if outside a repo.
+1. Ensure `.agents/memory/local/HANDOFF.md` exists (run `onesetup handoff init`, or `onesetup handoff capture` to start from the recorded session) or update `~/.agents/memory/active-context.md` if outside a repo.
 2. Write a concise update covering:
    - **Timestamp & Last Agent**: ISO date/time and which agent wrote the note.
    - **Branch & Commit**: Current branch and HEAD short SHA.
@@ -31,6 +31,8 @@ Use this protocol so any agent can pick up work cleanly without repeating discov
 3. Append a 1-line summary entry to `.agents/memory/local/SESSION_LOG.md`.
 4. Never include secrets, tokens, or `.env` values in any handoff or memory file.
 
+5. Tell the user to run `onesetup switch <client>` in their own terminal. It opens the next agent on this note.
+
 ## Archiving Completed Handoffs
 
-Run `braid handoff archive --slug <short-name>` to move the completed handoff into `~/.agents/memory/handoffs/` and reset `.agents/memory/local/HANDOFF.md`.
+Run `onesetup handoff archive --slug <short-name>` to move the completed handoff into `~/.agents/memory/handoffs/` and reset `.agents/memory/local/HANDOFF.md`.

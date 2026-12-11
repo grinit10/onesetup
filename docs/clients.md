@@ -1,26 +1,44 @@
-# Supported Clients & Path Reference
+# Client reference
+
+These are the files Onesetup reads and writes for each client. "—" means Onesetup does not sync it yet. It does not mean the client lacks the feature.
+
+Clients change their formats. If one no longer matches this page, please open a "Client format change" issue with a link to the client's documentation.
 
 ## Cross-Platform Path Matrix
 
 | Client (`id`) | Scope | Rules | Skills | MCP / Settings | Hooks & Subagents |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`antigravity`** | Global | `~/.gemini/GEMINI.md` | `~/.gemini/config/skills/` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/hooks.json`<br>`~/.gemini/config/plugins/braid-agents/agents/*.md` |
-| | Workspace | `AGENTS.md` (native) | `.agents/skills/` (native) | `.agents/plugins/braid-workspace/mcp_config.json` | `.agents/hooks.json`<br>`.agents/plugins/braid-workspace/agents/*.md` |
+| **`antigravity`** | Global | `~/.gemini/GEMINI.md` | `~/.gemini/config/skills/` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/hooks.json`<br>`~/.gemini/config/plugins/onesetup-agents/agents/*.md` |
+| | Workspace | `AGENTS.md` (native) | `.agents/skills/` (native) | `.agents/plugins/onesetup-workspace/mcp_config.json` | `.agents/hooks.json`<br>`.agents/plugins/onesetup-workspace/agents/*.md` |
 | **`claude-code`** | Global | `~/.claude/CLAUDE.md` | `~/.claude/skills/` | `~/.claude.json` (`mcpServers`) | `~/.claude/settings.json` (`hooks`)<br>`~/.claude/agents/*.md` |
 | | Workspace | `CLAUDE.md` (`@AGENTS.md`) | `.claude/skills/` | `.mcp.json` (`mcpServers`) | `.claude/settings.json` (`hooks`)<br>`.claude/agents/*.md` |
 | **`claude-desktop`** | Global | — | — | **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`<br>**Linux**: `~/.config/Claude/claude_desktop_config.json`<br>**Windows**: `%LOCALAPPDATA%\Claude-Data\claude_*\claude_desktop_config.json` (fallback `%APPDATA%\Claude\claude_desktop_config.json`) | — |
 | **`codex`** | Global | `~/.codex/AGENTS.md` | `~/.codex/skills/` | `~/.codex/config.toml` (`[mcp_servers.<id>]`) | `~/.codex/hooks.json`<br>`~/.codex/agents/*.toml` |
 | | Workspace | `AGENTS.md` (native) | `.agents/skills/` (native) | `.codex/config.toml` | `.codex/hooks.json`<br>`.codex/agents/*.toml` |
-| **`cursor`** | Global | — | `~/.cursor/skills/` | `~/.cursor/mcp.json` (`mcpServers`) | — |
-| | Workspace | `.cursor/rules/agents.mdc` | `.cursor/skills/` | `.cursor/mcp.json` (`mcpServers`) | — |
-| **`windsurf`** | Global | — | — | `~/.codeium/windsurf/mcp_config.json` (`mcpServers`) | — |
+| **`cursor`** | Global | — | `~/.cursor/skills/` | `~/.cursor/mcp.json` (`mcpServers`) | `~/.cursor/hooks.json`<br>`~/.cursor/agents/*.md` |
+| | Workspace | `.cursor/rules/agents.mdc` | `.cursor/skills/` | `.cursor/mcp.json` (`mcpServers`) | `.cursor/hooks.json`<br>`.cursor/agents/*.md` |
+| **`windsurf`** (legacy) | Global | — | — | `~/.codeium/windsurf/mcp_config.json` (`mcpServers`) | — |
 | | Workspace | `.windsurf/rules/agents.md` | — | — | — |
+| **`devin`** | Global | **macOS/Linux**: `~/.config/devin/AGENTS.md`<br>**Windows**: `%APPDATA%\devin\AGENTS.md` | `~/.agents/skills/` (native) | `mcp_config.json` in the same folder (`mcpServers`) | — |
+| | Workspace | `AGENTS.md` (native) | `.agents/skills/` (native) | `.devin/mcp_config.json` (`mcpServers`) | — |
 | **`copilot`** | Global | — | `~/.copilot/skills/` | — | — |
 | | Workspace | `.github/copilot-instructions.md` | `.github/skills/` | `.vscode/mcp.json` (`servers`) | — |
-| **`gemini-cli`** | Global | `~/.gemini/GEMINI.md` | — | `~/.gemini/settings.json` (`mcpServers`) | — |
+| **`gemini-cli`** (legacy) | Global | `~/.gemini/GEMINI.md` | — | `~/.gemini/settings.json` (`mcpServers`) | — |
 | | Workspace | `GEMINI.md` | — | — | — |
 | **`opencode`** | Global | — | `~/.config/opencode/skills/` | `~/.config/opencode/opencode.json` (`mcp`) | — |
 | | Workspace | `AGENTS.md` (native) | — | `opencode.json` (`mcp`) | — |
+
+Clients marked legacy still work for existing setups, but their vendors have moved most users to another product.
+
+`windsurf` writes the files used before Windsurf's documentation moved to [Devin Desktop](https://docs.devin.ai/desktop/devin-local/customizations). That page still lists `.windsurf/rules/` as supported but does not mention `~/.codeium/windsurf/mcp_config.json`, so use `devin` on current versions. Devin also reads `~/.claude/CLAUDE.md`, so if you sync both clients globally it sees the same instructions twice.
+
+On Linux, `$XDG_CONFIG_HOME` is used instead of `~/.config` when it is set. OpenCode's `opencode.jsonc` is used when it exists and `opencode.json` does not.
+
+`gemini-cli` and `antigravity` share `~/.gemini/GEMINI.md` and write the same content to it.
+
+## How a repository's clients are chosen
+
+`onesetup init --scope workspace` looks for files that belong to a client, such as `CLAUDE.md`, `.cursor/`, or `.codex/`, and selects those clients. If there are none it selects the clients installed on your machine, and if there are none of those either, Antigravity, Claude Code, and Codex. The choice is saved in `.agents/onesetup.config.json`, where you can change it. `--clients` overrides it.
 
 ---
 
@@ -34,14 +52,26 @@ From one canonical entry in `mcp.json`:
   "git": { "transport": "stdio", "command": "uvx", "args": ["mcp-server-git"] }
 }
 ```
-`braid` generates each client's exact schema:
-- **VS Code / Copilot (`.vscode/mcp.json`)**: uses `"servers"` with `"type": "http" | "stdio"`.
-- **OpenCode (`opencode.json`)**: uses `"mcp"` with `"type": "remote"` (`url`) or `"type": "local"` (`command: ["uvx", "mcp-server-git"]`, `enabled: true`).
-- **Codex (`config.toml`)**: renders `[mcp_servers.git]` (`command = 'uvx'`, `args = ['mcp-server-git']`) and `[mcp_servers.docs]` (`url = 'https://mcp.example.com/mcp'`) inside `# >>> BEGIN BRAID MANAGED MCP >>>`.
-- **Claude Desktop (`claude_desktop_config.json`)**: writes `git` under `mcpServers` and warns/skips `docs` (because Claude Desktop desktop config expects `stdio` entries).
+Onesetup writes these fields:
+
+| Client | Local server | Streamable HTTP | Legacy SSE | Headers |
+| :--- | :--- | :--- | :--- | :--- |
+| Antigravity | `command`, `args`, `env` | `serverUrl` | skipped | `headers` |
+| Claude Code | `type: "stdio"`, `command`, `args`, `env` | `type: "http"`, `url` | `type: "sse"`, `url` | `headers` |
+| Claude Desktop | `command`, `args`, `env` | skipped | skipped | — |
+| Codex | `command`, `args`, `env` | `url` | skipped | `http_headers` |
+| Cursor | `command`, `args`, `env` | `url` | `url` | `headers` |
+| Windsurf ¹ | `command`, `args`, `env` | `serverUrl` | `serverUrl` | `headers` |
+| Devin | `command`, `args`, `env` | `transport: "http"`, `url` | `transport: "sse"`, `url` | `headers` |
+| Copilot (VS Code) | `type: "stdio"`, `command`, `args`, `env` | `type: "http"`, `url` | `type: "sse"`, `url` | `headers` |
+| Gemini CLI | `command`, `args`, `env` | `httpUrl` | `url` | `headers` |
+| OpenCode | `type: "local"`, `command` (array), `environment`, `enabled` | `type: "remote"`, `url`, `enabled` | `type: "remote"`, `url`, `enabled` | `headers` |
+
+"Skipped" servers are reported as a warning. ¹ Not confirmed against Windsurf's current documentation.
 
 ### Subagent Translation
 From `.agents/subagents/code-reviewer.md`:
-- **Antigravity**: `.agents/plugins/braid-workspace/agents/code-reviewer.md` with `subagent: true`, `inheritMcp: true`, and `tools: [view_file, run_command, search_web, send_message]`.
+- **Antigravity**: `.agents/plugins/onesetup-workspace/agents/code-reviewer.md` with `subagent: true`, `inheritMcp: true`, and `tools: [view_file, run_command, search_web, send_message]`.
 - **Claude Code**: `.claude/agents/code-reviewer.md` with `tools: Read, Grep, Glob, Bash`.
 - **Codex**: `.codex/agents/code-reviewer.toml` with `name`, `description`, and multiline `developer_instructions = """..."""`.
+- **Cursor**: `.cursor/agents/code-reviewer.md` with `name`, `description`, and `readonly`.

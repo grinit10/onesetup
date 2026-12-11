@@ -11,7 +11,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastState | null; onDismis
   const isErr = toast.kind === 'error';
   return (
     <div
-      role="status"
+      role={isErr ? 'alert' : 'status'}
       className={`fixed bottom-4 right-4 z-50 flex max-w-md items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs shadow-xl ${
         isErr
           ? 'border-[#E55D5D]/50 bg-[#231418] text-[#F8B4B4]'
@@ -19,8 +19,8 @@ export function Toast({ toast, onDismiss }: { toast: ToastState | null; onDismis
       }`}
     >
       {isErr ? <AlertCircle className="h-4 w-4 shrink-0 text-[#E55D5D]" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2EC486]" />}
-      <span className="flex-1">{toast.message}</span>
-      <button type="button" onClick={onDismiss} className="opacity-70 hover:opacity-100" aria-label="Dismiss">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{toast.message}</span>
+      <button type="button" onClick={onDismiss} className="shrink-0 opacity-70 hover:opacity-100" aria-label="Dismiss">
         <X className="h-3.5 w-3.5" />
       </button>
     </div>

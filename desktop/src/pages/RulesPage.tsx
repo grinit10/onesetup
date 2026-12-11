@@ -7,10 +7,11 @@ interface RulesPageProps {
   filePath: string;
   initialContent: string;
   previews: { claude: string; cursor: string; copilot: string; windsurf: string };
-  onSaveAndSync: (content: string) => Promise<void>;
+  onSaveAndSync: (content: string) => Promise<boolean>;
+  onDirtyChange: (dirty: boolean) => void;
 }
 
-export function RulesPage({ scope, filePath, initialContent, previews, onSaveAndSync }: RulesPageProps) {
+export function RulesPage({ scope, filePath, initialContent, previews, onSaveAndSync, onDirtyChange }: RulesPageProps) {
   const [draft, setDraft] = useState(initialContent);
   const [previewTab, setPreviewTab] = useState<'claude' | 'cursor' | 'copilot' | 'windsurf'>('claude');
   const [saving, setSaving] = useState(false);
@@ -20,6 +21,10 @@ export function RulesPage({ scope, filePath, initialContent, previews, onSaveAnd
   }, [initialContent, filePath]);
 
   const dirty = draft !== initialContent;
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -41,7 +46,7 @@ export function RulesPage({ scope, filePath, initialContent, previews, onSaveAnd
           type="button"
           disabled={!dirty || saving}
           onClick={() => void handleSave()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA] disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
         >
           <Save className="h-3.5 w-3.5" />
           {saving ? 'Saving...' : dirty ? 'Save & Sync Rules' : 'Saved'}
@@ -58,6 +63,7 @@ export function RulesPage({ scope, filePath, initialContent, previews, onSaveAnd
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
+            aria-label="AGENTS.md"
             className="mono flex-1 resize-none rounded-lg border border-[#242C38] bg-[#0E1116] p-3 text-xs leading-relaxed text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
           />
         </div>
@@ -70,6 +76,7 @@ export function RulesPage({ scope, filePath, initialContent, previews, onSaveAnd
                 <button
                   key={tab}
                   type="button"
+                  aria-pressed={previewTab === tab}
                   onClick={() => setPreviewTab(tab)}
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
                     previewTab === tab

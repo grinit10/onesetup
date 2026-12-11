@@ -5,13 +5,80 @@ export type ClientId =
   | 'codex'
   | 'cursor'
   | 'windsurf'
+  | 'devin'
   | 'copilot'
   | 'gemini-cli'
   | 'opencode';
 
 export type ActiveScope = 'global' | 'workspace';
 
-export type NavTab = 'overview' | 'mcp' | 'rules' | 'skills' | 'hooks' | 'handoff' | 'backups';
+/** Which tool's latest session to capture. `auto` picks the most recent one. */
+export type CaptureSource = 'auto' | 'claude-code' | 'codex' | 'copilot' | 'gemini-cli' | 'cursor';
+
+export type NavTab = 'overview' | 'mcp' | 'rules' | 'skills' | 'hooks' | 'handoff' | 'security' | 'backups';
+
+export interface SwitchTarget {
+  id: ClientId;
+  label: string;
+  available: boolean;
+  takesPrompt: boolean;
+  readable: boolean;
+  capabilities: ClientCapabilities;
+}
+
+export interface SessionInfo {
+  client: ClientId;
+  id: string;
+  updatedAt: string;
+  title: string;
+  latestRequest: string;
+  unfinished: boolean;
+}
+
+export interface SetupReport {
+  scope: 'global' | 'workspace';
+  status: 'applied' | 'pending' | 'matched' | 'conflict' | 'skipped' | 'failed';
+  changes: string[];
+  conflicts: string[];
+  reason?: string;
+}
+
+export interface SwitchResult {
+  to: ClientId;
+  handoffPath: string;
+  outcome: 'captured' | 'kept' | 'reviewed';
+  session?: { client: ClientId; id: string; updatedAt: string };
+  content: string;
+  setup: SetupReport[];
+  diff?: string;
+  changes: string[];
+  conflicts: string[];
+  warnings: string[];
+  opened: boolean;
+  nextStep: string;
+  exitCode: number;
+}
+
+export interface AutoCaptureState {
+  enabled: boolean;
+  changes: string[];
+  problems: string[];
+}
+
+export interface AuditFinding {
+  severity: 'high' | 'medium' | 'low';
+  rule: string;
+  title: string;
+  fix: string;
+  files: string[];
+}
+
+export interface AuditResult {
+  findings: AuditFinding[];
+  filesChecked: number;
+  unreadable: string[];
+  exitCode: number;
+}
 
 export interface StdioMcpDef {
   enabled?: boolean;
@@ -20,14 +87,16 @@ export interface StdioMcpDef {
   args?: string[];
   env?: Record<string, string>;
   targets?: ClientId[];
+  native?: Partial<Record<ClientId, Record<string, unknown>>>;
 }
 
 export interface HttpMcpDef {
   enabled?: boolean;
-  transport: 'http';
+  transport: 'http' | 'sse';
   url: string;
   headers?: Record<string, string>;
   targets?: ClientId[];
+  native?: Partial<Record<ClientId, Record<string, unknown>>>;
 }
 
 export type McpServerDef = StdioMcpDef | HttpMcpDef;
@@ -44,7 +113,11 @@ export interface DetectedClient {
 export interface SyncResult {
   inSync: boolean;
   changes: string[];
+  conflicts: string[];
   warnings: string[];
+  notes: string[];
+  diff?: string;
+  backups: string[];
   syncedAdapters: Partial<Record<'global' | 'workspace', ClientId[]>>;
   exitCode: number;
 }
@@ -117,6 +190,7 @@ export interface SubagentItem {
 export interface BackupEntry {
   timestamp: string;
   path: string;
+  restorable: boolean;
   files: Array<{
     name: string;
     relPath: string;
@@ -132,13 +206,15 @@ export interface BaseOpts {
   workspace?: string;
 }
 
-export interface BraidApi {
+export interface OnesetupApi {
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
   syncNow(opts: BaseOpts & { dryRun?: boolean; clientsArg?: string; scopeAll?: 'global' | 'workspace' | 'all' }): Promise<SyncResult>;
   initScope(opts: BaseOpts & { importExisting?: boolean; clientsArg?: string; force?: boolean }): Promise<{
     created: string[];
     importedSkills: string[];
     importedMcps: string[];
+    importedRules: string[];
+    warnings: string[];
   }>;
   getMcpServers(opts: BaseOpts): Promise<Record<string, McpServerDef>>;
   upsertMcpServer(opts: BaseOpts & { id: string; def: McpServerDef }): Promise<Record<string, McpServerDef>>;
@@ -171,9 +247,25 @@ export interface BraidApi {
     workspace?: string;
   }): Promise<{ savedPath: string }>;
   initHandoff(opts: { workspace?: string }): Promise<void>;
+  captureHandoff(opts: { workspace?: string; from?: CaptureSource }): Promise<{ archivedTo: string | null }>;
+  getSwitchTargets(opts: { workspace?: string }): Promise<SwitchTarget[]>;
+  getSessions(opts: { workspace?: string }): Promise<SessionInfo[]>;
+  switchAgent(opts: {
+    workspace?: string;
+    to: ClientId;
+    session?: string;
+    sync?: boolean;
+    open?: boolean;
+    dryRun?: boolean;
+    reviewed?: { note: string; diff: string };
+  }): Promise<SwitchResult>;
+  getAutoCapture(opts: { workspace?: string }): Promise<AutoCaptureState>;
+  setAutoCapture(opts: { workspace?: string; enable: boolean; force?: boolean }): Promise<AutoCaptureState>;
+  audit(opts: { workspace?: string }): Promise<AuditResult>;
   archiveHandoff(opts: { workspace?: string; slug?: string }): Promise<{ archivedTo: string | null }>;
   listBackups(opts: BaseOpts): Promise<BackupEntry[]>;
   readBackupFile(opts: BaseOpts & { filePath: string }): Promise<string>;
+  restoreSnapshot(opts: BaseOpts & { id: string }): Promise<{ id: string; changes: string[]; conflicts: string[] }>;
   restoreBackupFile(opts: BaseOpts & { backupFilePath: string; targetPath: string }): Promise<{ restoredTo: string }>;
   pickWorkspaceFolder(): Promise<string | null>;
   openPathInExplorer(targetPath: string): Promise<void>;
@@ -181,6 +273,6 @@ export interface BraidApi {
 
 declare global {
   interface Window {
-    braidApi: BraidApi;
+    onesetupApi: OnesetupApi;
   }
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,32 +7,67 @@ import * as service from './service.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isSmokeTest = process.argv.includes('--smoke-test');
 
-function registerIpc(): void {
-  ipcMain.handle('braid:getDashboard', (_e, opts) => service.getDashboard(opts));
-  ipcMain.handle('braid:syncNow', (_e, opts) => service.syncNow(opts));
-  ipcMain.handle('braid:initScope', (_e, opts) => service.initScope(opts));
-  ipcMain.handle('braid:getMcpServers', (_e, opts) => service.getMcpServers(opts));
-  ipcMain.handle('braid:upsertMcpServer', (_e, opts) => service.upsertMcpServer(opts));
-  ipcMain.handle('braid:toggleMcpServer', (_e, opts) => service.toggleMcpServer(opts));
-  ipcMain.handle('braid:deleteMcpServer', (_e, opts) => service.deleteMcpServer(opts));
-  ipcMain.handle('braid:getRules', (_e, opts) => service.getRules(opts));
-  ipcMain.handle('braid:saveRules', (_e, opts) => service.saveRules(opts));
-  ipcMain.handle('braid:getSkills', (_e, opts) => service.getSkills(opts));
-  ipcMain.handle('braid:readSkill', (_e, opts) => service.readSkill(opts));
-  ipcMain.handle('braid:createSkill', (_e, opts) => service.createSkill(opts));
-  ipcMain.handle('braid:getHooksAndSubagents', (_e, opts) => service.getHooksAndSubagents(opts));
-  ipcMain.handle('braid:toggleHook', (_e, opts) => service.toggleHook(opts));
-  ipcMain.handle('braid:saveSubagent', (_e, opts) => service.saveSubagent(opts));
-  ipcMain.handle('braid:deleteSubagent', (_e, opts) => service.deleteSubagent(opts));
-  ipcMain.handle('braid:getHandoffAndMemory', (_e, opts) => service.getHandoffAndMemory(opts));
-  ipcMain.handle('braid:saveMemoryFile', (_e, opts) => service.saveMemoryFile(opts));
-  ipcMain.handle('braid:initHandoff', (_e, opts) => service.initHandoff(opts));
-  ipcMain.handle('braid:archiveHandoff', (_e, opts) => service.archiveHandoff(opts));
-  ipcMain.handle('braid:listBackups', (_e, opts) => service.listBackups(opts));
-  ipcMain.handle('braid:readBackupFile', (_e, opts) => service.readBackupFile(opts));
-  ipcMain.handle('braid:restoreBackupFile', (_e, opts) => service.restoreBackupFile(opts));
+const indexHtml = path.resolve(__dirname, '..', 'dist-renderer', 'index.html');
 
-  ipcMain.handle('braid:pickWorkspaceFolder', async () => {
+// Only an unpackaged build may load its UI over HTTP.
+const devUrl = app.isPackaged
+  ? ''
+  : process.env.VITE_DEV_SERVER_URL || (process.argv.includes('--dev') ? 'http://localhost:5173' : '');
+
+/** True only for the bundled UI, or the development server that stands in for it. */
+function isOwnPage(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (devUrl) return parsed.origin === new URL(devUrl).origin;
+    return parsed.protocol === 'file:' && path.relative(indexHtml, fileURLToPath(parsed)) === '';
+  } catch {
+    return false;
+  }
+}
+
+/** The handlers write files and start programs, so they answer nothing but the app's own page. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the same signature as ipcMain.handle
+function handle(channel: string, listener: (event: IpcMainInvokeEvent, opts: any) => unknown): void {
+  ipcMain.handle(channel, (event, opts) => {
+    if (!isOwnPage(event.senderFrame?.url ?? '')) throw new Error('Refused: the request did not come from the Onesetup window.');
+    return listener(event, opts);
+  });
+}
+
+function registerIpc(): void {
+  handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(opts));
+  handle('onesetup:syncNow', (_e, opts) => service.syncNow(opts));
+  handle('onesetup:initScope', (_e, opts) => service.initScope(opts));
+  handle('onesetup:getMcpServers', (_e, opts) => service.getMcpServers(opts));
+  handle('onesetup:upsertMcpServer', (_e, opts) => service.upsertMcpServer(opts));
+  handle('onesetup:toggleMcpServer', (_e, opts) => service.toggleMcpServer(opts));
+  handle('onesetup:deleteMcpServer', (_e, opts) => service.deleteMcpServer(opts));
+  handle('onesetup:getRules', (_e, opts) => service.getRules(opts));
+  handle('onesetup:saveRules', (_e, opts) => service.saveRules(opts));
+  handle('onesetup:getSkills', (_e, opts) => service.getSkills(opts));
+  handle('onesetup:readSkill', (_e, opts) => service.readSkill(opts));
+  handle('onesetup:createSkill', (_e, opts) => service.createSkill(opts));
+  handle('onesetup:getHooksAndSubagents', (_e, opts) => service.getHooksAndSubagents(opts));
+  handle('onesetup:toggleHook', (_e, opts) => service.toggleHook(opts));
+  handle('onesetup:saveSubagent', (_e, opts) => service.saveSubagent(opts));
+  handle('onesetup:deleteSubagent', (_e, opts) => service.deleteSubagent(opts));
+  handle('onesetup:getHandoffAndMemory', (_e, opts) => service.getHandoffAndMemory(opts));
+  handle('onesetup:saveMemoryFile', (_e, opts) => service.saveMemoryFile(opts));
+  handle('onesetup:initHandoff', (_e, opts) => service.initHandoff(opts));
+  handle('onesetup:captureHandoff', (_e, opts) => service.captureHandoff(opts));
+  handle('onesetup:getSwitchTargets', (_e, opts) => service.getSwitchTargets(opts));
+  handle('onesetup:getSessions', (_e, opts) => service.getSessions(opts));
+  handle('onesetup:switchAgent', (_e, opts) => service.switchAgent(opts));
+  handle('onesetup:getAutoCapture', (_e, opts) => service.getAutoCapture(opts));
+  handle('onesetup:setAutoCapture', (_e, opts) => service.setAutoCapture(opts));
+  handle('onesetup:audit', (_e, opts) => service.audit(opts));
+  handle('onesetup:archiveHandoff', (_e, opts) => service.archiveHandoff(opts));
+  handle('onesetup:listBackups', (_e, opts) => service.listBackups(opts));
+  handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(opts));
+  handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(opts));
+  handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(opts));
+
+  handle('onesetup:pickWorkspaceFolder', async () => {
     const res = await dialog.showOpenDialog({
       title: 'Select Repository Workspace',
       properties: ['openDirectory'],
@@ -41,7 +76,7 @@ function registerIpc(): void {
     return res.filePaths[0] ?? null;
   });
 
-  ipcMain.handle('braid:openPathInExplorer', (_e, targetPath: string) => {
+  handle('onesetup:openPathInExplorer', (_e, targetPath: string) => {
     if (!targetPath) return;
     if (fs.existsSync(targetPath)) {
       const st = fs.statSync(targetPath);
@@ -65,7 +100,7 @@ async function createMainWindow(): Promise<void> {
     minHeight: 660,
     show: !isSmokeTest,
     backgroundColor: '#0E1116',
-    title: 'Braid — Unified Agentic Layer',
+    title: 'Onesetup',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -75,7 +110,11 @@ async function createMainWindow(): Promise<void> {
     },
   });
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL || (process.argv.includes('--dev') ? 'http://localhost:5173' : '');
+  // The window exposes file-writing IPC, so it must never show anything except the bundled UI.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isOwnPage(url)) event.preventDefault();
+  });
 
   if (isSmokeTest) {
     const timeout = setTimeout(() => {
@@ -93,14 +132,15 @@ async function createMainWindow(): Promise<void> {
       try {
         // Allow React initial mount microtasks to settle
         await new Promise((r) => setTimeout(r, 400));
-        const probe = (await win.webContents.executeJavaScript(`(() => {
-          const hasApi = typeof window.braidApi?.getDashboard === 'function';
+        const probe = (await win.webContents.executeJavaScript(`(async () => {
+          const hasApi = typeof window.onesetupApi?.getDashboard === 'function';
           const rootHtml = document.getElementById('root')?.innerHTML || '';
-          return { hasApi, rootLen: rootHtml.length };
-        })()`)) as { hasApi: boolean; rootLen: number };
+          const ipc = await window.onesetupApi.getSwitchTargets({}).then(() => 'ok', (err) => String(err));
+          return { hasApi, rootLen: rootHtml.length, ipc };
+        })()`)) as { hasApi: boolean; rootLen: number; ipc: string };
 
         clearTimeout(timeout);
-        if (!probe.hasApi || probe.rootLen === 0) {
+        if (!probe.hasApi || probe.rootLen === 0 || probe.ipc !== 'ok') {
           console.error('SMOKE_TEST_FAILED:', JSON.stringify(probe));
           app.exit(1);
           return;
@@ -118,7 +158,6 @@ async function createMainWindow(): Promise<void> {
   if (devUrl) {
     await win.loadURL(devUrl);
   } else {
-    const indexHtml = path.resolve(__dirname, '..', 'dist-renderer', 'index.html');
     await win.loadFile(indexHtml);
   }
 }

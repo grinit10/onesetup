@@ -1,26 +1,201 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isGeneratedByOnesetup, rulesBody } from '../adapters/_helpers.js';
 import { ALL_ADAPTERS, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
-import { DEFAULT_IGNORED_SKILL_DIRS } from '../core/canonical.js';
-import { detectInstalledClients } from '../core/detect.js';
-import { ensureDir, readJsonSafe } from '../core/fs-utils.js';
+import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath } from '../core/canonical.js';
+import { detectInstalledClients, detectWorkspaceClients } from '../core/detect.js';
+import { deepEqual, isSameLocation, normalizeEol } from '../core/fs-utils.js';
+import { parseJsonObject, readJsonFile } from '../core/jsonc.js';
+import { mcpCore } from '../core/mcp.js';
 import { getClientPaths } from '../core/paths.js';
+import { applyPlans, type Plan } from '../core/plan.js';
+import { findWorkspaceConfig, isOwnFile } from '../core/workspace-import.js';
 import { readTemplate } from '../templates/index.js';
-import type { InitOptions, InitResult, McpRegistry } from '../types.js';
+import type {
+  ActiveScope,
+  OnesetupConfig,
+  ClientAdapter,
+  ClientId,
+  ClientPathsMap,
+  DetectedClient,
+  HookManifestEntry,
+  InitOptions,
+  InitResult,
+  McpServerDef,
+} from '../types.js';
+import { createScopePlan } from './sync.js';
 
-function writeIfAbsent(filePath: string, content: string, force: boolean, created: string[]): boolean {
-  if (!force && fs.existsSync(filePath)) return false;
-  ensureDir(path.dirname(filePath), false);
-  fs.writeFileSync(filePath, content, 'utf8');
-  created.push(filePath);
-  return true;
+const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
+
+function defaultHooks(prefix: string): HookManifestEntry[] {
+  return [
+    {
+      id: `${prefix}-git-guardrails`,
+      enabled: true,
+      event: 'PreToolUse',
+      toolCategory: 'shell',
+      script: 'hooks/guard-dangerous-git.mjs',
+      timeout: 10,
+    },
+    { id: `${prefix}-session-memory`, enabled: true, event: 'SessionStart', script: 'hooks/session-memory-inject.mjs', timeout: 10 },
+  ];
+}
+
+/** Files every new canonical root starts with, relative to `.agents/`. */
+function scaffoldFiles(scope: ActiveScope, clients: string[], configName: string): Record<string, string> {
+  const shared = {
+    [configName]: json({ version: 1, clients, ignoreSkillDirs: [] }),
+    'mcp.json': json({ version: 1, servers: {} }),
+    'hooks.manifest.json': json({ version: 1, hooks: defaultHooks(scope === 'global' ? 'onesetup' : 'workspace') }),
+    'hooks/guard-dangerous-git.mjs': readTemplate('guard-dangerous-git.mjs'),
+    'hooks/session-memory-inject.mjs': readTemplate('session-memory-inject.mjs'),
+    'subagents/code-reviewer.md': readTemplate('subagent-reviewer.md'),
+    'skills/agent-handoff/SKILL.md': readTemplate('agent-handoff-skill.md'),
+  };
+  if (scope === 'global') {
+    return {
+      ...shared,
+      'subagents/architecture-auditor.md': readTemplate('subagent-architect.md'),
+      'memory/MEMORY.md': '# Global Agent Memory\n\nDurable machine-wide preferences and context.\n',
+      'memory/active-context.md':
+        '# Active Cross-Project Context\n\n<!-- Populate when working across repos. Clear when finished. -->\n',
+      'memory/handoffs/.gitkeep': '',
+    };
+  }
+  return {
+    ...shared,
+    'memory/DECISIONS.md': '# Architectural & Agentic Decisions\n\nRecord durable project decisions here.\n',
+    'memory/local/HANDOFF.md':
+      '# Active Cross-Agent Handoff\n\n<!-- Populate when handing off in-progress work between agents. Leave template-only when idle. -->\n',
+    'memory/local/SESSION_LOG.md': '# Session Log\n\n',
+  };
+}
+
+/** Add hand-written instructions to AGENTS.md so that syncing over those files loses nothing. */
+function importRules(args: { plan: Plan; rulesPath: string; files: Iterable<string>; displayRoot: string }): string[] {
+  const { plan, rulesPath, files, displayRoot } = args;
+  const imported: string[] = [];
+  for (const filePath of files) {
+    const text = plan.read(filePath);
+    if (text === null || isGeneratedByOnesetup(text) || isSameLocation(filePath, rulesPath)) continue;
+    const body = rulesBody(text);
+    const rules = normalizeEol(plan.read(rulesPath) ?? '').trimEnd();
+    if (!body || rules.includes(body) || /^@(?:\.\/)?AGENTS\.md\s*$/m.test(body)) continue;
+    const name = path.relative(displayRoot, filePath).split(path.sep).join('/');
+    // The first file to arrive is the project's own document, so it keeps its place and title.
+    const section = rules || !body.startsWith('# ') ? `## Imported from ${name}\n\n${body}` : body;
+    plan.writeText(rulesPath, `${rules ? `${rules}\n\n` : ''}${section}\n`, 'AGENTS.md');
+    imported.push(name);
+  }
+  return imported;
+}
+
+/** Add servers to mcp.json, keeping what is there unless `force` is set. Returns what was added. */
+function importServers(args: {
+  plan: Plan;
+  mcpPath: string;
+  found: Array<{ client: ClientId; id: string; def: McpServerDef }>;
+  force: boolean;
+  warnings: string[];
+}): string[] {
+  const { plan, mcpPath, found, force, warnings } = args;
+  const registry = parseJsonObject(plan.read(mcpPath), mcpPath) as { servers?: Record<string, McpServerDef> };
+  const servers: Record<string, McpServerDef> = { ...registry.servers };
+  const fromThisRun = new Set<string>();
+  const added: string[] = [];
+  for (const { client, id, def } of found) {
+    const current = servers[id];
+    if (current && deepEqual(mcpCore(current), mcpCore(def))) {
+      // The same server in another client: keep that client's own extra settings as well.
+      const merged = { ...current };
+      if (def.native) merged.native = { ...def.native, ...current.native };
+      if (current.targets && def.targets) merged.targets = [...new Set([...current.targets, ...def.targets])];
+      servers[id] = merged;
+      continue;
+    }
+    if (current && (!force || fromThisRun.has(id))) {
+      warnings.push(`${client} has a different MCP server called "${id}"; kept the one already in mcp.json.`);
+      continue;
+    }
+    servers[id] = def;
+    fromThisRun.add(id);
+    added.push(`${client}:${id}`);
+  }
+  if (!deepEqual(servers, registry.servers ?? {})) plan.writeText(mcpPath, json({ version: 1, ...registry, servers }), 'mcp.json');
+  return added;
+}
+
+function importGlobalAssets(args: {
+  plan: Plan;
+  root: string;
+  paths: ClientPathsMap;
+  force: boolean;
+  warnings: string[];
+}): { skills: string[]; mcps: string[] } {
+  const { plan, root, paths, force, warnings } = args;
+  const skills: string[] = [];
+  const foundServers: Array<{ client: ClientId; id: string; def: McpServerDef }> = [];
+  const ignoredDirs = new Set(DEFAULT_IGNORED_SKILL_DIRS);
+  const plannedSkills = new Set<string>();
+
+  for (const adapter of ALL_ADAPTERS) {
+    const found = adapter.importExisting?.({ paths, ignoredDirs });
+    if (!found) continue;
+
+    for (const s of found.skills) {
+      const dest = path.join(root, 'skills', s.name);
+      if (plannedSkills.has(s.name) || (fs.existsSync(dest) && !force)) continue;
+      plannedSkills.add(s.name);
+      plan.replace(dest, { kind: 'dir', from: s.sourceDir }, `IMPORT skill ${s.name} (${dest})`);
+      skills.push(`${adapter.id}:${s.name}`);
+    }
+
+    for (const [id, def] of Object.entries(found.mcpServers)) foundServers.push({ client: adapter.id, id, def });
+  }
+  const mcps = importServers({ plan, mcpPath: path.join(root, 'mcp.json'), found: foundServers, force, warnings });
+  return { skills, mcps };
+}
+
+/** Keep personal state, backups, and machine-specific skill links out of git. */
+function updateGitignore(plan: Plan, workspace: string, adapters: ClientAdapter[], paths: ClientPathsMap): void {
+  const filePath = path.join(workspace, '.gitignore');
+  const text = plan.read(filePath);
+  if (text === null && !fs.existsSync(path.join(workspace, '.git'))) return;
+
+  const skillDirs = adapters.flatMap((a) => {
+    const ws = paths[a.id].workspace;
+    if (!ws || !('skills' in ws) || a.id === 'antigravity') return [];
+    // A folder that already has real skills in it is part of the repository, so leave it visible to git.
+    const hasOwnSkills =
+      fs.existsSync(ws.skills) && fs.readdirSync(ws.skills, { withFileTypes: true }).some((e) => e.isDirectory() && !e.isSymbolicLink());
+    return hasOwnSkills ? [] : [`${path.relative(workspace, ws.skills).split(path.sep).join('/')}/`];
+  });
+  const wanted = ['.agents/memory/local/', '.agents/.backups/', '.claude/settings.local.json', ...skillDirs];
+  const present = new Set((text ?? '').split(/\r?\n/).map((l) => l.trim()));
+  const missing = wanted.filter((l) => !present.has(l));
+  if (missing.length === 0) return;
+  const base = (text ?? '').trimEnd();
+  const block = ['# Onesetup (local and generated files)', ...missing].join('\n');
+  plan.writeText(filePath, `${base ? `${base}\n\n` : ''}${block}\n`, '.gitignore');
+}
+
+/**
+ * Pick the clients for a new repository: the ones it already uses, or else the ones on this machine.
+ * Going by the machine first would add files for tools the rest of the team does not use.
+ */
+function chooseWorkspaceClients(workspace: string, installed: DetectedClient[]): { clients: ClientId[]; reason: string } {
+  const used = detectWorkspaceClients(workspace);
+  if (used.length > 0) return { clients: used, reason: 'already used in this repository' };
+  const local = installed.filter((d) => d.installed && d.scopeSupport.includes('workspace')).map((d) => d.id);
+  if (local.length > 0) return { clients: local, reason: 'installed on this machine' };
+  return { clients: [...DEFAULT_WORKSPACE_CLIENTS], reason: 'the defaults' };
 }
 
 export function runInit({
   scope = 'global',
   clientsArg = '',
-  importExisting = false,
+  importExisting,
   force = false,
   home = os.homedir(),
   platform = process.platform,
@@ -30,146 +205,95 @@ export function runInit({
 }: InitOptions = {}): InitResult {
   const paths = getClientPaths({ home, platform, env, workspace });
   const detected = detectInstalledClients({ home, platform, env, workspace });
-  const created: string[] = [];
-  const importedSkills: string[] = [];
-  const importedMcps: string[] = [];
+  const result: InitResult = {
+    created: [],
+    importedSkills: [],
+    importedMcps: [],
+    importedRules: [],
+    warnings: [],
+    notes: [],
+    clients: {},
+    backups: [],
+  };
+  const messages: string[] = [];
+  const plans: Plan[] = [];
+  const scopes: ActiveScope[] = scope === 'all' ? ['global', 'workspace'] : [scope];
 
-  if (scope === 'global' || scope === 'all') {
-    const gRoot = paths.canonical.globalRoot;
-    const selected = resolveSelectedAdapters({
-      clientsArg: clientsArg || 'auto',
-      configClients: null,
+  for (const s of scopes) {
+    const root = s === 'global' ? paths.canonical.globalRoot : paths.canonical.workspaceRoot;
+    if (s === 'workspace' && path.resolve(root) === path.resolve(paths.canonical.globalRoot)) {
+      throw new Error('The home directory is the global scope, not a workspace. Run this inside a repository or pass --workspace <repo>.');
+    }
+    const configPath = getConfigPath(root);
+    const isNew = !fs.existsSync(configPath);
+    const savedClients = isNew || force ? null : readJsonFile<OnesetupConfig>(configPath, {}).clients;
+    const isAuto = !clientsArg || clientsArg === 'auto';
+    const choice = s === 'workspace' && isAuto && !savedClients ? chooseWorkspaceClients(workspace, detected) : null;
+    const adapters = resolveSelectedAdapters({
+      clientsArg: isAuto ? '' : clientsArg,
+      configClients: savedClients ?? choice?.clients ?? null,
       detectedClients: detected,
-      scope: 'global',
+      scope: s,
     });
+    const clients = adapters.map((a) => a.id);
+    result.clients[s] = clients;
+    if (choice) messages.push(`Clients: ${clients.join(', ')} (${choice.reason}). Change them in .agents/${path.basename(configPath)}.`);
 
-    writeIfAbsent(path.join(gRoot, 'AGENTS.md'), readTemplate('global-agents.md'), force, created);
-    writeIfAbsent(
-      path.join(gRoot, 'braid.config.json'),
-      JSON.stringify({ version: 1, clients: selected.map((a) => a.id), ignoreSkillDirs: [] }, null, 2) + '\n',
-      force,
-      created
-    );
-    writeIfAbsent(path.join(gRoot, 'mcp.json'), JSON.stringify({ version: 1, servers: {} }, null, 2) + '\n', force, created);
-    writeIfAbsent(
-      path.join(gRoot, 'hooks.manifest.json'),
-      JSON.stringify(
-        {
-          version: 1,
-          hooks: [
-            { id: 'braid-git-guardrails', enabled: true, event: 'PreToolUse', toolCategory: 'shell', script: 'hooks/guard-dangerous-git.mjs', timeout: 10 },
-            { id: 'braid-session-memory', enabled: true, event: 'SessionStart', script: 'hooks/session-memory-inject.mjs', timeout: 10 },
-          ],
-        },
-        null,
-        2
-      ) + '\n',
-      force,
-      created
-    );
-    writeIfAbsent(path.join(gRoot, 'hooks', 'guard-dangerous-git.mjs'), readTemplate('guard-dangerous-git.mjs'), force, created);
-    writeIfAbsent(path.join(gRoot, 'hooks', 'session-memory-inject.mjs'), readTemplate('session-memory-inject.mjs'), force, created);
-    writeIfAbsent(path.join(gRoot, 'subagents', 'code-reviewer.md'), readTemplate('subagent-reviewer.md'), force, created);
-    writeIfAbsent(path.join(gRoot, 'subagents', 'architecture-auditor.md'), readTemplate('subagent-architect.md'), force, created);
-    writeIfAbsent(path.join(gRoot, 'skills', 'agent-handoff', 'SKILL.md'), readTemplate('agent-handoff-skill.md'), force, created);
-    writeIfAbsent(path.join(gRoot, 'memory', 'MEMORY.md'), '# Global Agent Memory\n\nDurable machine-wide preferences and context.\n', force, created);
-    writeIfAbsent(path.join(gRoot, 'memory', 'active-context.md'), '# Active Cross-Project Context\n\n<!-- Populate when working across repos. Clear when finished. -->\n', force, created);
-    writeIfAbsent(path.join(gRoot, 'memory', 'handoffs', '.gitkeep'), '', force, created);
+    const plan = createScopePlan({ scope: s, command: 'init', canonicalRoot: root, workspace, platform });
+    plans.push(plan);
+    const rulesPath = getRulesPath(root, s);
+    const mcpPath = path.join(root, 'mcp.json');
+    const template = readTemplate(s === 'global' ? 'global-agents.md' : 'workspace-agents.md');
 
-    if (importExisting) {
-      const ignoredDirs = new Set(DEFAULT_IGNORED_SKILL_DIRS);
-      const mcpPath = path.join(gRoot, 'mcp.json');
-      const mcpReg = readJsonSafe<McpRegistry>(mcpPath, { version: 1, servers: {} }) || { version: 1, servers: {} };
-      let mcpChanged = false;
+    for (const [rel, text] of Object.entries(scaffoldFiles(s, clients, path.basename(configPath)))) {
+      const filePath = path.join(root, rel);
+      if (plan.read(filePath) !== null && !force) continue;
+      if (plan.writeText(filePath, text, path.basename(filePath))) result.created.push(filePath);
+    }
+    if (force && plan.writeText(rulesPath, template, 'AGENTS.md')) result.created.push(rulesPath);
+    const needsRules = plan.read(rulesPath) === null;
 
-      for (const adapter of ALL_ADAPTERS) {
-        if (typeof adapter.importExisting !== 'function') continue;
-        const found = adapter.importExisting({ paths, ignoredDirs });
-
-        for (const s of found.skills || []) {
-          const dest = path.join(gRoot, 'skills', s.name);
-          if (force || !fs.existsSync(dest)) {
-            if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
-            ensureDir(path.dirname(dest), false);
-            fs.cpSync(s.sourceDir, dest, { recursive: true, force: true, dereference: true });
-            importedSkills.push(`${adapter.id}:${s.name}`);
-          }
-        }
-
-        for (const [id, def] of Object.entries(found.mcpServers || {})) {
-          if (force || !mcpReg.servers[id]) {
-            mcpReg.servers[id] = def;
-            importedMcps.push(`${adapter.id}:${id}`);
-            mcpChanged = true;
-          }
-        }
-      }
-
-      if (mcpChanged) {
-        fs.writeFileSync(mcpPath, JSON.stringify(mcpReg, null, 2) + '\n', 'utf8');
+    if (importExisting ?? (s === 'workspace' && isNew)) {
+      const files = new Set(adapters.flatMap((a) => a.rulesFiles?.(paths, s) ?? []));
+      if (s === 'global') {
+        result.importedRules.push(...importRules({ plan, rulesPath, files, displayRoot: home }));
+        const assets = importGlobalAssets({ plan, root, paths, force, warnings: result.warnings });
+        result.importedSkills.push(...assets.skills);
+        result.importedMcps.push(...assets.mcps);
+      } else {
+        const found = findWorkspaceConfig({ workspace, paths, adapters: ALL_ADAPTERS });
+        const own = [...files].filter((f) => isOwnFile(workspace, f));
+        result.importedRules.push(...importRules({ plan, rulesPath, files: own, displayRoot: workspace }));
+        const extra = importRules({ plan, rulesPath, files: found.extraRules, displayRoot: workspace });
+        result.importedRules.push(...extra);
+        result.importedMcps.push(...importServers({ plan, mcpPath, found: found.mcpServers, force, warnings: result.warnings }));
+        result.notes.push(...found.notes, ...extra.map((f) => `${f} is now part of AGENTS.md too. Delete it so the same rules are not loaded twice.`));
       }
     }
-  }
-
-  if (scope === 'workspace' || scope === 'all') {
-    const wsRoot = paths.canonical.workspaceRoot;
-    const selected = resolveSelectedAdapters({
-      clientsArg: clientsArg || '',
-      configClients: [...DEFAULT_WORKSPACE_CLIENTS],
-      detectedClients: detected,
-      scope: 'workspace',
-    });
-
-    writeIfAbsent(paths.canonical.workspaceAgentsMd, readTemplate('workspace-agents.md'), force, created);
-    writeIfAbsent(
-      path.join(wsRoot, 'braid.config.json'),
-      JSON.stringify({ version: 1, clients: selected.map((a) => a.id), ignoreSkillDirs: [] }, null, 2) + '\n',
-      force,
-      created
-    );
-    writeIfAbsent(path.join(wsRoot, 'mcp.json'), JSON.stringify({ version: 1, servers: {} }, null, 2) + '\n', force, created);
-    writeIfAbsent(
-      path.join(wsRoot, 'hooks.manifest.json'),
-      JSON.stringify(
-        {
-          version: 1,
-          hooks: [
-            { id: 'workspace-git-guardrails', enabled: true, event: 'PreToolUse', toolCategory: 'shell', script: 'hooks/guard-dangerous-git.mjs', timeout: 10 },
-            { id: 'workspace-session-memory', enabled: true, event: 'SessionStart', script: 'hooks/session-memory-inject.mjs', timeout: 10 },
-          ],
-        },
-        null,
-        2
-      ) + '\n',
-      force,
-      created
-    );
-    writeIfAbsent(path.join(wsRoot, 'hooks', 'guard-dangerous-git.mjs'), readTemplate('guard-dangerous-git.mjs'), force, created);
-    writeIfAbsent(path.join(wsRoot, 'hooks', 'session-memory-inject.mjs'), readTemplate('session-memory-inject.mjs'), force, created);
-    writeIfAbsent(path.join(wsRoot, 'subagents', 'code-reviewer.md'), readTemplate('subagent-reviewer.md'), force, created);
-    writeIfAbsent(path.join(wsRoot, 'skills', 'agent-handoff', 'SKILL.md'), readTemplate('agent-handoff-skill.md'), force, created);
-    writeIfAbsent(path.join(wsRoot, 'memory', 'DECISIONS.md'), '# Architectural & Agentic Decisions\n\nRecord durable project decisions here.\n', force, created);
-    writeIfAbsent(path.join(wsRoot, 'memory', 'local', 'HANDOFF.md'), '# Active Cross-Agent Handoff\n\n<!-- Populate when handing off in-progress work between agents. Leave template-only when idle. -->\n', force, created);
-    writeIfAbsent(path.join(wsRoot, 'memory', 'local', 'SESSION_LOG.md'), '# Session Log\n\n', force, created);
-
-    const gitignorePath = path.join(path.resolve(workspace), '.gitignore');
-    if (fs.existsSync(gitignorePath)) {
-      const existingGi = fs.readFileSync(gitignorePath, 'utf8');
-      const needed = ['.agents/memory/local/', '.agents/.state/', '.claude/skills/', '.claude/settings.local.json'];
-      const missing = needed.filter((line) => !existingGi.includes(line));
-      if (missing.length > 0) {
-        const suffix = (existingGi.endsWith('\n') ? '' : '\n') + '\n# braid unified agent layer (local/generated state)\n' + missing.join('\n') + '\n';
-        fs.writeFileSync(gitignorePath, existingGi + suffix, 'utf8');
-        created.push(`${gitignorePath} (updated)`);
-      }
+    if (needsRules) {
+      const imported = plan.read(rulesPath);
+      const text = imported === null ? template : `${imported.trimEnd()}\n\n${template.replace(/^# .*/, '## Shared Agent Configuration')}`;
+      plan.writeText(rulesPath, text, 'AGENTS.md');
+      result.created.push(rulesPath);
     }
+    if (s === 'workspace') updateGitignore(plan, workspace, adapters, paths);
   }
+
+  result.backups = applyPlans(plans);
 
   if (!quiet) {
-    console.log(`Initialized braid (${scope}): ${created.length} file(s) created.`);
-    if (importedSkills.length > 0) console.log(`Imported skills (${importedSkills.length}): ${importedSkills.join(', ')}`);
-    if (importedMcps.length > 0) console.log(`Imported MCP servers (${importedMcps.length}): ${importedMcps.join(', ')}`);
+    console.log(`Initialized Onesetup (${scope}): ${result.created.length} file(s) created.`);
+    for (const m of messages) console.log(m);
+    const report = (what: string, items: string[]): void => {
+      if (items.length > 0) console.log(`Imported ${what} (${items.length}): ${items.join(', ')}`);
+    };
+    report('instructions', result.importedRules);
+    report('skills', result.importedSkills);
+    report('MCP servers', result.importedMcps);
+    for (const w of result.warnings) console.warn(`WARN: ${w}`);
+    for (const n of result.notes) console.log(`NOTE: ${n}`);
+    if (force && result.backups.length > 0) console.log(`Overwritten files were saved to ${result.backups.join(', ')}`);
+    console.log(`Next: review ${scope === 'global' ? '~/.agents/' : 'AGENTS.md and .agents/'}, then preview with "onesetup sync${scope === 'all' ? '' : ` --scope ${scope}`} --diff".`);
   }
-
-  return { created, importedSkills, importedMcps };
+  return result;
 }

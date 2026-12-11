@@ -6,9 +6,10 @@ import test from 'node:test';
 import { runDoctor } from '../../src/commands/doctor.js';
 import { runInit } from '../../src/commands/init.js';
 import { runSync } from '../../src/commands/sync.js';
+import { getClientPaths } from '../../src/core/paths.js';
 
 test('global init --import, sync, idempotent check, MCP removal, and doctor preserve unmanaged native keys', () => {
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'braid-global-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-global-'));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: fakeHome,
@@ -37,9 +38,11 @@ test('global init --import, sync, idempotent check, MCP removal, and doctor pres
       JSON.stringify({ numStartups: 5, projects: { '/repo': { allowedTools: ['Read'] } }, mcpServers: {} }, null, 2)
     );
 
-    fs.mkdirSync(path.join(fakeHome, 'AppData', 'Roaming', 'Claude'), { recursive: true });
+    // Every operating system has another folder for it.
+    const desktopConfig = getClientPaths({ home: fakeHome, env })['claude-desktop'].global.mcp;
+    fs.mkdirSync(path.dirname(desktopConfig), { recursive: true });
     fs.writeFileSync(
-      path.join(fakeHome, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'),
+      desktopConfig,
       JSON.stringify({ coworkUserFilesPath: '/tmp/claude', preferences: { sidebarMode: 'task' } }, null, 2)
     );
 
@@ -58,9 +61,7 @@ test('global init --import, sync, idempotent check, MCP removal, and doctor pres
     assert.match(codexToml, /\[mcp_servers\.legacy-git\]/);
     assert.ok(fs.existsSync(path.join(fakeHome, '.codex', 'skills', '.system', 'helper', 'SKILL.md')));
 
-    const cdJson = JSON.parse(
-      fs.readFileSync(path.join(fakeHome, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'), 'utf8')
-    ) as { preferences: { sidebarMode: string }; mcpServers: Record<string, unknown> };
+    const cdJson = JSON.parse(fs.readFileSync(desktopConfig, 'utf8')) as { preferences: { sidebarMode: string }; mcpServers: Record<string, unknown> };
     assert.equal(cdJson.preferences.sidebarMode, 'task');
     assert.ok(cdJson.mcpServers['legacy-git']);
 

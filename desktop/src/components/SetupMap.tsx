@@ -1,6 +1,6 @@
 import type { ActiveScope, ClientCapabilities, ClientId, DetectedClient } from '../types/ipc';
 
-interface LoomTopologyProps {
+interface SetupMapProps {
   scope: ActiveScope;
   clients: DetectedClient[];
   capabilities: Record<ClientId, ClientCapabilities>;
@@ -16,7 +16,7 @@ interface LoomTopologyProps {
   onSelectClient: (id: ClientId) => void;
 }
 
-const STRANDS = [
+const PARTS = [
   { key: 'rules', label: 'Rules (AGENTS.md)', color: '#4F8BFF' },
   { key: 'skills', label: 'Skills', color: '#2EC486' },
   { key: 'mcp', label: 'MCP Registry', color: '#8B7CFF' },
@@ -24,7 +24,7 @@ const STRANDS = [
   { key: 'subagents', label: 'Subagents', color: '#38BDF8' },
 ] as const;
 
-export function LoomTopology({
+export function SetupMap({
   scope,
   clients,
   capabilities,
@@ -32,8 +32,8 @@ export function LoomTopology({
   counts,
   selectedClientId,
   onSelectClient,
-}: LoomTopologyProps) {
-  const strandValues: Record<(typeof STRANDS)[number]['key'], string> = {
+}: SetupMapProps) {
+  const partValues: Record<(typeof PARTS)[number]['key'], string> = {
     rules: counts.rulesChars > 0 ? `${counts.rulesChars} chars` : 'empty',
     skills: `${counts.skills}`,
     mcp: `${counts.mcpServers}`,
@@ -50,7 +50,7 @@ export function LoomTopology({
     <div className="rounded-xl border border-[#242C38] bg-[#151A22] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold tracking-tight text-[#E6ECF4]">Canonical Loom Topology</h2>
+          <h2 className="text-sm font-semibold tracking-tight text-[#E6ECF4]">Setup Map</h2>
           <p className="text-xs text-[#8B97A8]">
             Click any client node on the right to inspect its resolved {scope} paths and capabilities.
           </p>
@@ -75,17 +75,17 @@ export function LoomTopology({
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-auto min-w-[680px] w-full select-none"
-          role="img"
-          aria-label="Canonical .agents strands woven into AI coding clients"
+          role="group"
+          aria-label="What .agents/ shares with each AI coding client"
         >
           {/* Woven curves */}
-          {STRANDS.map((strand, sIdx) => {
+          {PARTS.map((part, sIdx) => {
             const sy = 52 + sIdx * 66;
             return clients.map((client, cIdx) => {
               const cap = capabilities[client.id];
-              const supportsStrand = cap ? cap[strand.key] : false;
+              const supportsPart = cap ? cap[part.key] : false;
               const supportsScope = client.scopeSupport.includes(scope);
-              if (!supportsStrand || !supportsScope) return null;
+              if (!supportsPart || !supportsScope) return null;
 
               const cy = 24 + cIdx * 38;
               const isHighlighted = selectedClientId === client.id;
@@ -103,10 +103,10 @@ export function LoomTopology({
 
               return (
                 <path
-                  key={`${strand.key}-${client.id}`}
+                  key={`${part.key}-${client.id}`}
                   d={`M ${leftX} ${sy} C ${c1x} ${sy}, ${c2x} ${cy}, ${rightX} ${cy}`}
                   fill="none"
-                  stroke={strand.color}
+                  stroke={part.color}
                   strokeWidth={strokeWidth}
                   strokeOpacity={opacity}
                   strokeDasharray={active ? undefined : '4 4'}
@@ -115,11 +115,11 @@ export function LoomTopology({
             });
           })}
 
-          {/* Left: Canonical Strands */}
-          {STRANDS.map((strand, sIdx) => {
+          {/* Left: Shared parts */}
+          {PARTS.map((part, sIdx) => {
             const sy = 52 + sIdx * 66;
             return (
-              <g key={strand.key} transform={`translate(12, ${sy - 20})`}>
+              <g key={part.key} transform={`translate(12, ${sy - 20})`}>
                 <rect
                   width={leftX - 12}
                   height={40}
@@ -128,12 +128,12 @@ export function LoomTopology({
                   stroke="#242C38"
                   strokeWidth={1}
                 />
-                <circle cx={16} cy={20} r={4.5} fill={strand.color} />
+                <circle cx={16} cy={20} r={4.5} fill={part.color} />
                 <text x={30} y={24} fill="#E6ECF4" fontSize="12" fontWeight="600">
-                  {strand.label}
+                  {part.label}
                 </text>
                 <text x={leftX - 24} y={24} textAnchor="end" fill="#8B97A8" fontSize="11">
-                  {strandValues[strand.key]}
+                  {partValues[part.key]}
                 </text>
               </g>
             );
@@ -155,7 +155,16 @@ export function LoomTopology({
                 key={client.id}
                 transform={`translate(${rightX}, ${cy - 15})`}
                 className="cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={client.label}
                 onClick={() => onSelectClient(client.id)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  onSelectClient(client.id);
+                }}
               >
                 <rect
                   width={224}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Globe, Plus, Terminal, Trash2, Pencil } from 'lucide-react';
+import { Modal } from '../components/Modal';
 import type { ActiveScope, ClientId, McpServerDef } from '../types/ipc';
 
 const ALL_CLIENT_IDS: ClientId[] = [
@@ -9,6 +10,7 @@ const ALL_CLIENT_IDS: ClientId[] = [
   'codex',
   'cursor',
   'windsurf',
+  'devin',
   'copilot',
   'gemini-cli',
   'opencode',
@@ -17,9 +19,10 @@ const ALL_CLIENT_IDS: ClientId[] = [
 interface McpPageProps {
   scope: ActiveScope;
   servers: Record<string, McpServerDef>;
-  onUpsert: (id: string, def: McpServerDef) => Promise<void>;
-  onToggle: (id: string, enabled: boolean) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
+  /** Actions resolve to false when they failed. */
+  onUpsert: (id: string, def: McpServerDef) => Promise<boolean>;
+  onToggle: (id: string, enabled: boolean) => Promise<boolean>;
+  onDelete: (id: string) => Promise<boolean>;
 }
 
 export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPageProps) {
@@ -27,7 +30,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
   const [modalOpen, setModalOpen] = useState(false);
 
   const [id, setId] = useState('');
-  const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
+  const [transport, setTransport] = useState<'stdio' | 'http' | 'sse'>('stdio');
   const [command, setCommand] = useState('uvx');
   const [argsText, setArgsText] = useState('');
   const [url, setUrl] = useState('');
@@ -49,8 +52,8 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
   const openEdit = (srvId: string, def: McpServerDef) => {
     setEditingId(srvId);
     setId(srvId);
-    if (def.transport === 'http') {
-      setTransport('http');
+    if ('url' in def) {
+      setTransport(def.transport);
       setUrl(def.url);
       setCommand('');
       setArgsText('');
@@ -58,7 +61,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
     } else {
       setTransport('stdio');
       setCommand(def.command);
-      setArgsText((def.args || []).join(' '));
+      setArgsText((def.args || []).join('\n'));
       setUrl('');
       setEnvText(
         Object.entries(def.env || {})
@@ -66,7 +69,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
           .join('\n')
       );
     }
-    setTargets(def.targets || ['antigravity', 'claude-code', 'claude-desktop', 'codex']);
+    setTargets(def.targets || ALL_CLIENT_IDS);
     setModalOpen(true);
   };
 
@@ -74,18 +77,22 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
     e.preventDefault();
     const cleanId = id.trim();
     if (!cleanId) return;
+    if (!editingId && Object.hasOwn(servers, cleanId) && !window.confirm(`Replace the existing MCP server "${cleanId}"?`)) return;
 
+    const enabled = editingId ? servers[editingId]?.enabled !== false : true;
+    // An entry without targets applies to every client, including ones Onesetup supports later.
+    const targeting = targets.length === ALL_CLIENT_IDS.length ? {} : { targets };
     let def: McpServerDef;
-    if (transport === 'http') {
+    if (transport !== 'stdio') {
       def = {
-        enabled: true,
-        transport: 'http',
+        enabled,
+        transport,
         url: url.trim(),
-        targets,
+        ...targeting,
       };
     } else {
       const args = argsText
-        .split(/\s+/)
+        .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
       const env: Record<string, string> = {};
@@ -96,17 +103,16 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
         }
       }
       def = {
-        enabled: true,
+        enabled,
         transport: 'stdio',
         command: command.trim(),
         args,
         ...(Object.keys(env).length > 0 ? { env } : {}),
-        targets,
+        ...targeting,
       };
     }
 
-    await onUpsert(cleanId, def);
-    setModalOpen(false);
+    if (await onUpsert(cleanId, def)) setModalOpen(false);
   };
 
   const toggleTarget = (cid: ClientId) => {
@@ -127,7 +133,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
         >
           <Plus className="h-3.5 w-3.5" />
           Add MCP Server
@@ -142,7 +148,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
         <div className="space-y-3">
           {entries.map(([srvId, def]) => {
             const isEnabled = def.enabled !== false;
-            const isHttp = def.transport === 'http';
+            const isHttp = 'url' in def;
             return (
               <div
                 key={srvId}
@@ -157,7 +163,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                       }`}
                     >
                       {isHttp ? <Globe className="h-3 w-3" /> : <Terminal className="h-3 w-3" />}
-                      {isHttp ? 'http' : 'stdio'}
+                      {def.transport ?? 'stdio'}
                     </span>
                     {!isEnabled && (
                       <span className="rounded bg-[#242C38] px-2 py-0.5 text-[10px] text-[#8B97A8]">disabled</span>
@@ -165,7 +171,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                   </div>
 
                   <div className="truncate font-mono text-xs text-[#8B97A8]">
-                    {def.transport === 'http'
+                    {'url' in def
                       ? def.url
                       : `${def.command} ${(def.args || []).join(' ')}`}
                   </div>
@@ -185,6 +191,9 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    role="switch"
+                    aria-checked={isEnabled}
+                    aria-label={`Enable ${srvId}`}
                     onClick={() => void onToggle(srvId, !isEnabled)}
                     className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                       isEnabled
@@ -204,7 +213,9 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onDelete(srvId)}
+                    onClick={() => {
+                      if (window.confirm(`Delete the MCP server "${srvId}"? A backup is kept.`)) void onDelete(srvId);
+                    }}
                     className="rounded-lg border border-[#242C38] p-1.5 text-[#8B97A8] hover:border-[#E55D5D] hover:text-[#E55D5D]"
                     aria-label={`Delete ${srvId}`}
                   >
@@ -218,18 +229,11 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
       )}
 
       {modalOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="w-full max-w-lg space-y-4 rounded-xl border border-[#242C38] bg-[#151A22] p-5 shadow-2xl"
-          >
-            <h3 className="text-sm font-semibold text-[#E6ECF4]">
-              {editingId ? `Edit MCP Server: ${editingId}` : 'Add MCP Server'}
-            </h3>
-
+        <Modal title={editingId ? `Edit MCP Server: ${editingId}` : 'Add MCP Server'} onClose={() => setModalOpen(false)}>
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs text-[#8B97A8]">Server ID</label>
+              <label className="block">
+                <span className="mb-1 block text-xs text-[#8B97A8]">Server ID</span>
                 <input
                   required
                   disabled={Boolean(editingId)}
@@ -238,23 +242,24 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                   placeholder="context7"
                   className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none disabled:opacity-60"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#8B97A8]">Transport</label>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs text-[#8B97A8]">Transport</span>
                 <select
                   value={transport}
-                  onChange={(e) => setTransport(e.target.value as 'stdio' | 'http')}
+                  onChange={(e) => setTransport(e.target.value as 'stdio' | 'http' | 'sse')}
                   className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                 >
                   <option value="stdio">stdio (local command)</option>
                   <option value="http">http (Streamable HTTP)</option>
+                  <option value="sse">sse (legacy HTTP+SSE)</option>
                 </select>
-              </div>
+              </label>
             </div>
 
-            {transport === 'http' ? (
-              <div>
-                <label className="mb-1 block text-xs text-[#8B97A8]">Endpoint URL</label>
+            {transport !== 'stdio' ? (
+              <label className="block">
+                <span className="mb-1 block text-xs text-[#8B97A8]">Endpoint URL</span>
                 <input
                   required
                   value={url}
@@ -262,12 +267,12 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                   placeholder="https://mcp.example.com/mcp"
                   className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                 />
-              </div>
+              </label>
             ) : (
               <>
                 <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="mb-1 block text-xs text-[#8B97A8]">Command</label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs text-[#8B97A8]">Command</span>
                     <input
                       required
                       value={command}
@@ -275,19 +280,20 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                       placeholder="uvx"
                       className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                     />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="mb-1 block text-xs text-[#8B97A8]">Args (space-separated)</label>
-                    <input
+                  </label>
+                  <label className="block col-span-2">
+                    <span className="mb-1 block text-xs text-[#8B97A8]">Args (one per line)</span>
+                    <textarea
+                      rows={2}
                       value={argsText}
                       onChange={(e) => setArgsText(e.target.value)}
                       placeholder="mcp-server-git"
                       className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                     />
-                  </div>
+                  </label>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs text-[#8B97A8]">Env Vars (KEY=VALUE per line, optional)</label>
+                <label className="block">
+                  <span className="mb-1 block text-xs text-[#8B97A8]">Env Vars (KEY=VALUE per line, optional)</span>
                   <textarea
                     rows={2}
                     value={envText}
@@ -295,12 +301,12 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                     placeholder="API_TOKEN=${MY_TOKEN}"
                     className="mono w-full rounded-lg border border-[#242C38] bg-[#0E1116] px-3 py-1.5 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
                   />
-                </div>
+                </label>
               </>
             )}
 
-            <div>
-              <label className="mb-1.5 block text-xs text-[#8B97A8]">Target Clients</label>
+            <div role="group" aria-labelledby="mcp-targets">
+              <span id="mcp-targets" className="mb-1.5 block text-xs text-[#8B97A8]">Target Clients</span>
               <div className="flex flex-wrap gap-1.5">
                 {ALL_CLIENT_IDS.map((cid) => {
                   const selected = targets.includes(cid);
@@ -308,6 +314,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
                     <button
                       key={cid}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => toggleTarget(cid)}
                       className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
                         selected
@@ -332,13 +339,13 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3E7BFA]"
+                className="rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
               >
                 Save Server
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

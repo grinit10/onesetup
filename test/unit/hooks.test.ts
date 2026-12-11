@@ -54,8 +54,8 @@ test('guard-dangerous-git enforces Claude/Codex exit code 2 block contract', () 
 });
 
 test('session-memory-inject emits Antigravity injectSteps and Claude/Codex text when HANDOFF.md is populated', () => {
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'braid-hook-home-'));
-  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'braid-hook-repo-'));
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-hook-home-'));
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-hook-repo-'));
   try {
     const handoffDir = path.join(tmpRepo, '.agents', 'memory', 'local');
     fs.mkdirSync(handoffDir, { recursive: true });

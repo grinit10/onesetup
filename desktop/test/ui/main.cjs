@@ -1,0 +1,123 @@
+// Clicks through the built UI in a hidden window, with preload.cjs in place of the real service.
+// Run it with "npm run test:ui".
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow } = require('electron');
+
+const HELPERS = `
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const until = async (find, what) => {
+    for (let i = 0; i < 100; i += 1) {
+      const found = find();
+      if (found) return found;
+      await pause(30);
+    }
+    throw new Error('Not found: ' + what);
+  };
+  const button = (text) => until(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(text) && !b.disabled), 'button ' + text);
+  const click = async (text) => { (await button(text)).click(); await pause(60); };
+  const element = (selector) => until(() => document.querySelector(selector), selector);
+  const type = async (el, value) => {
+    const { prototype } = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    await pause(60);
+  };
+  const answerConfirm = (answer) => { window.confirmed = []; window.confirm = (text) => { window.confirmed.push(text); return answer; }; };
+  answerConfirm(true);
+`;
+
+const TESTS = {
+  'New Subagent starts with an empty form': async (run) => {
+    assert.equal(await run(`await click('Hooks'); await click('New Subagent'); return (await element('input[placeholder="security-auditor"]')).value;`), '');
+  },
+  'a failed action is reported and keeps the dialog open': async (run) => {
+    const result = await run(`
+      await click('Skills'); await click('New Skill');
+      const [name, description] = (await element('dialog')).querySelectorAll('input');
+      await type(name, 'x'); await type(description, 'd'); await click('Create');
+      const alert = await element('[role=alert]');
+      return { message: alert.textContent, open: document.querySelector('dialog').open, modal: document.querySelector('dialog').matches(':modal') };`);
+    assert.deepEqual(result, { message: 'A skill called "x" already exists.', open: true, modal: true });
+  },
+  'a dialog closes on Escape': async (run) => {
+    assert.equal(
+      await run(`await click('MCP'); await click('Add MCP Server');
+        (await element('dialog')).dispatchEvent(new Event('cancel', { cancelable: true })); await pause(60);
+        return document.querySelector('dialog') === null;`),
+      true
+    );
+  },
+  'deleting asks first': async (run) => {
+    const result = await run(`
+      await click('MCP'); const del = await element('[aria-label="Delete git"]');
+      answerConfirm(false); del.click(); await pause(60); const declined = testCalls.of('deleteMcpServer').length;
+      answerConfirm(true); del.click(); await pause(60);
+      return { declined, accepted: testCalls.of('deleteMcpServer').length };`);
+    assert.deepEqual(result, { declined: 0, accepted: 1 });
+  },
+  'adding a server does not silently replace one with the same ID': async (run) => {
+    assert.equal(
+      await run(`await click('MCP'); await click('Add MCP Server'); await type(await element('input[placeholder=context7]'), 'git');
+        answerConfirm(false); await click('Save Server'); return testCalls.of('upsertMcpServer').length;`),
+      0
+    );
+  },
+  'a broken mcp.json does not leave the rules of another scope on screen': async (run) => {
+    const saved = await run(`
+      await click('Rules'); await element('textarea'); await click('Workspace');
+      const editor = await until(() => [...document.querySelectorAll('textarea')].find((t) => t.value === 'Rules of workspace'), 'the rules of the workspace');
+      await type(editor, editor.value + ', edited'); await click('Save & Sync');
+      return testCalls.of('saveRules');`);
+    assert.deepEqual(saved, [{ scope: 'workspace', workspace: '/repo', content: 'Rules of workspace, edited' }]);
+  },
+  'leaving a page with unsaved edits asks first': async (run) => {
+    const result = await run(`
+      await click('Rules'); await type(await element('textarea'), 'Unsaved'); answerConfirm(false);
+      await click('Skills'); const kept = document.querySelector('textarea')?.value; const asked = window.confirmed.length;
+      answerConfirm(true); await click('Skills'); await button('New Skill'); answerConfirm(false); await click('Overview');
+      return { kept, asked, askedAgain: window.confirmed.length };`);
+    assert.deepEqual(result, { kept: 'Unsaved', asked: 1, askedAgain: 0 });
+  },
+  'a backup is read from the selected workspace': async (run) => {
+    const result = await run(`
+      await click('Workspace'); await click('Diff & Backups'); await click('a.md');
+      await until(() => document.body.textContent.includes('Backup text'), 'the backup');
+      return testCalls.of('readBackupFile');`);
+    assert.deepEqual(result, [{ scope: 'workspace', workspace: '/repo', filePath: '/b/a.md' }]);
+  },
+};
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-ui-'));
+app.setPath('userData', userData);
+
+app.whenReady().then(async () => {
+  let failed = 0;
+  for (const [name, body] of Object.entries(TESTS)) {
+    const win = new BrowserWindow({
+      show: false,
+      width: 1320,
+      height: 860,
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
+    });
+    try {
+      const problems = [];
+      win.webContents.on('console-message', (details) => {
+        if (details.level === 'error') problems.push(details.message);
+      });
+      await win.loadFile(path.join(__dirname, '..', '..', 'dist-renderer', 'index.html'));
+      await body((code) => win.webContents.executeJavaScript(`(async () => { ${HELPERS} ${code} })()`));
+      assert.deepEqual(problems, [], 'the page logged errors');
+      console.log(`ok - ${name}`);
+    } catch (err) {
+      failed += 1;
+      console.error(`not ok - ${name}\n${err instanceof Error ? err.message : String(err)}`);
+    }
+    win.destroy();
+  }
+  app.exit(failed > 0 ? 1 : 0);
+});
+// Closing the window of one test must not end the run.
+app.on('window-all-closed', () => undefined);

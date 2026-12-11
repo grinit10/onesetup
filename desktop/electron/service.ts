@@ -1,11 +1,30 @@
 import {
   ALL_ADAPTERS,
+  atomicWriteFile,
+  createScopePlan,
   getClientPaths,
+  isInitialized,
+  isInside,
+  listSwitchTargets,
+  isSafeFileName,
+  parseFrontmatter,
+  readBackupManifest,
+  readJsonFile,
+  renderFrontmatter,
+  runAudit,
+  runAutoCapture,
   runDetect,
   runDoctor,
+  getConfigPath,
   runHandoff,
   runInit,
+  runRestore,
+  runSessions,
+  runSwitch,
   runSync,
+  uniquePath,
+  type AuditResult,
+  type AutoCaptureResult,
   type ClientId,
   type DetectedClient,
   type DoctorResult,
@@ -14,9 +33,13 @@ import {
   type InitResult,
   type McpRegistry,
   type McpServerDef,
+  type RestoreResult,
   type Scope,
+  type SessionInfo,
+  type SwitchResult,
+  type SwitchTarget,
   type SyncResult,
-} from 'agent-braid';
+} from 'onesetup';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,6 +101,8 @@ export interface SubagentItem {
 export interface BackupEntry {
   timestamp: string;
   path: string;
+  /** The whole run can be undone, because it recorded where everything came from. */
+  restorable: boolean;
   files: Array<{
     name: string;
     relPath: string;
@@ -88,16 +113,17 @@ export interface BackupEntry {
   }>;
 }
 
-function readJson<T>(filePath: string, fallback: T): T {
-  if (!fs.existsSync(filePath)) return fallback;
-  const raw = fs.readFileSync(filePath, 'utf8').trim();
-  if (!raw) return fallback;
-  return JSON.parse(raw) as T;
+function writeJson(filePath: string, data: unknown): void {
+  atomicWriteFile(filePath, JSON.stringify(data, null, 2) + '\n', 0o600);
 }
 
-function writeJson(filePath: string, data: unknown): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+/** The dashboard must still open when a config file is broken; Doctor reports the actual problem. */
+function orElse<T>(fn: () => T, fallback: (message: string) => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    return fallback(err instanceof Error ? err.message : String(err));
+  }
 }
 
 function getCanonicalRoot(opts: BaseServiceOpts): string {
@@ -105,6 +131,17 @@ function getCanonicalRoot(opts: BaseServiceOpts): string {
   const workspace = opts.workspace || process.cwd();
   const paths = getClientPaths({ home, platform: opts.platform, env: opts.env, workspace });
   return opts.scope === 'workspace' ? paths.canonical.workspaceRoot : paths.canonical.globalRoot;
+}
+
+/** Changes to the canonical files that go through a backup, so they can be undone from the Backups page. */
+function planChange(opts: BaseServiceOpts, command: string): ReturnType<typeof createScopePlan> {
+  return createScopePlan({
+    scope: opts.scope ?? 'global',
+    command,
+    canonicalRoot: getCanonicalRoot(opts),
+    workspace: opts.workspace || process.cwd(),
+    platform: opts.platform || process.platform,
+  });
 }
 
 function getRulesFilePath(opts: BaseServiceOpts): string {
@@ -121,37 +158,6 @@ function countDirEntries(dirPath: string): number {
   return fs.readdirSync(dirPath, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(dirPath, e.name, 'SKILL.md'))).length;
 }
 
-function extractSimpleFrontmatter(md: string): { meta: Record<string, string | boolean>; body: string } {
-  const norm = md.replace(/\r\n/g, '\n');
-  const m = norm.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-  if (!m || m[1] === undefined || m[2] === undefined) return { meta: {}, body: norm.trim() };
-  const meta: Record<string, string | boolean> = {};
-  const lines = m[1].split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
-    const kv = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
-    if (!kv || !kv[1]) continue;
-    const raw = (kv[2] ?? '').trim();
-    if (raw === '>-' || raw === '|') {
-      const folded: string[] = [];
-      while (i + 1 < lines.length && /^[ \t]+/.test(lines[i + 1] ?? '')) {
-        i += 1;
-        folded.push((lines[i] ?? '').trim());
-      }
-      meta[kv[1]] = folded.join(raw === '|' ? '\n' : ' ');
-    } else if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
-      meta[kv[1]] = raw.slice(1, -1);
-    } else if (raw === 'true') {
-      meta[kv[1]] = true;
-    } else if (raw === 'false') {
-      meta[kv[1]] = false;
-    } else {
-      meta[kv[1]] = raw;
-    }
-  }
-  return { meta, body: m[2].trim() };
-}
-
 export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
   const home = opts.home || os.homedir();
   const platform = opts.platform || process.platform;
@@ -160,8 +166,8 @@ export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
   const scope = opts.scope || 'global';
 
   const paths = getClientPaths({ home, platform, env, workspace });
-  const globalInitialized = fs.existsSync(paths.canonical.globalRoot);
-  const workspaceInitialized = fs.existsSync(paths.canonical.workspaceRoot);
+  const globalInitialized = isInitialized(paths.canonical.globalRoot);
+  const workspaceInitialized = isInitialized(paths.canonical.workspaceRoot);
 
   const clients = runDetect({ home, platform, env, workspace, quiet: true });
   const capabilities = Object.fromEntries(
@@ -169,9 +175,22 @@ export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
   ) as DashboardData['capabilities'];
 
   const activeScopeInit = scope === 'workspace' ? workspaceInitialized : globalInitialized;
-  const check: SyncResult = activeScopeInit
-    ? runSync({ scope, check: true, home, platform, env, workspace, quiet: true })
-    : { inSync: true, changes: [], warnings: [], syncedAdapters: {}, exitCode: 0 };
+  const emptyCheck: SyncResult = {
+    inSync: true,
+    changes: [],
+    conflicts: [],
+    warnings: [],
+    notes: [],
+    backups: [],
+    syncedAdapters: {},
+    exitCode: 0,
+  };
+  const check = activeScopeInit
+    ? orElse(
+        () => runSync({ scope, check: true, home, platform, env, workspace, quiet: true }),
+        (message) => ({ ...emptyCheck, inSync: false, conflicts: [message], exitCode: 1 })
+      )
+    : emptyCheck;
 
   const doctor = runDoctor({ home, platform, env, workspace, quiet: true });
 
@@ -179,13 +198,22 @@ export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
   const rulesPath = getRulesFilePath({ ...opts, scope, home, platform, env, workspace });
   const rulesChars = fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf8').length : 0;
   const skills = countDirEntries(path.join(canonicalRoot, 'skills'));
-  const mcpReg = readJson<McpRegistry>(path.join(canonicalRoot, 'mcp.json'), { servers: {} });
-  const hooksReg = readJson<HooksManifest>(path.join(canonicalRoot, 'hooks.manifest.json'), { hooks: [] });
+  const mcpReg = orElse(
+    () => readJsonFile<McpRegistry>(path.join(canonicalRoot, 'mcp.json'), { servers: {} }),
+    () => ({ servers: {} })
+  );
+  const hooksReg = orElse(
+    () => readJsonFile<HooksManifest>(path.join(canonicalRoot, 'hooks.manifest.json'), { hooks: [] }),
+    () => ({ hooks: [] })
+  );
   const subagentsDir = path.join(canonicalRoot, 'subagents');
   const subagents = fs.existsSync(subagentsDir)
     ? fs.readdirSync(subagentsDir).filter((f) => f.endsWith('.md')).length
     : 0;
-  const cfg = readJson<{ clients?: ClientId[] }>(path.join(canonicalRoot, 'braid.config.json'), {});
+  const cfg = orElse(
+    () => readJsonFile<{ clients?: ClientId[] }>(getConfigPath(canonicalRoot), {}),
+    (): { clients?: ClientId[] } => ({})
+  );
 
   return {
     home,
@@ -217,6 +245,7 @@ export function syncNow(
     scope: opts.scopeAll || opts.scope || 'all',
     clientsArg: opts.clientsArg || '',
     dryRun: Boolean(opts.dryRun),
+    diff: Boolean(opts.dryRun),
     home: opts.home || os.homedir(),
     platform: opts.platform || process.platform,
     env: opts.env || process.env,
@@ -231,7 +260,7 @@ export function initScope(
   return runInit({
     scope: opts.scope || 'global',
     clientsArg: opts.clientsArg || '',
-    importExisting: Boolean(opts.importExisting),
+    ...(opts.importExisting ? { importExisting: true } : {}),
     force: Boolean(opts.force),
     home: opts.home || os.homedir(),
     platform: opts.platform || process.platform,
@@ -243,7 +272,7 @@ export function initScope(
 
 export function getMcpServers(opts: BaseServiceOpts = {}): Record<string, McpServerDef> {
   const root = getCanonicalRoot(opts);
-  const reg = readJson<McpRegistry>(path.join(root, 'mcp.json'), { version: 1, servers: {} });
+  const reg = readJsonFile<McpRegistry>(path.join(root, 'mcp.json'), { version: 1, servers: {} });
   return reg.servers || {};
 }
 
@@ -254,8 +283,13 @@ export function upsertMcpServer(
   if (!cleanId) throw new Error('Server ID cannot be empty.');
   const root = getCanonicalRoot(opts);
   const mcpPath = path.join(root, 'mcp.json');
-  const reg = readJson<McpRegistry>(mcpPath, { version: 1, servers: {} });
-  reg.servers = { ...(reg.servers || {}), [cleanId]: opts.def };
+  const reg = readJsonFile<McpRegistry>(mcpPath, { version: 1, servers: {} });
+  const previous = reg.servers?.[cleanId];
+  const next: McpServerDef = { ...opts.def };
+  // The editor does not show these fields, so carry them over instead of silently dropping them.
+  if (previous?.native && !next.native) next.native = previous.native;
+  if (previous && 'url' in previous && 'url' in next && previous.headers && !next.headers) next.headers = previous.headers;
+  reg.servers = { ...(reg.servers || {}), [cleanId]: next };
   writeJson(mcpPath, reg);
   return reg.servers;
 }
@@ -265,7 +299,7 @@ export function toggleMcpServer(
 ): Record<string, McpServerDef> {
   const root = getCanonicalRoot(opts);
   const mcpPath = path.join(root, 'mcp.json');
-  const reg = readJson<McpRegistry>(mcpPath, { version: 1, servers: {} });
+  const reg = readJsonFile<McpRegistry>(mcpPath, { version: 1, servers: {} });
   const existing = reg.servers?.[opts.id];
   if (!existing) throw new Error(`MCP server "${opts.id}" not found.`);
   reg.servers[opts.id] = { ...existing, enabled: opts.enabled };
@@ -276,12 +310,13 @@ export function toggleMcpServer(
 export function deleteMcpServer(opts: BaseServiceOpts & { id: string }): Record<string, McpServerDef> {
   const root = getCanonicalRoot(opts);
   const mcpPath = path.join(root, 'mcp.json');
-  const reg = readJson<McpRegistry>(mcpPath, { version: 1, servers: {} });
-  if (reg.servers) {
-    delete reg.servers[opts.id];
-  }
-  writeJson(mcpPath, reg);
-  return reg.servers || {};
+  const reg = readJsonFile<McpRegistry>(mcpPath, { version: 1, servers: {} });
+  const { [opts.id]: removed, ...servers } = reg.servers || {};
+  if (!removed) return servers;
+  const plan = planChange(opts, `delete MCP server ${opts.id}`);
+  plan.writeText(mcpPath, JSON.stringify({ ...reg, servers }, null, 2) + '\n', 'mcp.json');
+  plan.apply();
+  return servers;
 }
 
 export function getRules(opts: BaseServiceOpts = {}): {
@@ -303,19 +338,18 @@ export function getRules(opts: BaseServiceOpts = {}): {
     content,
     previews: {
       claude: isWorkspace
-        ? '<!-- GENERATED BY braid — Edit AGENTS.md instead -->\n@AGENTS.md\n'
-        : `<!-- GENERATED BY braid FROM ~/.agents/AGENTS.md — DO NOT EDIT DIRECTLY -->\n\n${trimmed}\n`,
-      cursor: `---\ndescription: Workspace instructions synced by braid from AGENTS.md\nalwaysApply: true\n---\n\n${trimmed}\n`,
-      copilot: `<!-- GENERATED BY braid — Edit AGENTS.md instead -->\n\n${trimmed}\n`,
-      windsurf: `<!-- GENERATED BY braid — Edit AGENTS.md instead -->\n\n${trimmed}\n`,
+        ? '<!-- GENERATED BY Onesetup — Edit AGENTS.md instead -->\n@AGENTS.md\n'
+        : `<!-- GENERATED BY Onesetup FROM ~/.agents/AGENTS.md — DO NOT EDIT DIRECTLY -->\n\n${trimmed}\n`,
+      cursor: `---\ndescription: Workspace instructions synced by Onesetup from AGENTS.md\nalwaysApply: true\n---\n\n<!-- GENERATED BY Onesetup — Edit AGENTS.md instead -->\n\n${trimmed}\n`,
+      copilot: `<!-- GENERATED BY Onesetup — Edit AGENTS.md instead -->\n\n${trimmed}\n`,
+      windsurf: `<!-- GENERATED BY Onesetup — Edit AGENTS.md instead -->\n\n${trimmed}\n`,
     },
   };
 }
 
 export function saveRules(opts: BaseServiceOpts & { content: string }): { filePath: string; saved: boolean } {
   const filePath = getRulesFilePath(opts);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, opts.content.replace(/\r\n/g, '\n'), 'utf8');
+  atomicWriteFile(filePath, opts.content.replace(/\r\n/g, '\n'));
   return { filePath, saved: true };
 }
 
@@ -351,7 +385,7 @@ export function getSkills(opts: BaseServiceOpts = {}): SkillEntry[] {
     const skillPath = path.join(skillsDir, entry.name);
     const skillMdPath = path.join(skillPath, 'SKILL.md');
     if (!fs.existsSync(skillMdPath)) continue;
-    const parsed = extractSimpleFrontmatter(fs.readFileSync(skillMdPath, 'utf8'));
+    const parsed = parseFrontmatter(fs.readFileSync(skillMdPath, 'utf8'));
     const clientLinks = linkTargets.map((lt) => {
       const targetPath = path.join(lt.dir, entry.name);
       let linked = false;
@@ -376,6 +410,7 @@ export function getSkills(opts: BaseServiceOpts = {}): SkillEntry[] {
 }
 
 export function readSkill(opts: { skillMdPath: string }): string {
+  if (path.basename(opts.skillMdPath) !== 'SKILL.md') throw new Error('Access denied: only SKILL.md files can be read.');
   if (!fs.existsSync(opts.skillMdPath)) return '';
   return fs.readFileSync(opts.skillMdPath, 'utf8');
 }
@@ -387,17 +422,12 @@ export function createSkill(
   if (!slug) throw new Error('Skill name must contain letters or digits.');
   const root = getCanonicalRoot(opts);
   const skillDir = path.join(root, 'skills', slug);
-  fs.mkdirSync(skillDir, { recursive: true });
-  const md = [
-    '---',
-    `name: ${slug}`,
-    `description: ${opts.description.trim() || `Skill instructions for ${slug}`}`,
-    '---',
-    '',
-    opts.body.trim() || `# ${slug}\n\nDescribe steps here.`,
-    '',
-  ].join('\n');
-  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), md, 'utf8');
+  if (fs.existsSync(skillDir)) throw new Error(`A skill called "${slug}" already exists.`);
+  const md = renderFrontmatter(
+    { name: slug, description: opts.description.trim() || `Skill instructions for ${slug}` },
+    opts.body.trim() || `# ${slug}\n\nDescribe steps here.`
+  );
+  atomicWriteFile(path.join(skillDir, 'SKILL.md'), md);
   return getSkills(opts);
 }
 
@@ -406,14 +436,14 @@ export function getHooksAndSubagents(opts: BaseServiceOpts = {}): {
   subagents: SubagentItem[];
 } {
   const root = getCanonicalRoot(opts);
-  const hooksReg = readJson<HooksManifest>(path.join(root, 'hooks.manifest.json'), { version: 1, hooks: [] });
+  const hooksReg = readJsonFile<HooksManifest>(path.join(root, 'hooks.manifest.json'), { version: 1, hooks: [] });
   const subagentsDir = path.join(root, 'subagents');
   const subagents: SubagentItem[] = [];
   if (fs.existsSync(subagentsDir)) {
     for (const f of fs.readdirSync(subagentsDir)) {
       if (!f.endsWith('.md')) continue;
       const fp = path.join(subagentsDir, f);
-      const parsed = extractSimpleFrontmatter(fs.readFileSync(fp, 'utf8'));
+      const parsed = parseFrontmatter(fs.readFileSync(fp, 'utf8'));
       subagents.push({
         name: String(parsed.meta.name || f.replace(/\.md$/, '')),
         description: String(parsed.meta.description || ''),
@@ -434,7 +464,7 @@ export function toggleHook(
 ): HookManifestEntry[] {
   const root = getCanonicalRoot(opts);
   const manifestPath = path.join(root, 'hooks.manifest.json');
-  const reg = readJson<HooksManifest>(manifestPath, { version: 1, hooks: [] });
+  const reg = readJsonFile<HooksManifest>(manifestPath, { version: 1, hooks: [] });
   reg.hooks = (reg.hooks || []).map((h) => (h.id === opts.id ? { ...h, enabled: opts.enabled } : h));
   writeJson(manifestPath, reg);
   return reg.hooks;
@@ -446,27 +476,30 @@ export function saveSubagent(
   const slug = opts.name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
   if (!slug) throw new Error('Subagent name cannot be empty.');
   const root = getCanonicalRoot(opts);
-  const filePath = path.join(root, 'subagents', `${slug}.md`);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const md = [
-    '---',
-    `name: ${slug}`,
-    `description: ${opts.description.trim()}`,
-    `readonly: ${opts.readonly ? 'true' : 'false'}`,
-    '---',
-    '',
-    opts.body.trim(),
-    '',
-  ].join('\n');
-  fs.writeFileSync(filePath, md, 'utf8');
+  // The file can have another name than the subagent. Two files for one subagent would stop every sync.
+  const known = getHooksAndSubagents(opts).subagents;
+  const existing = known.find((s) => s.name === opts.name.trim()) ?? known.find((s) => s.name.toLowerCase() === slug);
+  const filePath = existing?.filePath ?? uniquePath(path.join(root, 'subagents'), slug, '.md');
+  const md = renderFrontmatter({ name: existing?.name ?? slug, description: opts.description.trim(), readonly: opts.readonly }, opts.body);
+  atomicWriteFile(filePath, md);
   return getHooksAndSubagents(opts).subagents;
 }
 
 export function deleteSubagent(opts: BaseServiceOpts & { name: string }): SubagentItem[] {
-  const root = getCanonicalRoot(opts);
-  const filePath = path.join(root, 'subagents', `${opts.name}.md`);
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  if (!isSafeFileName(opts.name)) throw new Error(`Invalid subagent name ${JSON.stringify(opts.name)}.`);
+  // The displayed name comes from frontmatter and can differ from the file name.
+  const match = getHooksAndSubagents(opts).subagents.find((s) => s.name === opts.name);
+  if (match) {
+    const plan = planChange(opts, `delete subagent ${opts.name}`);
+    plan.deleteFile(match.filePath, `subagent ${opts.name}`);
+    plan.apply();
+  }
   return getHooksAndSubagents(opts).subagents;
+}
+
+/** The active handoff belongs to the repository, even when the selected folder is inside one. */
+function activeHandoffPath(workspace: string, home: string): string {
+  return runHandoff({ workspace, home, quiet: true }).handoffPath ?? path.join(workspace, '.agents', 'memory', 'local', 'HANDOFF.md');
 }
 
 export function getHandoffAndMemory(opts: { workspace?: string; home?: string } = {}): {
@@ -493,7 +526,7 @@ export function getHandoffAndMemory(opts: { workspace?: string; home?: string } 
     : [];
 
   return {
-    handoff: readText(path.join(ws, '.agents', 'memory', 'local', 'HANDOFF.md')),
+    handoff: readText(activeHandoffPath(ws, home)),
     decisions: readText(path.join(ws, '.agents', 'memory', 'DECISIONS.md')),
     globalMemory: readText(path.join(home, '.agents', 'memory', 'MEMORY.md')),
     globalActive: readText(path.join(home, '.agents', 'memory', 'active-context.md')),
@@ -511,14 +544,13 @@ export function saveMemoryFile(opts: {
   const home = opts.home || os.homedir();
   const ws = path.resolve(opts.workspace || process.cwd());
   const map: Record<typeof opts.kind, string> = {
-    handoff: path.join(ws, '.agents', 'memory', 'local', 'HANDOFF.md'),
+    handoff: activeHandoffPath(ws, home),
     decisions: path.join(ws, '.agents', 'memory', 'DECISIONS.md'),
     'global-memory': path.join(home, '.agents', 'memory', 'MEMORY.md'),
     'global-active': path.join(home, '.agents', 'memory', 'active-context.md'),
   };
   const target = map[opts.kind];
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, opts.content.replace(/\r\n/g, '\n'), 'utf8');
+  atomicWriteFile(target, opts.content.replace(/\r\n/g, '\n'));
   return { savedPath: target };
 }
 
@@ -529,6 +561,76 @@ export function initHandoff(opts: { workspace?: string; home?: string } = {}): v
     home: opts.home || os.homedir(),
     quiet: true,
   });
+}
+
+/** Write the handoff from the latest session in the repository. */
+export function captureHandoff(
+  opts: { workspace?: string; home?: string; env?: NodeJS.ProcessEnv; from?: string } = {}
+): { archivedTo: string | null } {
+  const res = runHandoff({
+    subcommand: 'capture',
+    from: opts.from || 'auto',
+    workspace: opts.workspace || process.cwd(),
+    home: opts.home || os.homedir(),
+    env: opts.env || process.env,
+    quiet: true,
+  });
+  return { archivedTo: res.archivedTo ?? null };
+}
+
+export function getSwitchTargets(opts: BaseServiceOpts = {}): SwitchTarget[] {
+  return listSwitchTargets({ home: opts.home, env: opts.env });
+}
+
+/** The sessions of the selected checkout that can be handed over, newest first. */
+export function getSessions(opts: BaseServiceOpts = {}): SessionInfo[] {
+  return runSessions({ home: opts.home, env: opts.env, workspace: opts.workspace, limit: 15, quiet: true });
+}
+
+/**
+ * Hand the work over to another agent, in a new terminal window. A dry run returns the note and the exact setup
+ * changes without writing anything; passing those back as `reviewed` hands over precisely that.
+ */
+export function switchAgent(
+  opts: BaseServiceOpts & {
+    to: string;
+    session?: string;
+    sync?: boolean;
+    open?: boolean;
+    dryRun?: boolean;
+    reviewed?: { note: string; diff: string };
+  }
+): SwitchResult {
+  return runSwitch({
+    to: opts.to,
+    session: opts.session,
+    sync: opts.sync,
+    open: opts.open === false ? 'no' : 'window',
+    dryRun: opts.dryRun,
+    diff: opts.dryRun,
+    reviewed: opts.reviewed,
+    home: opts.home,
+    platform: opts.platform,
+    env: opts.env,
+    workspace: opts.workspace,
+    quiet: true,
+  });
+}
+
+export function getAutoCapture(opts: BaseServiceOpts = {}): AutoCaptureResult {
+  return runAutoCapture({ home: opts.home, env: opts.env, workspace: opts.workspace, quiet: true });
+}
+
+/** Turn automatic capture on or off, and bring the agents' hooks in line right away. */
+export function setAutoCapture(opts: BaseServiceOpts & { enable: boolean; force?: boolean }): AutoCaptureResult {
+  const common = { home: opts.home, env: opts.env, workspace: opts.workspace, quiet: true };
+  runAutoCapture({ ...common, enable: opts.enable, force: opts.force });
+  runSync({ ...common, scope: 'global' });
+  return runAutoCapture(common);
+}
+
+export function audit(opts: BaseServiceOpts = {}): AuditResult {
+  return runAudit({ scope: 'all', home: opts.home, env: opts.env, workspace: opts.workspace, quiet: true });
 }
 
 export function archiveHandoff(opts: { workspace?: string; home?: string; slug?: string } = {}): { archivedTo: string | null } {
@@ -542,26 +644,7 @@ export function archiveHandoff(opts: { workspace?: string; home?: string; slug?:
   return { archivedTo: res.archivedTo ?? null };
 }
 
-function guessOriginalPath(fileName: string, home: string): string | null {
-  const normHome = home.replace(/^[A-Za-z]:\\?/, '').replace(/[\\/:]/g, '_');
-  if (fileName.startsWith(`${normHome}_`)) {
-    const rest = fileName.slice(normHome.length + 1);
-    // Common known backed-up filenames
-    if (rest === '.claude.json') return path.join(home, '.claude.json');
-    if (rest === '.claude_settings.json') return path.join(home, '.claude', 'settings.json');
-    if (rest === '.claude_CLAUDE.md') return path.join(home, '.claude', 'CLAUDE.md');
-    if (rest === '.codex_config.toml') return path.join(home, '.codex', 'config.toml');
-    if (rest === '.codex_hooks.json') return path.join(home, '.codex', 'hooks.json');
-    if (rest === '.codex_AGENTS.md') return path.join(home, '.codex', 'AGENTS.md');
-    if (rest === '.gemini_GEMINI.md') return path.join(home, '.gemini', 'GEMINI.md');
-    if (rest === '.gemini_config_mcp_config.json') return path.join(home, '.gemini', 'config', 'mcp_config.json');
-    if (rest === '.gemini_config_hooks.json') return path.join(home, '.gemini', 'config', 'hooks.json');
-  }
-  return null;
-}
-
 export function listBackups(opts: BaseServiceOpts = {}): BackupEntry[] {
-  const home = opts.home || os.homedir();
   const root = getCanonicalRoot(opts);
   const backupsDir = path.join(root, '.backups');
   if (!fs.existsSync(backupsDir)) return [];
@@ -571,13 +654,19 @@ export function listBackups(opts: BaseServiceOpts = {}): BackupEntry[] {
     if (!stamp.isDirectory()) continue;
     const stampPath = path.join(backupsDir, stamp.name);
     const files: BackupEntry['files'] = [];
+    const entries = orElse(() => readBackupManifest(stampPath)?.entries ?? [], () => []);
+    const originalPath = (rel: string): string | null => {
+      const [top = '', ...rest] = rel.split('/');
+      const entry = entries.find((e) => e.backup === top);
+      return entry ? path.join(entry.path, ...rest) : null;
+    };
     const walk = (dir: string, prefix: string): void => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const fp = path.join(dir, entry.name);
         const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
           walk(fp, rel);
-        } else if (entry.isFile()) {
+        } else if (entry.isFile() && rel !== 'manifest.json') {
           const st = fs.statSync(fp);
           files.push({
             name: entry.name,
@@ -585,13 +674,13 @@ export function listBackups(opts: BaseServiceOpts = {}): BackupEntry[] {
             fullPath: fp,
             size: st.size,
             mtime: st.mtime.toISOString(),
-            guessedTarget: guessOriginalPath(entry.name, home),
+            guessedTarget: originalPath(rel),
           });
         }
       }
     };
     walk(stampPath, '');
-    result.push({ timestamp: stamp.name, path: stampPath, files });
+    result.push({ timestamp: stamp.name, path: stampPath, files, restorable: entries.length > 0 });
   }
   return result.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 }
@@ -600,10 +689,23 @@ export function readBackupFile(opts: BaseServiceOpts & { filePath: string }): st
   const root = getCanonicalRoot(opts);
   const backupsDir = path.resolve(root, '.backups');
   const resolved = path.resolve(opts.filePath);
-  if (!resolved.startsWith(backupsDir + path.sep)) {
+  if (!isInside(resolved, backupsDir)) {
     throw new Error('Access denied: backup file must reside inside .agents/.backups.');
   }
   return fs.existsSync(resolved) ? fs.readFileSync(resolved, 'utf8') : '';
+}
+
+/** Undo one whole Onesetup run. Files edited since then are skipped and reported as conflicts. */
+export function restoreSnapshot(opts: BaseServiceOpts & { id: string }): RestoreResult {
+  return runRestore({
+    scope: opts.scope || 'global',
+    id: opts.id,
+    home: opts.home || os.homedir(),
+    platform: opts.platform || process.platform,
+    env: opts.env || process.env,
+    workspace: opts.workspace || process.cwd(),
+    quiet: true,
+  });
 }
 
 export function restoreBackupFile(
@@ -612,7 +714,7 @@ export function restoreBackupFile(
   const root = getCanonicalRoot(opts);
   const backupsDir = path.resolve(root, '.backups');
   const resolvedBackup = path.resolve(opts.backupFilePath);
-  if (!resolvedBackup.startsWith(backupsDir + path.sep)) {
+  if (!isInside(resolvedBackup, backupsDir)) {
     throw new Error('Access denied: backup file must reside inside .agents/.backups.');
   }
   if (!fs.existsSync(resolvedBackup)) {
@@ -627,7 +729,7 @@ export function restoreBackupFile(
     fs.mkdirSync(preRestoreDir, { recursive: true });
     fs.copyFileSync(target, path.join(preRestoreDir, path.basename(target)));
   }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(resolvedBackup, target);
+  // Bytes, because skill folders can hold images and other files that are not text.
+  atomicWriteFile(target, fs.readFileSync(resolvedBackup));
   return { restoredTo: target };
 }

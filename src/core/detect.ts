@@ -67,6 +67,13 @@ export function detectInstalledClients({
       primaryPath: paths.windsurf.global.mcp,
     },
     {
+      id: 'devin',
+      label: 'Devin',
+      scopeSupport: ['global', 'workspace'],
+      markers: [path.dirname(paths.devin.global.mcp), path.join(home, '.devin')],
+      primaryPath: paths.devin.global.mcp,
+    },
+    {
       id: 'copilot',
       label: 'GitHub Copilot',
       scopeSupport: ['global', 'workspace'],
@@ -100,4 +107,23 @@ export function detectInstalledClients({
       detectedPaths,
     };
   });
+}
+
+/** Files and folders that show a repository already uses a client. `AGENTS.md` is shared, so it identifies none. */
+const WORKSPACE_MARKERS: Partial<Record<ClientId, string[]>> = {
+  antigravity: ['.agents/hooks.json', '.agents/plugins'],
+  'claude-code': ['CLAUDE.md', '.claude', '.mcp.json'],
+  codex: ['.codex'],
+  cursor: ['.cursor', '.cursorrules'],
+  windsurf: ['.windsurf', '.windsurfrules'],
+  devin: ['.devin'],
+  copilot: ['.github/copilot-instructions.md', '.github/instructions', '.github/skills', '.vscode/mcp.json'],
+  'gemini-cli': ['GEMINI.md', '.gemini'],
+  opencode: ['opencode.json', 'opencode.jsonc', '.opencode'],
+};
+
+export function detectWorkspaceClients(workspace: string): ClientId[] {
+  return (Object.keys(WORKSPACE_MARKERS) as ClientId[]).filter((id) =>
+    WORKSPACE_MARKERS[id]?.some((marker) => fs.existsSync(path.join(workspace, marker)))
+  );
 }

@@ -1,14 +1,19 @@
 {
-  "name": "agent-braid",
+  "name": "onesetup",
   "version": "0.1.0",
-  "description": "Weave rules, skills, MCP servers, hooks, subagents, and cross-agent handoff memory across Antigravity, Claude, Codex, Cursor, Windsurf, Copilot, Gemini CLI, and OpenCode from one canonical .agents/ source.",
+  "description": "Continue unfinished work in another AI coding agent with one command, and keep one setup for all of them: Claude, Codex, Cursor, Antigravity, Copilot, OpenCode, and Devin.",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://github.com/grinit10/onesetup#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/grinit10/onesetup.git"
+  },
+  "bugs": "https://github.com/grinit10/onesetup/issues",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "braid": "./dist/bin/braid.js",
-    "agent-braid": "./dist/bin/braid.js"
+    "onesetup": "./dist/bin/onesetup.js"
   },
   "exports": {
     ".": {
@@ -29,36 +34,57 @@
   "scripts": {
     "clean": "node -e \"import('node:fs').then((fs)=>{fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.test-build',{recursive:true,force:true});})\"",
     "build": "tsc -p tsconfig.json",
+    "build:test": "tsc -p tsconfig.test.json",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/unit/*.test.js .test-build/test/integration/*.test.js",
-    "test:unit": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/unit/*.test.js",
-    "test:integration": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/test/integration/*.test.js",
+    "lint": "eslint .",
+    "test": "npm run build && npm run build:test && node scripts/run-tests.mjs .test-build/test",
+    "test:unit": "npm run build && npm run build:test && node scripts/run-tests.mjs .test-build/test/unit",
+    "test:integration": "npm run build && npm run build:test && node scripts/run-tests.mjs .test-build/test/integration",
     "pack:check": "npm run build && npm pack --dry-run",
-    "prepublishOnly": "npm run typecheck && npm test",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test",
+    "benchmark": "npm run build && node benchmark/run.mjs",
+    "benchmark:existing": "npm run build && node benchmark/existing.mjs",
     "desktop:install": "npm --prefix desktop install",
     "desktop:dev": "npm run build && npm --prefix desktop run dev",
     "desktop:build": "npm run build && npm --prefix desktop run build",
     "desktop:test": "npm run build && npm --prefix desktop test"
   },
-  "devDependencies": {
-    "@types/node": "^22.15.0",
-    "typescript": "^5.8.0"
-  },
   "keywords": [
     "ai",
     "agents",
+    "handoff",
+    "session-handoff",
+    "ai-coding-agent",
+    "cli",
     "mcp",
+    "model-context-protocol",
     "skills",
+    "hooks",
+    "subagents",
     "antigravity",
     "claude-code",
     "claude-desktop",
     "codex",
     "cursor",
     "windsurf",
+    "devin",
     "copilot",
+    "github-copilot",
     "gemini-cli",
     "opencode",
     "agents-md",
     "typescript"
-  ]
+  ],
+  "dependencies": {
+    "jsonc-parser": "^3.3.1",
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.15.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.75.0"
+  }
 }

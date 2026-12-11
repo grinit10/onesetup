@@ -6,6 +6,6 @@ try {
   process.exit(code || 0);
 } catch (err) {
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`braid error: ${message}`);
+  console.error(`onesetup error: ${message}`);
   process.exit(1);
 }

@@ -1,14 +1,41 @@
+# Dependencies (here and in desktop/)
 node_modules/
+
+# Build output
 dist/
 .test-build/
+*.tsbuildinfo
+*.tgz
+/desktop/dist-electron/
+/desktop/dist-renderer/
+/desktop/release/
+
+# Logs, coverage and temporary files
+*.log
+coverage/
+.tmp/
+
+# Secrets and signing certificates
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+
+# Agent files that belong to one computer.
+# .agents/.state/ is left out on purpose: it has to be committed (docs/troubleshooting.md).
+.agents/memory/local/
+.agents/.backups/
+.claude/settings.local.json
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
 .DS_Store
 Thumbs.db
-*.tgz
-.tmp/
-.agents/memory/local/
-.agents/.state/
-desktop/node_modules/
-desktop/dist-renderer/
-desktop/dist-electron/
-desktop/.test-build/
-desktop/release/
+Desktop.ini

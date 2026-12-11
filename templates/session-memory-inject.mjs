@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 /**
  * Unified SessionStart hook injecting active cross-agent handoff context
- * across Antigravity, Claude Code, and Codex CLI/Desktop.
+ * across Antigravity, Claude Code, Codex CLI/Desktop, and Cursor.
  */
+import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const MAX_HANDOFF_CHARS = 1200;
+const MAX_HANDOFF_CHARS = 5000;
 const MAX_GLOBAL_CHARS = 600;
+const AUTO_NOTE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const CAPTURE_MARK = /\n<!-- onesetup:capture (\{.*\}) -->\s*$/;
 
 function readStdinSync() {
   try {
@@ -34,10 +38,39 @@ function findRepoRoot(startDir) {
   return startDir;
 }
 
-function readMeaningful(filePath, maxChars) {
+/** Bring an automatic note up to date first, in case the last session was cut off. Does nothing unless that is turned on. */
+function refreshHandoff(raw) {
+  const script = path.join(os.homedir(), '.agents', 'hooks', 'auto-capture.mjs');
+  if (!fs.existsSync(script)) return;
+  spawnSync(process.execPath, [script, '--before-session'], { input: raw, stdio: ['pipe', 'ignore', 'ignore'], timeout: 7000, windowsHide: true });
+}
+
+/**
+ * Automatic notes are there for a change of agent. The agent that did the work does not need its own note back,
+ * and an old one is more likely to distract than to help. Notes that were captured or edited on purpose always count.
+ */
+function isUsefulTo(note, payload) {
+  const text = note.replace(/\r\n/g, '\n');
+  const match = CAPTURE_MARK.exec(text);
+  if (!match) return true;
+  try {
+    const mark = JSON.parse(match[1]);
+    const sha = crypto.createHash('sha256').update(text.slice(0, match.index).trimEnd()).digest('hex');
+    if (mark.auto !== true || mark.sha !== sha) return true;
+    const transcript = typeof payload.transcript_path === 'string' ? path.basename(payload.transcript_path) : '';
+    const client = transcript.startsWith('rollout-') ? 'codex' : transcript.endsWith('.jsonl') ? 'claude-code' : '';
+    return mark.client !== client && Date.now() - Date.parse(mark.at) < AUTO_NOTE_MAX_AGE_MS;
+  } catch {
+    return true;
+  }
+}
+
+function readMeaningful(filePath, maxChars, payload) {
   if (!fs.existsSync(filePath)) return '';
   try {
-    const raw = fs.readFileSync(filePath, 'utf8').trim();
+    const full = fs.readFileSync(filePath, 'utf8');
+    if (!isUsefulTo(full, payload)) return '';
+    const raw = full.replace(CAPTURE_MARK, '').trim();
     if (!raw) return '';
     const stripped = raw
       .replace(/<!--[\s\S]*?-->/g, '')
@@ -63,7 +96,8 @@ function main() {
     }
   }
 
-  const isAntigravity = Boolean(
+  const isCursor = payload?.hook_event_name === 'sessionStart';
+  const isAntigravity = !isCursor && Boolean(
     payload &&
       (payload.hookEventName === 'SessionStart' ||
         payload.conversationId ||
@@ -72,15 +106,17 @@ function main() {
 
   const startDir =
     payload.cwd ||
+    (Array.isArray(payload.workspace_roots) && payload.workspace_roots[0]) ||
     (Array.isArray(payload.workspacePaths) && payload.workspacePaths[0]) ||
     process.cwd();
 
+  refreshHandoff(raw);
   const repoRoot = findRepoRoot(path.resolve(startDir));
   const handoffPath = path.join(repoRoot, '.agents', 'memory', 'local', 'HANDOFF.md');
   const globalActivePath = path.join(os.homedir(), '.agents', 'memory', 'active-context.md');
 
-  const handoffText = readMeaningful(handoffPath, MAX_HANDOFF_CHARS);
-  const globalText = readMeaningful(globalActivePath, MAX_GLOBAL_CHARS);
+  const handoffText = readMeaningful(handoffPath, MAX_HANDOFF_CHARS, payload);
+  const globalText = readMeaningful(globalActivePath, MAX_GLOBAL_CHARS, payload);
 
   const sections = [];
   if (handoffText) {
@@ -91,7 +127,7 @@ function main() {
   }
 
   if (sections.length === 0) {
-    if (isAntigravity) process.stdout.write('{}');
+    if (isAntigravity || isCursor) process.stdout.write('{}');
     process.exit(0);
   }
 
@@ -99,7 +135,9 @@ function main() {
     'Unified Agentic Memory Briefing (review before continuing prior work):\n\n' +
     sections.join('\n\n');
 
-  if (isAntigravity) {
+  if (isCursor) {
+    process.stdout.write(JSON.stringify({ additional_context: briefing }));
+  } else if (isAntigravity) {
     process.stdout.write(
       JSON.stringify({
         injectSteps: [

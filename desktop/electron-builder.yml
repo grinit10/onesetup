@@ -1,16 +1,18 @@
-appId: dev.agentbraid.desktop
-productName: Braid
+appId: dev.onesetup.desktop
+productName: Onesetup
 directories:
   output: release
 files:
   - dist-electron/**/*
   - dist-renderer/**/*
   - package.json
-  - node_modules/agent-braid/dist/**/*
-  - node_modules/agent-braid/templates/**/*
-  - node_modules/agent-braid/package.json
+  # onesetup is linked to the repository root, so without this the whole repository would be bundled.
+  - '!node_modules/onesetup/**/*'
+  - node_modules/onesetup/dist/**/*
+  - node_modules/onesetup/templates/**/*
+  - node_modules/onesetup/package.json
 asarUnpack:
-  - node_modules/agent-braid/templates/**/*
+  - node_modules/onesetup/templates/**/*
 win:
   target:
     - nsis

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,9 +9,59 @@ import { runHandoff } from '../../src/commands/handoff.js';
 import { runInit } from '../../src/commands/init.js';
 import { runSync } from '../../src/commands/sync.js';
 
+test('init and sync stop when git left a link behind as a text file', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-links-'));
+  try {
+    const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    fs.writeFileSync(path.join(repo, 'CLAUDE.md'), '# Rules\n');
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'CLAUDE.md');
+    const options = { scope: 'workspace', home: path.join(repo, 'home'), workspace: repo, quiet: true } as const;
+    git('update-index', '--add', '--cacheinfo', `120000,${git('hash-object', '-w', 'AGENTS.md')},AGENTS.md`);
+    assert.throws(() => runInit({ ...options, clientsArg: 'claude-code,codex' }), /AGENTS\.md: a symbolic link in git, but a text file/);
+    assert.equal(fs.existsSync(path.join(repo, '.agents')), false);
+    assert.equal(fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8'), 'CLAUDE.md');
+
+    // The same short text in a file that git knows as a normal file is only short.
+    git('update-index', '--cacheinfo', `100644,${git('hash-object', '-w', 'AGENTS.md')},AGENTS.md`);
+    runInit({ ...options, clientsArg: 'claude-code,codex' });
+    assert.equal(runSync(options).exitCode, 0);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('two clients that share one file through a link both get their servers', (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-shared-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const mcp = path.join(repo, '.mcp.json');
+  fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { mine: { command: 'node', args: ['mine.js'] } } }, null, 2));
+  fs.mkdirSync(path.join(repo, '.cursor'));
+  try {
+    fs.symlinkSync('../.mcp.json', path.join(repo, '.cursor', 'mcp.json'), 'file');
+  } catch {
+    t.skip('links are not allowed on this computer');
+    return;
+  }
+  const options = { scope: 'workspace', home: path.join(repo, 'home'), workspace: repo, quiet: true } as const;
+  runInit({ ...options, clientsArg: 'claude-code,cursor' });
+  const source = path.join(repo, '.agents', 'mcp.json');
+  const registry = JSON.parse(fs.readFileSync(source, 'utf8')) as { servers: Record<string, unknown> };
+  Object.assign(registry.servers, { docs: { transport: 'stdio', command: 'node', args: ['docs.js'] }, remote: { transport: 'http', url: 'https://example.com/mcp' } });
+  fs.writeFileSync(source, JSON.stringify(registry));
+
+  const result = runSync(options);
+  assert.deepEqual(result.conflicts, []);
+  const { mcpServers } = JSON.parse(fs.readFileSync(mcp, 'utf8')) as { mcpServers: Record<string, unknown> };
+  assert.deepEqual(Object.keys(mcpServers).sort(), ['docs', 'mine', 'remote']);
+  assert.deepEqual(mcpServers.remote, { type: 'http', url: 'https://example.com/mcp' });
+  assert.ok(fs.lstatSync(path.join(repo, '.cursor', 'mcp.json')).isSymbolicLink());
+  assert.equal(runSync({ ...options, check: true }).exitCode, 0);
+});
+
 test('workspace init, all-client sync, hook CWD correctness, handoff archive, and check', () => {
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'braid-ws-home-'));
-  const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'braid-ws-repo-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-ws-home-'));
+  const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-ws-repo-'));
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
 
   try {
