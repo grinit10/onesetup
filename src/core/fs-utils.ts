@@ -50,10 +50,20 @@ export function isSymlinkEntry(p: string): boolean {
   return lstatOrNull(p)?.isSymbolicLink() ?? false;
 }
 
+/** Where a path really is, with links followed and Windows short names such as RUNNER~1 written out, as git reports it. */
+export function realLocation(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    // Some Windows drives do not support the native call.
+    return fs.realpathSync(p);
+  }
+}
+
 /** True when both paths exist and resolve to the same location. */
 export function isSameLocation(a: string, b: string): boolean {
   try {
-    return foldPath(fs.realpathSync(a)) === foldPath(fs.realpathSync(b));
+    return foldPath(realLocation(a)) === foldPath(realLocation(b));
   } catch {
     return false;
   }
