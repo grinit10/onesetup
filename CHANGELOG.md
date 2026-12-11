@@ -4,6 +4,8 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Upgrading from 0.1.0
 - The project is now called Onesetup, and the command is `onesetup`. Existing `braid.config.json` files and `braid-*` Antigravity plugin folders keep working under their old names, and files that braid generated are still recognized.
 - Hook scripts in `.agents/hooks/` are not updated automatically, except the session hook when you turn on automatic capture. Replace them with the two `.mjs` files from `templates/` to get the corrected git guardrail and room for captured handoffs.
@@ -69,7 +71,7 @@ All notable changes to Onesetup are documented in this file.
 - The git guardrail parses commands, which closes several bypasses and removes false alarms. It now also covers commands sent as a list of words, `timeout`, home directories written as a full path, `git stash clear`, and deleting remote branches.
 - `--diff` showed the inside of private keys that span several lines.
 - Desktop: the packaged window no longer allows inline scripts, and the main process only answers the app's own page.
-- Releases are built and tested in a job that cannot publish.
+- Releases are built and tested in jobs that cannot publish.
 - Backups and new global files are private to the current user, and repository backups are ignored by git.
 
 ## [0.1.0] - 2026-12-10

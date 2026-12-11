@@ -19,7 +19,7 @@ case "$RUNNER_OS" in
     new_terminal() { powershell.exe -NoProfile -Command "\$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); $1" | tr -d '\r'; }
     before=$(saved_path)
     # Without this setting Git Bash turns /S into a path, and the uninstaller waits for a click.
-    MSYS2_ARG_CONV_EXCL="*" ./Onesetup\ Setup\ "$version".exe /S
+    MSYS2_ARG_CONV_EXCL="*" ./Onesetup-"$version"-windows-setup.exe /S
     app=$(find "$(cygpath "$LOCALAPPDATA")/Programs" -maxdepth 2 -name Onesetup.exe | head -1)
     "$app" --install-terminal-command
     expect 'a new terminal finds the command' "$version" "$(new_terminal 'onesetup --version')"

@@ -1,9 +1,11 @@
-# Builds the desktop app's installers and keeps them as workflow artifacts. Nothing is published.
+# Builds the desktop app's installers and keeps them as workflow artifacts. Nothing is published here:
+# release.yml uses this workflow and attaches the files to a release.
 # Run it from the Actions tab, or with: gh workflow run installers.yml
 name: Installers
 
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     branches: [main]
     paths:
