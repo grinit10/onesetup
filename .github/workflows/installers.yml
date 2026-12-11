@@ -48,6 +48,16 @@ jobs:
         working-directory: desktop
       - run: npx --no-install electron-builder ${{ matrix.args }} --publish never
         working-directory: desktop
+        env:
+          # The local macOS signature uses no certificate, so it is safe to add in pull requests too.
+          CSC_FOR_PULL_REQUEST: 'true'
+      - name: Check the macOS signatures
+        if: runner.os == 'macOS'
+        working-directory: desktop/release
+        run: |
+          for app in mac/Onesetup.app mac-arm64/Onesetup.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+          done
       - name: Start the packaged app
         working-directory: desktop/release
         run: |
