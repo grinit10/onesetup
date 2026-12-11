@@ -18,12 +18,13 @@ case "$RUNNER_OS" in
     # What a new terminal gets: PATH as it is saved for the computer and the account.
     new_terminal() { powershell.exe -NoProfile -Command "\$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); $1" | tr -d '\r'; }
     before=$(saved_path)
-    ./Onesetup\ Setup\ "$version".exe /S
+    # Without this setting Git Bash turns /S into a path, and the uninstaller waits for a click.
+    MSYS2_ARG_CONV_EXCL="*" ./Onesetup\ Setup\ "$version".exe /S
     app=$(find "$(cygpath "$LOCALAPPDATA")/Programs" -maxdepth 2 -name Onesetup.exe | head -1)
     "$app" --install-terminal-command
     expect 'a new terminal finds the command' "$version" "$(new_terminal 'onesetup --version')"
     expect 'the app runs the command without Node.js' "$version" "$(powershell.exe -NoProfile -Command "\$env:Path = \"\$env:SystemRoot\\System32\"; & \"\$env:LOCALAPPDATA\\onesetup-cli\\bin\\onesetup.cmd\" --version" | tr -d '\r')"
-    "$(dirname "$app")/Uninstall Onesetup.exe" /S
+    MSYS2_ARG_CONV_EXCL="*" "$(dirname "$app")/Uninstall Onesetup.exe" /S
     # The uninstaller continues in the background.
     for _ in $(seq 60); do [ -e "$app" ] || [ -e "$data" ] || break; sleep 1; done
     expect 'uninstalling the app removes the command' gone "$([ -e "$data" ] && echo left || echo gone)"
