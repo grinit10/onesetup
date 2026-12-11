@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle2, ExternalLink, FolderPlus, AlertTriangle, Stethoscope } from 'lucide-react';
 import { SetupMap } from '../components/SetupMap';
+import { TerminalCommandPanel } from '../components/TerminalCommandPanel';
 import type { ActiveScope, ClientId, DashboardData } from '../types/ipc';
 
 interface OverviewPageProps {
@@ -9,9 +10,10 @@ interface OverviewPageProps {
   busy: boolean;
   onInitScope: (importExisting: boolean) => Promise<boolean>;
   onSyncNow: () => Promise<boolean>;
+  notify: (kind: 'success' | 'error', message: string) => void;
 }
 
-export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }: OverviewPageProps) {
+export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow, notify }: OverviewPageProps) {
   const [selectedClientId, setSelectedClientId] = useState<ClientId | null>(null);
   const isInit = scope === 'workspace' ? dashboard.workspaceInitialized : dashboard.globalInitialized;
   const activeRoot = scope === 'workspace' ? dashboard.workspaceRoot : dashboard.globalRoot;
@@ -131,6 +133,8 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow }:
           </div>
         </div>
       </div>
+
+      <TerminalCommandPanel notify={notify} />
 
       {/* Client grid */}
       <div>

@@ -9,6 +9,9 @@ on:
     paths:
       - .github/workflows/installers.yml
       - desktop/electron-builder.yml
+      - desktop/build/**
+      - desktop/electron/terminal-command.ts
+      - desktop/test/installed.sh
 
 permissions:
   contents: read
@@ -66,6 +69,8 @@ jobs:
             macOS) ./mac-arm64/Onesetup.app/Contents/MacOS/Onesetup --smoke-test ;;
             Linux) xvfb-run -a "$(find linux-unpacked -maxdepth 1 -type f -iname 'onesetup*' -perm -u+x | head -1)" --no-sandbox --smoke-test ;;
           esac
+      - name: Install the app and its onesetup command
+        run: bash desktop/test/installed.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: onesetup-desktop-${{ matrix.name }}

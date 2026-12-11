@@ -13,6 +13,8 @@ files:
   - node_modules/onesetup/package.json
 asarUnpack:
   - node_modules/onesetup/templates/**/*
+nsis:
+  include: build/installer.nsh
 win:
   target:
     - nsis

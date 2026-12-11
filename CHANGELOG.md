@@ -12,6 +12,7 @@ All notable changes to Onesetup are documented in this file.
 
 ### Added
 - `onesetup switch <client>` captures the current session, syncs that client's setup, and continues the work there. It reports whether the setup was applied, already matched, conflicted, was skipped, or failed.
+- Desktop: **Install command** makes `onesetup` available in your terminal without npm or administrator rights. A copy installed with npm is left alone and is the one that runs.
 - `onesetup handoff sessions` lists the sessions of the current worktree, and `--session <id>` continues one of them.
 - `onesetup handoff auto on` keeps the handoff note up to date after every answer in Claude Code and Codex.
 - `onesetup audit` looks for leaked keys, risky MCP servers, unsafe hooks, and hidden text in the configuration of all clients.

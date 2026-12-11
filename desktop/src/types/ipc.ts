@@ -206,6 +206,14 @@ export interface BaseOpts {
   workspace?: string;
 }
 
+/** Mirrors TerminalCommandStatus in electron/terminal-command.ts. */
+export interface TerminalCommandStatus {
+  installed: string | null;
+  other: string | null;
+  pathSetting: string;
+  folder: string;
+}
+
 export interface OnesetupApi {
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
   syncNow(opts: BaseOpts & { dryRun?: boolean; clientsArg?: string; scopeAll?: 'global' | 'workspace' | 'all' }): Promise<SyncResult>;
@@ -267,6 +275,10 @@ export interface OnesetupApi {
   readBackupFile(opts: BaseOpts & { filePath: string }): Promise<string>;
   restoreSnapshot(opts: BaseOpts & { id: string }): Promise<{ id: string; changes: string[]; conflicts: string[] }>;
   restoreBackupFile(opts: BaseOpts & { backupFilePath: string; targetPath: string }): Promise<{ restoredTo: string }>;
+  /** Null in a development build, which cannot install the command. */
+  getTerminalCommand(): Promise<TerminalCommandStatus | null>;
+  installTerminalCommand(): Promise<TerminalCommandStatus>;
+  removeTerminalCommand(): Promise<TerminalCommandStatus>;
   pickWorkspaceFolder(): Promise<string | null>;
   openPathInExplorer(targetPath: string): Promise<void>;
 }

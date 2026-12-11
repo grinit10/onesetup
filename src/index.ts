@@ -13,6 +13,7 @@ export { createScopePlan, runSync } from './commands/sync.js';
 export { detectInstalledClients, detectWorkspaceClients } from './core/detect.js';
 export { parseFrontmatter, renderFrontmatter } from './core/frontmatter.js';
 export { atomicWriteFile, uniquePath } from './core/fs-utils.js';
+export { findExecutable } from './core/exec.js';
 export { getConfigPath, isInitialized } from './core/canonical.js';
 export { readJsonFile } from './core/jsonc.js';
 export { isInside, isSafeFileName } from './core/names.js';

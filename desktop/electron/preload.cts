@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('onesetupApi', {
   readBackupFile: (opts: unknown) => invoke('onesetup:readBackupFile', opts),
   restoreSnapshot: (opts: unknown) => invoke('onesetup:restoreSnapshot', opts),
   restoreBackupFile: (opts: unknown) => invoke('onesetup:restoreBackupFile', opts),
+  getTerminalCommand: () => invoke('onesetup:getTerminalCommand'),
+  installTerminalCommand: () => invoke('onesetup:installTerminalCommand'),
+  removeTerminalCommand: () => invoke('onesetup:removeTerminalCommand'),
   pickWorkspaceFolder: () => invoke<string | null>('onesetup:pickWorkspaceFolder'),
   openPathInExplorer: (targetPath: string) => invoke<void>('onesetup:openPathInExplorer', targetPath),
 });
