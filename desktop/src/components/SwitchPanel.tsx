@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Minus, RotateCcw } from 'lucide-react';
+import { ArrowRight, Check, Minus, RotateCcw, X } from 'lucide-react';
 import type { ClientCapabilities, ClientId, SessionInfo, SetupReport, SwitchResult, SwitchTarget } from '../types/ipc';
 import { DiffView } from './DiffView';
 
@@ -117,6 +117,13 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
     }
   };
 
+  /** Nothing was written for the preview, so closing it only loses the edits to the note. */
+  const closePreview = () => {
+    if (edited !== null && !window.confirm('Close the preview and discard your edits to the note?')) return;
+    setPreview(null);
+    setEdited(null);
+  };
+
   const launch = async () => {
     if (busy !== null || !preview || !confirmDiscard()) return;
     setBusy('switch');
@@ -206,6 +213,21 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
 
       {preview && (
         <div className="mt-4 space-y-3">
+          <div className="flex items-center justify-between gap-3 border-t border-[#242C38] pt-3">
+            <p className="text-xs text-[#8B97A8]">
+              <span className="font-semibold text-[#E6ECF4]">Preview.</span> Nothing has been written or started yet.
+            </p>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={closePreview}
+              aria-label="Close preview"
+              title="Close preview"
+              className="rounded-md border border-[#242C38] p-1 text-[#8B97A8] hover:border-[#4F8BFF] hover:text-[#E6ECF4] disabled:opacity-40"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className={`${card} flex flex-col`}>
               <div className="flex items-start justify-between gap-2">
@@ -287,6 +309,14 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
                 Its command is not on your PATH. Install it, or turn off &ldquo;Open it in a terminal&rdquo; and open it yourself.
               </p>
             )}
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={closePreview}
+              className="rounded-lg border border-[#242C38] bg-[#151A22] px-4 py-2 text-xs font-semibold text-[#E6ECF4] hover:border-[#4F8BFF] disabled:opacity-40"
+            >
+              Cancel
+            </button>
             <button
               type="button"
               disabled={busy !== null || !note.trim() || (open && target?.available === false)}

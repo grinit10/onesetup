@@ -8,7 +8,7 @@ const check = { inSync: true, changes: [], conflicts: [], warnings: [], notes: [
 let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
 
 const api = {
-  getDashboard: ({ workspace }) => ({
+  getDashboard: ({ scope, workspace }) => ({
     home: '/home',
     platform: 'linux',
     workspace: workspace || '/repo',
@@ -21,6 +21,7 @@ const api = {
     check,
     doctor: { ok: true, summary: [], issues: [], exitCode: 0 },
     counts: { rulesChars: 1, skills: 0, mcpServers: 1, hooks: 0, subagents: 1 },
+    inherited: scope === 'workspace' ? { rulesChars: 1, skills: 1, mcpServers: 1, hooks: 0, subagents: 1 } : null,
     configuredClients: [],
   }),
   syncNow: () => check,
@@ -30,7 +31,9 @@ const api = {
     return { git: { transport: 'stdio', command: 'uvx' } };
   },
   getRules: ({ scope }) => ({ filePath: scope, content: `Rules of ${scope}`, previews: { claude: '', cursor: '', copilot: '', windsurf: '' } }),
-  getSkills: () => [],
+  getSkills: ({ scope }) =>
+    scope === 'workspace' ? [] : [{ name: 'shared-skill', path: '/s', skillMdPath: '/s/SKILL.md', description: 'Works everywhere', clientLinks: [] }],
+  readSkill: () => 'Skill text\n'.repeat(500),
   createSkill: () => {
     throw new Error('A skill called "x" already exists.');
   },
@@ -48,6 +51,9 @@ const api = {
   removeTerminalCommand: () => (terminal = { ...terminal, installed: null }),
   getSwitchTargets: () => [],
   getSessions: () => [],
+  switchAgent: () => ({
+    to: 'codex', handoffPath: '/h', outcome: 'kept', content: 'Note to review', setup: [], changes: [], conflicts: [], warnings: [], opened: false, nextStep: '', exitCode: 0,
+  }),
   getAutoCapture: () => ({ enabled: false, changes: [], problems: [] }),
   upsertMcpServer: () => ({}),
   deleteMcpServer: () => ({}),

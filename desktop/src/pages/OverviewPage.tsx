@@ -62,6 +62,7 @@ export function OverviewPage({ scope, dashboard, busy, onInitScope, onSyncNow, n
         capabilities={dashboard.capabilities}
         inSync={dashboard.check.inSync}
         counts={dashboard.counts}
+        inherited={dashboard.inherited}
         selectedClientId={selectedClientId}
         onSelectClient={(id) => setSelectedClientId((prev) => (prev === id ? null : id))}
       />

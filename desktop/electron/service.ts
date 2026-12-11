@@ -52,6 +52,14 @@ export interface BaseServiceOpts {
   env?: NodeJS.ProcessEnv;
 }
 
+export interface SetupCounts {
+  rulesChars: number;
+  skills: number;
+  mcpServers: number;
+  hooks: number;
+  subagents: number;
+}
+
 export interface DashboardData {
   home: string;
   platform: NodeJS.Platform;
@@ -72,13 +80,9 @@ export interface DashboardData {
   }>;
   check: SyncResult;
   doctor: DoctorResult;
-  counts: {
-    rulesChars: number;
-    skills: number;
-    mcpServers: number;
-    hooks: number;
-    subagents: number;
-  };
+  counts: SetupCounts;
+  /** What the global setup adds to a workspace. Null in the global scope. */
+  inherited: SetupCounts | null;
   configuredClients: ClientId[];
 }
 
@@ -158,6 +162,28 @@ function countDirEntries(dirPath: string): number {
   return fs.readdirSync(dirPath, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(dirPath, e.name, 'SKILL.md'))).length;
 }
 
+/** How much one scope holds itself. */
+function countSetup(opts: BaseServiceOpts): SetupCounts {
+  const canonicalRoot = getCanonicalRoot(opts);
+  const rulesPath = getRulesFilePath(opts);
+  const mcpReg = orElse(
+    () => readJsonFile<McpRegistry>(path.join(canonicalRoot, 'mcp.json'), { servers: {} }),
+    () => ({ servers: {} })
+  );
+  const hooksReg = orElse(
+    () => readJsonFile<HooksManifest>(path.join(canonicalRoot, 'hooks.manifest.json'), { hooks: [] }),
+    () => ({ hooks: [] })
+  );
+  const subagentsDir = path.join(canonicalRoot, 'subagents');
+  return {
+    rulesChars: fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf8').length : 0,
+    skills: countDirEntries(path.join(canonicalRoot, 'skills')),
+    mcpServers: Object.keys(mcpReg.servers || {}).length,
+    hooks: (hooksReg.hooks || []).length,
+    subagents: fs.existsSync(subagentsDir) ? fs.readdirSync(subagentsDir).filter((f) => f.endsWith('.md')).length : 0,
+  };
+}
+
 export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
   const home = opts.home || os.homedir();
   const platform = opts.platform || process.platform;
@@ -194,22 +220,8 @@ export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
 
   const doctor = runDoctor({ home, platform, env, workspace, quiet: true });
 
-  const canonicalRoot = getCanonicalRoot({ ...opts, scope, home, platform, env, workspace });
-  const rulesPath = getRulesFilePath({ ...opts, scope, home, platform, env, workspace });
-  const rulesChars = fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf8').length : 0;
-  const skills = countDirEntries(path.join(canonicalRoot, 'skills'));
-  const mcpReg = orElse(
-    () => readJsonFile<McpRegistry>(path.join(canonicalRoot, 'mcp.json'), { servers: {} }),
-    () => ({ servers: {} })
-  );
-  const hooksReg = orElse(
-    () => readJsonFile<HooksManifest>(path.join(canonicalRoot, 'hooks.manifest.json'), { hooks: [] }),
-    () => ({ hooks: [] })
-  );
-  const subagentsDir = path.join(canonicalRoot, 'subagents');
-  const subagents = fs.existsSync(subagentsDir)
-    ? fs.readdirSync(subagentsDir).filter((f) => f.endsWith('.md')).length
-    : 0;
+  const fullOpts = { ...opts, home, platform, env, workspace };
+  const canonicalRoot = getCanonicalRoot({ ...fullOpts, scope });
   const cfg = orElse(
     () => readJsonFile<{ clients?: ClientId[] }>(getConfigPath(canonicalRoot), {}),
     (): { clients?: ClientId[] } => ({})
@@ -227,13 +239,8 @@ export function getDashboard(opts: BaseServiceOpts = {}): DashboardData {
     capabilities,
     check,
     doctor,
-    counts: {
-      rulesChars,
-      skills,
-      mcpServers: Object.keys(mcpReg.servers || {}).length,
-      hooks: (hooksReg.hooks || []).length,
-      subagents,
-    },
+    counts: countSetup({ ...fullOpts, scope }),
+    inherited: scope === 'workspace' ? countSetup({ ...fullOpts, scope: 'global' }) : null,
     configuredClients: cfg.clients || [],
   };
 }

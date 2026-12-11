@@ -139,6 +139,14 @@ export interface ClientCapabilities {
   workspace: boolean;
 }
 
+export interface SetupCounts {
+  rulesChars: number;
+  skills: number;
+  mcpServers: number;
+  hooks: number;
+  subagents: number;
+}
+
 export interface DashboardData {
   home: string;
   platform: string;
@@ -151,13 +159,9 @@ export interface DashboardData {
   capabilities: Record<ClientId, ClientCapabilities>;
   check: SyncResult;
   doctor: DoctorResult;
-  counts: {
-    rulesChars: number;
-    skills: number;
-    mcpServers: number;
-    hooks: number;
-    subagents: number;
-  };
+  counts: SetupCounts;
+  /** What the global setup adds to a workspace. Null in the global scope. */
+  inherited: SetupCounts | null;
   configuredClients: ClientId[];
 }
 

@@ -10,18 +10,16 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { version } from '../../package.json';
-import type { NavTab } from '../types/ipc';
+import type { NavTab, SetupCounts } from '../types/ipc';
+import { countLabel } from './SetupMap';
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   driftCount: number;
-  counts: {
-    mcpServers: number;
-    skills: number;
-    hooks: number;
-    subagents: number;
-  };
+  /** Undefined while loading. */
+  counts: SetupCounts | undefined;
+  inherited: SetupCounts | null | undefined;
 }
 
 const NAV_ITEMS: Array<{
@@ -40,7 +38,7 @@ const NAV_ITEMS: Array<{
   { id: 'backups', label: 'Diff & Backups', icon: History },
 ];
 
-export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarProps) {
+export function Sidebar({ activeTab, onSelectTab, driftCount, counts, inherited }: SidebarProps) {
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-[#242C38] bg-[#11151C]">
       <div className="flex items-center gap-2.5 border-b border-[#242C38] px-4 py-4">
@@ -63,12 +61,14 @@ export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarP
           if (item.badgeKey === 'drift' && driftCount > 0) {
             badge = `${driftCount}`;
             badgeTone = 'bg-[#E5A93C]/20 text-[#E5A93C]';
+          } else if (!counts) {
+            badge = null;
           } else if (item.badgeKey === 'mcp') {
-            badge = `${counts.mcpServers}`;
+            badge = countLabel(counts.mcpServers, inherited?.mcpServers);
           } else if (item.badgeKey === 'skills') {
-            badge = `${counts.skills}`;
+            badge = countLabel(counts.skills, inherited?.skills);
           } else if (item.badgeKey === 'hooks') {
-            badge = `${counts.hooks + counts.subagents}`;
+            badge = countLabel(counts.hooks + counts.subagents, inherited ? inherited.hooks + inherited.subagents : 0);
           }
 
           return (
@@ -88,7 +88,10 @@ export function Sidebar({ activeTab, onSelectTab, driftCount, counts }: SidebarP
                 {item.label}
               </span>
               {badge !== null && (
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeTone}`}>
+                <span
+                  title={inherited && item.badgeKey !== 'drift' ? 'This repository + your global setup' : undefined}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeTone}`}
+                >
                   {badge}
                 </span>
               )}

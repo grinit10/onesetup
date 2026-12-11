@@ -1,17 +1,15 @@
-import type { ActiveScope, ClientCapabilities, ClientId, DetectedClient } from '../types/ipc';
+import type { ActiveScope, ClientCapabilities, ClientId, DetectedClient, SetupCounts } from '../types/ipc';
+
+/** "2 + 44" in a workspace: its own items, and the ones that come from the global setup. */
+export const countLabel = (own: number, inherited = 0): string => (inherited > 0 ? `${own} + ${inherited}` : `${own}`);
 
 interface SetupMapProps {
   scope: ActiveScope;
   clients: DetectedClient[];
   capabilities: Record<ClientId, ClientCapabilities>;
   inSync: boolean;
-  counts: {
-    rulesChars: number;
-    skills: number;
-    mcpServers: number;
-    hooks: number;
-    subagents: number;
-  };
+  counts: SetupCounts;
+  inherited: SetupCounts | null;
   selectedClientId: ClientId | null;
   onSelectClient: (id: ClientId) => void;
 }
@@ -30,15 +28,16 @@ export function SetupMap({
   capabilities,
   inSync,
   counts,
+  inherited,
   selectedClientId,
   onSelectClient,
 }: SetupMapProps) {
   const partValues: Record<(typeof PARTS)[number]['key'], string> = {
-    rules: counts.rulesChars > 0 ? `${counts.rulesChars} chars` : 'empty',
-    skills: `${counts.skills}`,
-    mcp: `${counts.mcpServers}`,
-    hooks: `${counts.hooks}`,
-    subagents: `${counts.subagents}`,
+    rules: counts.rulesChars > 0 ? `${counts.rulesChars} chars` : inherited?.rulesChars ? 'global' : 'empty',
+    skills: countLabel(counts.skills, inherited?.skills),
+    mcp: countLabel(counts.mcpServers, inherited?.mcpServers),
+    hooks: countLabel(counts.hooks, inherited?.hooks),
+    subagents: countLabel(counts.subagents, inherited?.subagents),
   };
 
   const width = 880;
@@ -53,6 +52,7 @@ export function SetupMap({
           <h2 className="text-sm font-semibold tracking-tight text-[#E6ECF4]">Setup Map</h2>
           <p className="text-xs text-[#8B97A8]">
             Click any client node on the right to inspect its resolved {scope} paths and capabilities.
+            {inherited && ' Numbers on the left: this repository + your global setup, which works here too.'}
           </p>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#8B97A8]">

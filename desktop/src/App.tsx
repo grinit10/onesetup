@@ -32,6 +32,12 @@ interface Loaded {
   hooksAgents: Result<'getHooksAndSubagents'> | null;
   handoff: Result<'getHandoffAndMemory'> | null;
   backups: Result<'listBackups'> | null;
+  /** What agents also use in this workspace. Empty in the global scope. */
+  global: {
+    mcpServers: Result<'getMcpServers'> | null;
+    skills: Result<'getSkills'> | null;
+    hooksAgents: Result<'getHooksAndSubagents'> | null;
+  };
 }
 
 type Outcome = string | { kind: 'success' | 'error'; message: string };
@@ -78,16 +84,32 @@ export function App() {
           problems.add(errorText(err));
           return null;
         });
-      const [mcpServers, rules, skills, hooksAgents, handoff, backups] = await Promise.all([
+      /** The same for the global setup, which only a workspace needs next to its own. */
+      const globalPart = <T,>(read: (opts: { scope: 'global'; workspace: string }) => Promise<T>): Promise<T | null> =>
+        scope === 'workspace' ? part(read({ scope: 'global', workspace: target.workspace })) : Promise.resolve(null);
+      const [mcpServers, rules, skills, hooksAgents, handoff, backups, globalMcp, globalSkills, globalHooksAgents] = await Promise.all([
         part(api.getMcpServers(target)),
         part(api.getRules(target)),
         part(api.getSkills(target)),
         part(api.getHooksAndSubagents(target)),
         part(api.getHandoffAndMemory({ workspace: target.workspace })),
         part(api.listBackups(target)),
+        globalPart(api.getMcpServers),
+        globalPart(api.getSkills),
+        globalPart(api.getHooksAndSubagents),
       ]);
       if (!isLatest()) return;
-      setLoaded({ ...target, dashboard, mcpServers, rules, skills, hooksAgents, handoff, backups });
+      setLoaded({
+        ...target,
+        dashboard,
+        mcpServers,
+        rules,
+        skills,
+        hooksAgents,
+        handoff,
+        backups,
+        global: { mcpServers: globalMcp, skills: globalSkills, hooksAgents: globalHooksAgents },
+      });
       if (problems.size > 0) notify('error', [...problems].join(' '));
     } catch (err) {
       if (!isLatest()) return;
@@ -166,6 +188,7 @@ export function App() {
       const { conflicts } = await api.syncNow({ ...opts, scopeAll: data.scope });
       return conflicts.length === 0 ? done : { kind: 'error', message: `${done} ${conflicts.length} conflict(s) were left untouched; see Overview.` };
     };
+    const inherit = <T,>(items: T | null) => (items ? { items, onOpenGlobal: () => selectScope('global') } : null);
     // Selections on a page belong to one scope and workspace, so each combination gets a fresh page.
     const key = `${data.scope} ${data.workspace}`;
 
@@ -194,6 +217,7 @@ export function App() {
             key={key}
             scope={data.scope}
             servers={data.mcpServers}
+            inherited={inherit(data.global.mcpServers)}
             onUpsert={(id, def) =>
               act(async () => {
                 await api.upsertMcpServer({ ...opts, id, def });
@@ -221,6 +245,7 @@ export function App() {
             key={key}
             scope={data.scope}
             filePath={data.rules.filePath}
+            hasGlobalRules={Boolean(data.dashboard.inherited?.rulesChars)}
             initialContent={data.rules.content}
             previews={data.rules.previews}
             onDirtyChange={setDirty}
@@ -239,6 +264,7 @@ export function App() {
             key={key}
             scope={data.scope}
             skills={data.skills}
+            inherited={inherit(data.global.skills)}
             notify={notify}
             onCreateSkill={(args) =>
               act(async () => {
@@ -256,6 +282,7 @@ export function App() {
             scope={data.scope}
             hooks={data.hooksAgents.hooks}
             subagents={data.hooksAgents.subagents}
+            inherited={inherit(data.global.hooksAgents)}
             onToggleHook={(id, enabled) =>
               act(async () => {
                 await api.toggleHook({ ...opts, id, enabled });
@@ -347,12 +374,8 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={selectTab}
         driftCount={driftCount}
-        counts={{
-          mcpServers: dashboard?.counts.mcpServers || 0,
-          skills: dashboard?.counts.skills || 0,
-          hooks: dashboard?.counts.hooks || 0,
-          subagents: dashboard?.counts.subagents || 0,
-        }}
+        counts={dashboard?.counts}
+        inherited={dashboard?.inherited}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">

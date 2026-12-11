@@ -346,3 +346,15 @@ test('switch, automatic capture and the security check work from the app', () =>
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('a workspace also reports what it gets from the global setup', (t) => {
+  const opts = sandbox(t);
+  initScope({ ...opts, clientsArg: 'claude-code' });
+  const global = getDashboard(opts);
+  assert.ok(global.counts.skills > 0 && global.counts.hooks > 0);
+  assert.equal(global.inherited, null);
+
+  const workspace = getDashboard({ ...opts, scope: 'workspace' });
+  assert.equal(workspace.counts.skills, 0);
+  assert.deepEqual(workspace.inherited, global.counts);
+});

@@ -1,21 +1,27 @@
 import { useEffect, useState } from 'react';
 import { Bot, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { InheritedList, type Inherited } from '../components/InheritedList';
 import type { ActiveScope, HookManifestEntry, SubagentItem } from '../types/ipc';
 
 interface HooksAgentsPageProps {
   scope: ActiveScope;
   hooks: HookManifestEntry[];
   subagents: SubagentItem[];
+  inherited: Inherited<{ hooks: HookManifestEntry[]; subagents: SubagentItem[] }> | null;
   /** Actions resolve to false when they failed. */
   onToggleHook: (id: string, enabled: boolean) => Promise<boolean>;
   onSaveSubagent: (args: { name: string; description: string; readonly: boolean; body: string }) => Promise<boolean>;
   onDeleteSubagent: (name: string) => Promise<boolean>;
 }
 
+/** The agents that read global hooks are also the ones that read global subagents. */
+const HOOK_AGENTS = 'Antigravity, Claude Code, Codex, and Cursor';
+
 export function HooksAgentsPage({
   scope,
   hooks,
   subagents,
+  inherited,
   onToggleHook,
   onSaveSubagent,
   onDeleteSubagent,
@@ -66,6 +72,11 @@ export function HooksAgentsPage({
             Managed via <code className="text-[#E6ECF4]">hooks.manifest.json</code> and compiled into Antigravity, Claude Code, and Codex formats.
           </p>
         </div>
+        {hooks.length === 0 && (
+          <p className="rounded-xl border border-dashed border-[#242C38] bg-[#151A22] p-4 text-xs text-[#8B97A8]">
+            {scope === 'workspace' ? 'This repository has no hooks of its own.' : 'No hooks configured yet.'}
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {hooks.map((h) => {
             const enabled = h.enabled !== false;
@@ -100,6 +111,19 @@ export function HooksAgentsPage({
             );
           })}
         </div>
+        {inherited && (
+          <InheritedList
+            kind="hooks"
+            agents={HOOK_AGENTS}
+            items={inherited.items.hooks.map((h) => ({
+              name: h.id,
+              detail: h.event,
+              disabled: h.enabled === false,
+              alsoHere: hooks.some((own) => own.id === h.id),
+            }))}
+            onOpenGlobal={inherited.onOpenGlobal}
+          />
+        )}
       </section>
 
       {/* Subagents */}
@@ -123,6 +147,11 @@ export function HooksAgentsPage({
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="space-y-1.5 rounded-xl border border-[#242C38] bg-[#151A22] p-3">
+            {subagents.length === 0 && (
+              <p className="p-2 text-xs text-[#8B97A8]">
+                {scope === 'workspace' ? 'This repository has no subagents of its own.' : 'No subagents yet.'}
+              </p>
+            )}
             {subagents.map((sa) => (
               <div
                 key={sa.name}
@@ -214,6 +243,18 @@ export function HooksAgentsPage({
             </div>
           </form>
         </div>
+        {inherited && (
+          <InheritedList
+            kind="subagents"
+            agents={HOOK_AGENTS}
+            items={inherited.items.subagents.map((s) => ({
+              name: s.name,
+              detail: s.description,
+              alsoHere: subagents.some((own) => own.name === s.name),
+            }))}
+            onOpenGlobal={inherited.onOpenGlobal}
+          />
+        )}
       </section>
     </div>
   );

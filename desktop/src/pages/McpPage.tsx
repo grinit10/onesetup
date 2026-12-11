@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Globe, Plus, Terminal, Trash2, Pencil } from 'lucide-react';
+import { InheritedList, type Inherited } from '../components/InheritedList';
 import { Modal } from '../components/Modal';
 import type { ActiveScope, ClientId, McpServerDef } from '../types/ipc';
 
@@ -19,13 +20,14 @@ const ALL_CLIENT_IDS: ClientId[] = [
 interface McpPageProps {
   scope: ActiveScope;
   servers: Record<string, McpServerDef>;
+  inherited: Inherited<Record<string, McpServerDef>> | null;
   /** Actions resolve to false when they failed. */
   onUpsert: (id: string, def: McpServerDef) => Promise<boolean>;
   onToggle: (id: string, enabled: boolean) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
 }
 
-export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPageProps) {
+export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelete }: McpPageProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -142,7 +144,7 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
 
       {entries.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#242C38] bg-[#151A22] p-8 text-center text-xs text-[#8B97A8]">
-          No MCP servers configured in this scope yet. Click <span className="text-[#E6ECF4]">Add MCP Server</span> to add one.
+          {scope === 'workspace' ? 'This repository has no MCP servers of its own.' : 'No MCP servers configured yet.'} Click <span className="text-[#E6ECF4]">Add MCP Server</span> to add one.
         </div>
       ) : (
         <div className="space-y-3">
@@ -226,6 +228,20 @@ export function McpPage({ scope, servers, onUpsert, onToggle, onDelete }: McpPag
             );
           })}
         </div>
+      )}
+
+      {inherited && (
+        <InheritedList
+          kind="MCP servers"
+          agents="all except Copilot, unless a server is limited to certain agents"
+          items={Object.entries(inherited.items).map(([name, def]) => ({
+            name,
+            detail: 'url' in def ? def.url : `${def.command} ${(def.args || []).join(' ')}`,
+            disabled: def.enabled === false,
+            alsoHere: name in servers,
+          }))}
+          onOpenGlobal={inherited.onOpenGlobal}
+        />
       )}
 
       {modalOpen && (

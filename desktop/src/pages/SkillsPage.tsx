@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Plus, Search, XCircle } from 'lucide-react';
+import { InheritedList, type Inherited } from '../components/InheritedList';
 import { Modal } from '../components/Modal';
 import type { ActiveScope, SkillEntry } from '../types/ipc';
 
 interface SkillsPageProps {
   scope: ActiveScope;
   skills: SkillEntry[];
+  inherited: Inherited<SkillEntry[]> | null;
   notify: (kind: 'success' | 'error', message: string) => void;
   /** Resolves to false when it failed. */
   onCreateSkill: (args: { name: string; description: string; body: string }) => Promise<boolean>;
 }
 
-export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageProps) {
+export function SkillsPage({ scope, skills, inherited, notify, onCreateSkill }: SkillsPageProps) {
   const [query, setQuery] = useState('');
   const [selectedName, setSelectedName] = useState<string | null>(null);
   // Looked up every time, so its link status is the current one.
@@ -74,8 +76,14 @@ export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageP
         </button>
       </div>
 
-      <div className="grid min-h-[480px] flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="flex flex-col rounded-xl border border-[#242C38] bg-[#151A22] p-3">
+      {skills.length === 0 && (
+        <p className="rounded-xl border border-dashed border-[#242C38] bg-[#151A22] p-4 text-xs text-[#8B97A8]">
+          {scope === 'workspace' ? 'This repository has no skills of its own.' : 'No skills yet.'} Click <span className="text-[#E6ECF4]">New Skill</span> to add one.
+        </p>
+      )}
+
+      <div className={`min-h-[480px] flex-1 grid-cols-1 gap-4 lg:grid-cols-3 lg:grid-rows-[minmax(0,1fr)] ${skills.length === 0 ? 'hidden' : 'grid'}`}>
+        <div className="flex max-h-80 min-h-0 flex-col rounded-xl border border-[#242C38] bg-[#151A22] p-3 lg:max-h-none">
           <div className="relative mb-2.5">
             <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8B97A8]" />
             <input
@@ -86,7 +94,7 @@ export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageP
               className="w-full rounded-lg border border-[#242C38] bg-[#0E1116] py-1.5 pl-8 pr-3 text-xs text-[#E6ECF4] focus:border-[#4F8BFF] focus:outline-none"
             />
           </div>
-          <div className="flex-1 space-y-1 overflow-y-auto pr-1">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
             {filtered.map((s) => {
               const active = selected?.name === s.name;
               const allLinked = s.clientLinks.every((l) => l.linked);
@@ -112,7 +120,7 @@ export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageP
           </div>
         </div>
 
-        <div className="flex flex-col rounded-xl border border-[#242C38] bg-[#151A22] p-4 lg:col-span-2">
+        <div className="flex max-h-[70vh] min-h-0 flex-col rounded-xl border border-[#242C38] bg-[#151A22] p-4 lg:col-span-2 lg:max-h-none">
           {selected ? (
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#242C38] pb-3">
@@ -135,7 +143,13 @@ export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageP
                   ))}
                 </div>
               </div>
-              <pre className="mono flex-1 overflow-auto rounded-lg border border-[#242C38] bg-[#0E1116] p-3 text-xs leading-relaxed text-[#E6ECF4] whitespace-pre-wrap">
+              <pre
+                key={selected.skillMdPath}
+                tabIndex={0}
+                role="region"
+                aria-label="SKILL.md"
+                className="mono min-h-0 flex-1 overflow-auto rounded-lg border border-[#242C38] bg-[#0E1116] p-3 text-xs leading-relaxed text-[#E6ECF4] whitespace-pre-wrap"
+              >
                 {content}
               </pre>
             </>
@@ -146,6 +160,19 @@ export function SkillsPage({ scope, skills, notify, onCreateSkill }: SkillsPageP
           )}
         </div>
       </div>
+
+      {inherited && (
+        <InheritedList
+          kind="skills"
+          agents="Antigravity, Claude Code, Codex, Cursor, Copilot, and OpenCode"
+          items={inherited.items.map((s) => ({
+            name: s.name,
+            detail: s.description,
+            alsoHere: skills.some((own) => own.name === s.name),
+          }))}
+          onOpenGlobal={inherited.onOpenGlobal}
+        />
+      )}
 
       {modalOpen && (
         <Modal title="Create New Canonical Skill" onClose={() => setModalOpen(false)}>

@@ -98,6 +98,38 @@ const TESTS = {
       return offered;`);
     assert.equal(offered, false);
   },
+  'the preview of a handoff can be closed without continuing': async (run) => {
+    const result = await run(`
+      const note = () => document.querySelector('#review-note');
+      await click('Review the handoff'); await element('#review-note');
+      await click('Cancel'); const cancelled = note() === null && window.confirmed.length === 0;
+      await click('Review the handoff'); await type(await element('#review-note'), 'Edited');
+      const close = await element('[aria-label="Close preview"]');
+      answerConfirm(false); close.click(); await pause(60); const kept = note()?.value;
+      answerConfirm(true); close.click(); await pause(60); const closed = note() === null;
+      await click('Review the handoff'); const fresh = (await element('#review-note')).value;
+      return { cancelled, kept, closed, fresh, started: testCalls.of('switchAgent').filter((c) => !c.dryRun).length };`);
+    assert.deepEqual(result, { cancelled: true, kept: 'Edited', closed: true, fresh: 'Note to review', started: 0 });
+  },
+  'a long skill scrolls inside its own box': async (run) => {
+    const result = await run(`
+      await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the skill');
+      const text = await element('[aria-label="SKILL.md"]'); const page = document.querySelector('main');
+      text.scrollTop = 200;
+      return { scrolled: text.scrollTop, fits: text.getBoundingClientRect().bottom <= window.innerHeight, page: page.scrollHeight <= page.clientHeight + 200 };`);
+    assert.deepEqual(result, { scrolled: 200, fits: true, page: true });
+  },
+  'a workspace shows what it gets from the global setup': async (run) => {
+    const result = await run(`
+      const badge = async () => (await button('Skills')).textContent;
+      await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the global skill');
+      const globalBadge = await badge(); const globalList = document.querySelector('[aria-label="Global skills"]');
+      await click('Workspace'); const list = await element('[aria-label="Global skills"]');
+      const workspaceBadge = await badge(); const listed = list.textContent.includes('shared-skill');
+      await click('Edit in Global'); await until(() => document.body.textContent.includes('Skill text'), 'the global page');
+      return { globalBadge, globalList, workspaceBadge, listed };`);
+    assert.deepEqual(result, { globalBadge: 'Skills0', globalList: null, workspaceBadge: 'Skills0 + 1', listed: true });
+  },
   'a backup is read from the selected workspace': async (run) => {
     const result = await run(`
       await click('Workspace'); await click('Diff & Backups'); await click('a.md');

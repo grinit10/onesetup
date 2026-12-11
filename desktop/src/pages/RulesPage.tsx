@@ -5,13 +5,15 @@ import type { ActiveScope } from '../types/ipc';
 interface RulesPageProps {
   scope: ActiveScope;
   filePath: string;
+  /** The repository also gets the rules of the global setup. */
+  hasGlobalRules: boolean;
   initialContent: string;
   previews: { claude: string; cursor: string; copilot: string; windsurf: string };
   onSaveAndSync: (content: string) => Promise<boolean>;
   onDirtyChange: (dirty: boolean) => void;
 }
 
-export function RulesPage({ scope, filePath, initialContent, previews, onSaveAndSync, onDirtyChange }: RulesPageProps) {
+export function RulesPage({ scope, filePath, hasGlobalRules, initialContent, previews, onSaveAndSync, onDirtyChange }: RulesPageProps) {
   const [draft, setDraft] = useState(initialContent);
   const [previewTab, setPreviewTab] = useState<'claude' | 'cursor' | 'copilot' | 'windsurf'>('claude');
   const [saving, setSaving] = useState(false);
@@ -41,6 +43,11 @@ export function RulesPage({ scope, filePath, initialContent, previews, onSaveAnd
         <div>
           <h2 className="text-base font-semibold text-[#E6ECF4]">Canonical Rules ({scope})</h2>
           <p className="font-mono text-[11px] text-[#8B97A8]">{filePath}</p>
+          {hasGlobalRules && (
+            <p className="mt-1 text-xs text-[#8B97A8]">
+              Your global rules also apply in this repository, in Antigravity, Claude Code, Codex, Devin, and Gemini CLI.
+            </p>
+          )}
         </div>
         <button
           type="button"
