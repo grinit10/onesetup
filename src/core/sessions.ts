@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import zlib from 'node:zlib';
-import { isSameLocation } from './fs-utils.js';
+import { isSameLocation, realLocation } from './fs-utils.js';
 import { isObject, type JsonObject } from './jsonc.js';
 import { isInside } from './names.js';
 
@@ -579,7 +579,7 @@ function* sessionsOf(client: SessionClient, lookup: SessionLookup, filter: (file
 
 /** A session may have been started through a link to the repository or at its real location. */
 function lookups(lookup: SessionLookup): SessionLookup[] {
-  return [...new Set([path.resolve(lookup.root), fs.realpathSync(lookup.root)])].map((root) => ({ ...lookup, root }));
+  return [...new Set([path.resolve(lookup.root), realLocation(lookup.root)])].map((root) => ({ ...lookup, root }));
 }
 
 function newestUnique(sessions: SessionSummary[]): SessionSummary[] {
