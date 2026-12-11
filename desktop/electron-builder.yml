@@ -13,17 +13,23 @@ files:
   - node_modules/onesetup/package.json
 asarUnpack:
   - node_modules/onesetup/templates/**/*
+nsis:
+  include: build/installer.nsh
 win:
   target:
     - nsis
     - portable
 mac:
   category: public.app-category.developer-tools
+  # No Apple certificate yet. Apps for Apple silicon do not start without at least this local signature.
+  identity: '-'
   target:
     - dmg
     - zip
 linux:
   category: Development
+  # Required for .deb packages.
+  maintainer: Onesetup <grinit10@users.noreply.github.com>
   target:
     - AppImage
     - deb

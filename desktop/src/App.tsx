@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
+import { TerminalCommandPanel } from './components/TerminalCommandPanel';
 import { Toast, type ToastState } from './components/Toast';
 import { Topbar } from './components/Topbar';
 import { BackupsPage } from './pages/BackupsPage';
@@ -183,6 +184,7 @@ export function App() {
               })
             }
             onSyncNow={syncNow}
+            notify={notify}
           />
         );
       case 'mcp':
@@ -368,6 +370,7 @@ export function App() {
         />
 
         <main className="flex-1 overflow-y-auto p-5">
+          {activeTab !== 'overview' && <TerminalCommandPanel offer notify={notify} />}
           {current ? (
             renderPage(current)
           ) : (

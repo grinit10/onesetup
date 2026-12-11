@@ -81,6 +81,23 @@ const TESTS = {
       return { kept, asked, askedAgain: window.confirmed.length };`);
     assert.deepEqual(result, { kept: 'Unsaved', asked: 1, askedAgain: 0 });
   },
+  'the onesetup command is installed and removed with one click': async (run) => {
+    const result = await run(`
+      const offered = (await button('Install command')).closest('section').textContent.includes('/home/.zshrc');
+      await click('Install command');
+      await until(() => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Install command'), 'the offer to go away');
+      await click('Overview'); await click('Remove command'); await button('Install command');
+      return { offered, installs: testCalls.of('installTerminalCommand').length, removals: testCalls.of('removeTerminalCommand').length };`);
+    assert.deepEqual(result, { offered: true, installs: 1, removals: 1 });
+  },
+  'the offer to install the command can be dismissed, and stays on Overview': async (run) => {
+    const offered = await run(`
+      await click('Not now'); await click('Skills'); await button('New Skill');
+      const offered = document.body.textContent.includes('Install command');
+      await click('Overview'); await button('Install command');
+      return offered;`);
+    assert.equal(offered, false);
+  },
   'a backup is read from the selected workspace': async (run) => {
     const result = await run(`
       await click('Workspace'); await click('Diff & Backups'); await click('a.md');

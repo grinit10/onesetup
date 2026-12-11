@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
+import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isSmokeTest = process.argv.includes('--smoke-test');
@@ -13,6 +14,33 @@ const indexHtml = path.resolve(__dirname, '..', 'dist-renderer', 'index.html');
 const devUrl = app.isPackaged
   ? ''
   : process.env.VITE_DEV_SERVER_URL || (process.argv.includes('--dev') ? 'http://localhost:5173' : '');
+
+// An AppImage and the Windows version without an installer run from a temporary folder.
+const terminalOpts = { app: process.env.APPIMAGE || process.env.PORTABLE_EXECUTABLE_FILE ? null : process.execPath };
+
+/** Agents and checks started from this window should find the command too, without restarting the app. */
+function addCommandToOwnPath(status: TerminalCommandStatus): TerminalCommandStatus {
+  const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
+  const dirs = (process.env[key] ?? '').split(path.delimiter);
+  const bin = path.join(status.folder, 'bin');
+  if (status.installed && !dirs.includes(bin)) process.env[key] = [...dirs, bin].join(path.delimiter);
+  return status;
+}
+
+/** Two options do the same as the buttons in the window, for scripts and the Windows uninstaller. */
+function runTerminalOption(): boolean {
+  const install = process.argv.includes('--install-terminal-command');
+  if (!app.isPackaged || (!install && !process.argv.includes('--remove-terminal-command'))) return false;
+  try {
+    const { installed, folder } = install ? installTerminalCommand(terminalOpts) : removeTerminalCommand(terminalOpts);
+    console.log(installed ? `Installed onesetup ${installed} in ${folder}. Open a new terminal to use it.` : 'The onesetup command is not installed.');
+    app.exit(0);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    app.exit(1);
+  }
+  return true;
+}
 
 /** True only for the bundled UI, or the development server that stands in for it. */
 function isOwnPage(url: string): boolean {
@@ -66,6 +94,11 @@ function registerIpc(): void {
   handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(opts));
   handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(opts));
   handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(opts));
+
+  // A development build has no lasting location, so it does not offer the command.
+  handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
+  handle('onesetup:installTerminalCommand', () => addCommandToOwnPath(installTerminalCommand(terminalOpts)));
+  handle('onesetup:removeTerminalCommand', () => removeTerminalCommand(terminalOpts));
 
   handle('onesetup:pickWorkspaceFolder', async () => {
     const res = await dialog.showOpenDialog({
@@ -162,8 +195,19 @@ async function createMainWindow(): Promise<void> {
   }
 }
 
+const onlyOption = runTerminalOption();
+
 app.whenReady().then(async () => {
+  if (onlyOption) return;
   registerIpc();
+  if (app.isPackaged && !isSmokeTest) {
+    try {
+      refreshTerminalCommand(terminalOpts);
+      addCommandToOwnPath(getTerminalCommand(terminalOpts));
+    } catch (err) {
+      console.error('The onesetup command could not be updated:', err);
+    }
+  }
   await createMainWindow();
 
   app.on('activate', () => {

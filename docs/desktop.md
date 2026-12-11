@@ -14,7 +14,8 @@ desktop/
 ├── electron/
 │   ├── main.ts        # BrowserWindow, IPC handlers, dialog & shell integration, --smoke-test
 │   ├── preload.cts    # Sandboxed CommonJS preload exposing typed window.onesetupApi
-│   └── service.ts     # Pure Node/TS service calling onesetup APIs (unit-tested)
+│   ├── service.ts     # Pure Node/TS service calling onesetup APIs (unit-tested)
+│   └── terminal-command.ts # Installs and removes the onesetup command (unit-tested)
 ├── src/               # React + Tailwind v4 UI
 │   ├── components/    # SwitchPanel, DiffView, AutoCapturePanel, SetupMap SVG, Modal, Sidebar, Topbar, Toast
 │   ├── pages/         # Overview, MCP, Rules, Skills, Hooks & Subagents, Handoff, Security, Backups
@@ -68,6 +69,20 @@ npm run desktop:dev
 
 ---
 
+## The onesetup Command
+
+The app includes the CLI. Choose **Install command** to use `onesetup` in your terminal without installing it from npm. No administrator rights are needed.
+
+- **Where it goes:** `%LOCALAPPDATA%\onesetup-cli` on Windows, `~/.local/share/onesetup-cli` on macOS and Linux. That folder is added to the end of your PATH: in your Windows account, or in your shell's startup file.
+- **With an npm copy:** the npm copy is the one that runs. If it is already there, the app does not add another.
+- **Updates:** the command is updated the next time you open a newer version of the app.
+- **Node.js:** the command uses your Node.js 20 or later. Without it, the installed app runs the command instead, but hooks do not work, and on Windows `onesetup switch` shows the command to run rather than opening the agent. The AppImage and the Windows version without an installer always need Node.js.
+- **Removing it:** choose **Remove command** on the Overview page. Uninstalling the app on Windows does it for you. On macOS and Linux, remove the command before you delete the app.
+
+Scripts can use `--install-terminal-command` and `--remove-terminal-command` with the app's program.
+
+---
+
 ## Building Native Installers
 
 From `desktop/`:
@@ -79,3 +94,5 @@ npm run dist:linux   # Linux AppImage & .deb
 ```
 
 Packaged outputs are emitted to `desktop/release/`.
+
+To build all of them on GitHub, run the **Installers** workflow from the Actions tab. The files are attached to the finished run as artifacts for 30 days. They are not signed, so Windows and macOS warn before opening them.

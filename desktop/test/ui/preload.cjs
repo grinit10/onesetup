@@ -5,6 +5,8 @@ const calls = [];
 const capabilities = { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true };
 const check = { inSync: true, changes: [], conflicts: [], warnings: [], notes: [], backups: [], syncedAdapters: {}, exitCode: 0 };
 
+let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
+
 const api = {
   getDashboard: ({ workspace }) => ({
     home: '/home',
@@ -41,6 +43,9 @@ const api = {
     { timestamp: '20260101-000000', path: '/b', restorable: true, files: [{ name: 'a.md', relPath: 'a.md', fullPath: '/b/a.md', size: 1, mtime: '2026-01-01T00:00:00Z', guessedTarget: '/a.md' }] },
   ],
   readBackupFile: () => 'Backup text',
+  getTerminalCommand: () => terminal,
+  installTerminalCommand: () => (terminal = { ...terminal, installed: '0.1.0' }),
+  removeTerminalCommand: () => (terminal = { ...terminal, installed: null }),
   getSwitchTargets: () => [],
   getSessions: () => [],
   getAutoCapture: () => ({ enabled: false, changes: [], problems: [] }),
