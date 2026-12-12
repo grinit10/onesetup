@@ -5,8 +5,8 @@
  * What it checks:
  * 1. That canonical config, MCP registry, hooks manifest, skills, and subagents load cleanly.
  * 2. That managed state bookkeeping files can be parsed.
- * 3. That every configured client's JSON/JSONC/TOML files (such as `config.toml`, `settings.json`,
- *    or `mcp.json`) are valid syntax.
+ * 3. That every configured client's JSON/JSONC/YAML/TOML files (such as `config.toml`,
+ *    `config.yaml`, `settings.json`, or `mcp.json`) are valid syntax.
  * 4. Whether a dry-run sync (`check: true`) finds any pending changes or conflicts (meaning a client
  *    drifted out of sync).
  *
@@ -32,11 +32,12 @@ import { parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import { getStatePath, loadManagedState } from '../core/state.js';
 import { parseToml } from '../core/toml.js';
+import { parseYamlObject } from '../core/yaml.js';
 import type { ActiveScope, DoctorOptions, DoctorResult } from '../types.js';
 import { planScope } from './sync.js';
 
-/** Client path keys whose target files contain JSON/JSONC that `doctor` syntax-checks. */
-const JSON_FILES = ['mcp', 'settings', 'hooks', 'config'] as const;
+/** Client path keys whose target files contain JSON/JSONC or YAML (`config.yaml`) that `doctor` syntax-checks. */
+const CONFIG_FILES = ['mcp', 'settings', 'hooks', 'config'] as const;
 
 /**
  * Check every file Onesetup reads or writes across global and workspace scopes.
@@ -92,10 +93,13 @@ export function runDoctor({
     );
     for (const { id } of adapters ?? []) {
       const files: Record<string, string> = { ...paths[id][scope] };
-      for (const key of JSON_FILES) {
+      for (const key of CONFIG_FILES) {
         const filePath = files[key];
         if (filePath && fs.existsSync(filePath)) {
-          attempt(`${id} ${path.basename(filePath)}`, () => parseJsonObject(fs.readFileSync(filePath, 'utf8'), filePath));
+          attempt(`${id} ${path.basename(filePath)}`, () => {
+            const raw = fs.readFileSync(filePath, 'utf8');
+            return /\.ya?ml$/i.test(filePath) ? parseYamlObject(raw, filePath) : parseJsonObject(raw, filePath);
+          });
         }
       }
       const toml = files.configToml;

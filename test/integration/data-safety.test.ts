@@ -8,6 +8,7 @@ import { runInit } from '../../src/commands/init.js';
 import { runRestore } from '../../src/commands/restore.js';
 import { runSync } from '../../src/commands/sync.js';
 import { deepEqual } from '../../src/core/fs-utils.js';
+import { getClientPaths } from '../../src/core/paths.js';
 import { applyPlans, Plan } from '../../src/core/plan.js';
 import { parseToml } from '../../src/core/toml.js';
 import { createSandbox, snapshot } from '../helpers.js';
@@ -297,6 +298,19 @@ test('doctor reports broken files as issues and accepts disabled or untargeted s
   assert.match(runDoctor(s.opts).issues.join('\n'), /config\.toml/);
   s.write('.agents/mcp.json', '{bad');
   assert.match(runDoctor(s.opts).issues.join('\n'), /mcp\.json/);
+});
+
+test('doctor validates Hermes YAML config and reports broken YAML as an issue', (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/onesetup.config.json', { clients: ['hermes'] });
+  const hermesConfig = getClientPaths(s.opts).hermes.global.config;
+  fs.mkdirSync(path.dirname(hermesConfig), { recursive: true });
+  fs.writeFileSync(hermesConfig, 'model: default\n');
+  runSync({ ...s.opts, scope: 'global' });
+  assert.deepEqual(runDoctor(s.opts).issues, []);
+
+  fs.writeFileSync(hermesConfig, 'model: [unterminated\n');
+  assert.match(runDoctor(s.opts).issues.join('\n'), /config\.yaml/);
 });
 
 test('handoffs are never overwritten', (t) => {

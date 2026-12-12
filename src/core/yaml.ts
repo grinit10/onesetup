@@ -34,6 +34,24 @@ function load(text: string | null, filePath: string): Document {
 }
 
 /**
+ * Parses YAML text and checks that the top-level value is a key-value mapping (`{ ... }`).
+ * Returns `{}` if `text` is `null` or empty.
+ *
+ * @example
+ * parseYamlObject('model: default\n', 'config.yaml');
+ * // => { model: 'default' }
+ *
+ * @param text - Raw YAML text, or `null` when the file is missing.
+ * @param filePath - File path shown in error messages if parsing fails.
+ * @returns Plain {@link JsonObject}, or `{}` when empty.
+ * @throws {Error} If the YAML has syntax errors or its top-level value is not a mapping.
+ */
+export function parseYamlObject(text: string | null, filePath: string): JsonObject {
+  const value = load(text, filePath).toJSON() as unknown;
+  return isObject(value) ? value : {};
+}
+
+/**
  * Reads one YAML key-value section as a plain JavaScript object, returning `{}` if the section is missing or null.
  *
  * @example
