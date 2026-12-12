@@ -1,9 +1,33 @@
+/**
+ * `onesetup doctor` — runs a read-only health check across both the global (`~/.agents/`) and
+ * workspace (`<repo>/.agents/`) Onesetup setups and all configured client files.
+ *
+ * What it checks:
+ * 1. That canonical config, MCP registry, hooks manifest, skills, and subagents load cleanly.
+ * 2. That managed state bookkeeping files can be parsed.
+ * 3. That every configured client's JSON/JSONC/TOML files (such as `config.toml`, `settings.json`,
+ *    or `mcp.json`) are valid syntax.
+ * 4. Whether a dry-run sync (`check: true`) finds any pending changes or conflicts (meaning a client
+ *    drifted out of sync).
+ *
+ * Safety rules:
+ * - Read-only: never writes files.
+ * - Never throws on broken config files; instead, problems are collected in `issues` and reflected
+ *   in `exitCode: 1` so users see every broken file in one run.
+ *
+ * @example
+ * ```ts
+ * const report = runDoctor({ workspace: '/path/to/repo' });
+ * if (!report.ok) console.error(report.issues);
+ * ```
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
 import { detectInstalledClients } from '../core/detect.js';
+import { errorMessage } from '../core/fs-utils.js';
 import { parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import { getStatePath, loadManagedState } from '../core/state.js';
@@ -11,9 +35,21 @@ import { parseToml } from '../core/toml.js';
 import type { ActiveScope, DoctorOptions, DoctorResult } from '../types.js';
 import { planScope } from './sync.js';
 
+/** Client path keys whose target files contain JSON/JSONC that `doctor` syntax-checks. */
 const JSON_FILES = ['mcp', 'settings', 'hooks', 'config'] as const;
 
-/** Check every file Onesetup reads or writes. Problems are always reported as issues, never thrown. */
+/**
+ * Check every file Onesetup reads or writes across global and workspace scopes.
+ * Problems are always collected as issue strings and never thrown as uncaught errors.
+ *
+ * @param options - Optional path overrides (`home`, `platform`, `env`, `workspace`) and `quiet` flag.
+ * @returns Summary lines, list of problems found, overall `ok` flag, and process exit code (`0` when healthy, `1` when issues exist).
+ *
+ * @example
+ * ```ts
+ * const { ok, issues, exitCode } = runDoctor({ quiet: true });
+ * ```
+ */
 export function runDoctor({
   home = os.homedir(),
   platform = process.platform,
@@ -26,17 +62,19 @@ export function runDoctor({
   const summary: string[] = [];
   const issues: string[] = [];
 
+  /** Run a check step, recording `OK` in the summary or appending the error to `issues` without aborting. */
   const attempt = <T>(label: string, fn: () => T): T | null => {
     try {
       const value = fn();
       summary.push(`OK   ${label}`);
       return value;
     } catch (err) {
-      issues.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+      issues.push(`${label}: ${errorMessage(err)}`);
       return null;
     }
   };
 
+  /** Validate canonical files, client config syntax, and sync drift for one scope (`global` or `workspace`). */
   const checkScope = (scope: ActiveScope, root: string): void => {
     const issuesBefore = issues.length;
     const canonical = attempt('canonical files', () =>
@@ -64,6 +102,7 @@ export function runDoctor({
       if (toml && fs.existsSync(toml)) attempt(`${id} config.toml`, () => parseToml(fs.readFileSync(toml, 'utf8'), toml));
     }
 
+    // Skip the drift check if canonical or client files already failed to parse, since planning would fail on the same error.
     if (issues.length > issuesBefore) return;
     const planned = attempt('sync plan', () =>
       planScope(scope, { home, platform, env, workspace, clientsArg: '', check: true, adopt: false, command: 'doctor' })
@@ -72,7 +111,7 @@ export function runDoctor({
     issues.push(...planned.conflicts.map((c) => `conflict: ${c}`));
     const pending = planned.plan.messages;
     if (pending.length > 0) {
-      issues.push(`${scope} is out of sync (${pending.length} pending changes, for example: ${pending[0] ?? ''}). Run "onesetup sync --scope ${scope}".`);
+      issues.push(`${scope} is out of sync (${pending.length} pending changes, for example: ${pending[0]!}). Run "onesetup sync --scope ${scope}".`);
     }
     summary.push(...planned.warnings.map((w) => `WARN ${w}`), ...planned.notes.map((n) => `INFO ${n}`));
   };

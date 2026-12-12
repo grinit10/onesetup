@@ -1,3 +1,15 @@
+/**
+ * @fileoverview "Home" (Overview) dashboard page for the Onesetup desktop app.
+ *
+ * Gives the user an at-a-glance view of whether their agents are up to date
+ * with the current scope's setup ("All projects" or the active project):
+ * - First-run 3-step intro banner (dismissible via `localStorage`).
+ * - Sync status card (initialize scope, update agents, preview dry-run diffs, or inspect conflicts).
+ * - Quick shortcut to "Continue work" (agent handoff).
+ * - Summary cards for the 5 setup parts (Instructions, Skills, MCP servers, Hooks, Subagents).
+ * - Capability matrix showing which installed agents receive each part in this scope.
+ * - {@link TerminalCommandPanel} and expandable "Technical details" (`doctor` output).
+ */
 import { useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, GitBranch, Minus } from 'lucide-react';
 import { DiffView } from '../components/DiffView';
@@ -6,24 +18,38 @@ import { card, More, PageHeader, primaryButton, secondaryButton } from '../compo
 import type { ActiveScope, DashboardData, NavTab, SetupCounts, SyncResult } from '../types/ipc';
 import { AGENT_NAMES, AGENT_READS, ALL_PARTS, folderName, PART_NAMES, plural, type SetupPart } from '../words';
 
+/** Props passed to {@link OverviewPage}. */
 interface OverviewPageProps {
+  /** Whether the user is viewing global ("All projects") or the active project setup. */
   scope: ActiveScope;
+  /** Full dashboard snapshot returned by the main process (status, counts, clients, doctor checks). */
   dashboard: DashboardData;
+  /** True while an init or sync action is running in the parent app shell. */
   busy: boolean;
+  /** Switches to another navigation tab (for example, clicking a part card opens Rules or Skills). */
   onOpen: (tab: NavTab) => void;
+  /** Initializes the active scope; when `importExisting` is true, imports current agent configs. */
   onInitScope: (importExisting: boolean) => Promise<boolean>;
+  /** Syncs the active scope's canonical files out to all configured agents. */
   onSyncNow: () => Promise<boolean>;
+  /** Shows a toast banner in the desktop app. */
   notify: (kind: 'success' | 'error', message: string) => void;
 }
 
+/** `localStorage` key used to remember that the user dismissed the 3-step intro banner. */
 const INTRO_KEY = 'onesetup.desktop.introSeen';
 
+/** Plain-English 3-step overview shown to first-time users until dismissed. */
 const STEPS = [
   ['Write your setup once', 'Instructions, skills, and connections to other tools live in one place: here.'],
   ['Onesetup gives it to your agents', 'Each agent, such as Claude Code or Codex, gets it in its own format.'],
   ['Switch agents any time', 'Hit a limit? Another agent continues the same task with the same setup.'],
 ];
 
+/**
+ * Configuration for the five "What is in this setup" summary cards, mapping each
+ * setup part to its navigation tab, description, and count extractor.
+ */
 const PARTS: Array<{ part: SetupPart; tab: NavTab; what: string; count: (c: SetupCounts) => number }> = [
   { part: 'rules', tab: 'rules', what: 'What every agent should know and follow, such as your coding style.', count: (c) => (c.rulesChars > 0 ? 1 : 0) },
   { part: 'skills', tab: 'skills', what: 'How-to guides an agent opens when a task needs them.', count: (c) => c.skills },
@@ -32,24 +58,51 @@ const PARTS: Array<{ part: SetupPart; tab: NavTab; what: string; count: (c: Setu
   { part: 'subagents', tab: 'hooks', what: 'Helpers for one kind of job, such as reviewing code.', count: (c) => c.subagents },
 ];
 
-/** How much there is of one part, and where it comes from. `shared` is null outside a project. */
+/**
+ * Formats the count label shown at the bottom of each setup-part card,
+ * combining the current scope's count with inherited "All projects" items when
+ * viewing a project. `shared` is `null` outside a project.
+ *
+ * @param part - Which setup part is being summarized (`'rules'`, `'skills'`, etc.).
+ * @param own - Count (or 1/0 for rules) defined in the current scope.
+ * @param shared - Count inherited from "All projects", or `null` when viewing global scope.
+ * @returns Human-readable summary string.
+ *
+ * @example
+ * amount('skills', 2, 5);      // => "2 here, 5 from All projects"
+ * amount('skills', 0, 5);      // => "5 from All projects"
+ * amount('rules', 0, 1);       // => "From All projects"
+ */
 function amount(part: SetupPart, own: number, shared: number | null): string {
   if (part === 'rules') return own ? 'Written' : shared ? 'From All projects' : 'Not written yet';
   if (!shared) return String(own);
   return own > 0 ? `${own} here, ${shared} from All projects` : `${shared} from All projects`;
 }
 
+/**
+ * Renders the "Home" overview page for the active scope.
+ *
+ * @param props - Component props; see {@link OverviewPageProps}.
+ * @returns The Home dashboard view.
+ */
 export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSyncNow, notify }: OverviewPageProps) {
+  /** Whether the user has previously dismissed the "How Onesetup works" banner. */
   const [introSeen, setIntroSeen] = useState(() => localStorage.getItem(INTRO_KEY) !== null);
+  /** Dry-run sync preview returned when the user clicks "Show the changes first". */
   const [preview, setPreview] = useState<SyncResult | null>(null);
   const { check, doctor, counts, inherited, configuredClients } = dashboard;
   const isInit = scope === 'workspace' ? dashboard.workspaceInitialized : dashboard.globalInitialized;
   const root = scope === 'workspace' ? dashboard.workspaceRoot : dashboard.globalRoot;
   const project = folderName(dashboard.workspace);
+  // Only show agents that actually support reading config from the active scope (global vs project).
   const usable = dashboard.clients.filter((c) => c.scopeSupport.includes(scope));
   const installed = usable.filter((c) => c.installed);
   const missing = usable.filter((c) => !c.installed);
 
+  /**
+   * Runs a dry-run sync (`dryRun: true`) without modifying files on disk so the
+   * user can inspect the exact file changes and diffs before clicking "Update agents".
+   */
   const showChanges = async () => {
     try {
       setPreview(await window.onesetupApi.syncNow({ scope, workspace: dashboard.workspace, dryRun: true, scopeAll: scope }));
@@ -234,6 +287,7 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
               </thead>
               <tbody>
                 {installed.map((client) => {
+                  // An empty `configuredClients` array means no client filter is set (all agents included).
                   const off = configuredClients.length > 0 && !configuredClients.includes(client.id);
                   return (
                     <tr key={client.id} className="border-t border-border/30">

@@ -1,14 +1,56 @@
+/**
+ * @module core/skills
+ *
+ * Keeps each client's `skills` folder linked to Onesetup's shared `.agents/skills` folder and finds
+ * existing skills inside client folders during `init --import`.
+ *
+ * How it fits into Onesetup:
+ * - {@link syncSkillsDirectory} links every shared skill folder (`~/.agents/skills/<name>` or
+ *   `<repo>/.agents/skills/<name>`) into a client's `skills/` directory via {@link Plan} and removes
+ *   broken or leftover symlinks that still point into `ctx.canonical.skillsDir`.
+ * - {@link findImportableSkills} scans a client's `skills/` folder for standalone skill folders
+ *   (directories containing `SKILL.md` that are not already symlinks into `.agents/skills`) so `init --import`
+ *   can copy them into the shared registry.
+ *
+ * Safety rules & edge cases:
+ * - If `targetDir` and `ctx.canonical.skillsDir` are already the same folder on disk (for example, workspace
+ *   Antigravity uses `.agents/skills` directly), linking is skipped so a skill never tries to link to itself.
+ * - During workspace `--check`, missing skill symlinks are noted in `ctx.notes` instead of failing drift
+ *   checks because skill symlinks are machine-local and gitignored.
+ * - If a regular folder with the same name already exists in `targetDir`, Onesetup only replaces it with
+ *   a symlink when `ctx.adopt` is true or its files are already identical ({@link dirsEqual}); otherwise it
+ *   reports a conflict.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SyncContext } from '../types.js';
 import { dirsEqual, isSameLocation, lstatOrNull } from './fs-utils.js';
 import { isInside } from './names.js';
 
+/**
+ * Resolves the absolute target path of an existing symlink or Windows junction (handles both relative and
+ * absolute link targets).
+ *
+ * @param linkPath - Path to the symlink or junction.
+ * @returns Absolute path that `linkPath` points to.
+ */
 function linkDestination(linkPath: string): string {
   return path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
 }
 
-/** Link every canonical skill into a client's skills folder, and remove links to skills that are gone. */
+/**
+ * Links every shared skill into a client's `skills` folder and removes old symlinks pointing into
+ * `ctx.canonical.skillsDir` for skills that were deleted.
+ *
+ * @example
+ * // Links ~/.agents/skills/my-skill -> ~/.claude/skills/my-skill
+ * syncSkillsDirectory(ctx, 'claude-code', '/home/alice/.claude/skills');
+ *
+ * @param ctx - Active {@link SyncContext} with canonical skills, `Plan` IO, `check`/`adopt` flags, and diagnostics.
+ * @param clientName - Client label used in plan logs and notes (such as `'claude-code'`).
+ * @param targetDir - Client `skills` folder to update.
+ */
 export function syncSkillsDirectory(ctx: SyncContext, clientName: string, targetDir: string): void {
   const { skills, skillsDir, ignoredDirs } = ctx.canonical;
   // Some setups link the whole folder to .agents/skills. The skills are already shared, and linking
@@ -28,6 +70,7 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
     }
     if (isSameLocation(linkPath, srcDir)) continue;
 
+    // Broken links, links already pointing into canonical `skillsDir`, or identical directories can be safely relinked.
     let replaceable = ctx.adopt;
     if (current.isSymbolicLink()) replaceable ||= !fs.existsSync(linkPath) || isInside(linkDestination(linkPath), skillsDir);
     else if (current.isDirectory()) replaceable ||= dirsEqual(linkPath, srcDir);
@@ -35,6 +78,7 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
     else ctx.conflicts.push(`skill "${skillName}" at ${linkPath} differs from .agents/skills/${skillName}`);
   }
 
+  // Prune orphaned symlinks in `targetDir` that still point inside canonical `skillsDir` after a skill was removed.
   if (!fs.existsSync(targetDir)) return;
   for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
     if (ignoredDirs.has(entry.name) || skills.has(entry.name) || !entry.isSymbolicLink()) continue;
@@ -45,7 +89,19 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
   }
 }
 
-/** Find skills a user keeps directly in a client folder. Links into .agents/skills are not imports. */
+/**
+ * Finds standalone skill folders inside a client's skills directory that can be imported into `.agents/skills`.
+ * Folders containing `SKILL.md` that are already symlinks pointing inside `canonicalSkillsDir` are skipped.
+ *
+ * @example
+ * findImportableSkills('/home/alice/.claude/skills', '/home/alice/.agents/skills', new Set(['.system']));
+ * // Returns: [{ name: 'deploy-check', sourceDir: '/home/alice/.claude/skills/deploy-check' }]
+ *
+ * @param clientSkillsDir - Client skills folder to inspect (for example, `~/.claude/skills`).
+ * @param canonicalSkillsDir - Shared `.agents/skills` folder used to filter out already-linked skills.
+ * @param ignoredDirs - Folder names (such as `.system` or `.git`) to skip.
+ * @returns Array of `{ name, sourceDir }` entries ready to import.
+ */
 export function findImportableSkills(
   clientSkillsDir: string,
   canonicalSkillsDir: string,

@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "clients": {
+    "antigravity": {
+      "mcp": [],
+      "hooks": [],
+      "agents": [],
+      "hookCommands": []
+    },
+    "claude-code": {
+      "mcp": [],
+      "hooks": [],
+      "agents": [],
+      "hookCommands": []
+    },
+    "codex": {
+      "mcp": [],
+      "hooks": [],
+      "agents": [],
+      "hookCommands": []
+    }
+  }
+}

@@ -1,14 +1,54 @@
+/**
+ * @module onesetup
+ *
+ * Main public entry point for the Onesetup library (`src/index.ts`).
+ *
+ * What this file does:
+ * - Re-exports the functions, constants, and TypeScript types used by the CLI (`src/cli.ts`),
+ *   the test suite, and the Electron desktop app (`desktop/`).
+ * - Gives external callers one stable place to import from instead of reaching into internal
+ *   subfolders directly.
+ *
+ * Exports are grouped into five areas:
+ * 1. **Client adapters** (`./adapters/*`): per-client sync/import adapters and Windsurf's rule formatter.
+ * 2. **CLI** (`./cli.js`): command-line argument parser and command runner.
+ * 3. **Command runners** (`./commands/*`): `init`, `sync`, `restore`, `doctor`, `detect`, `audit`,
+ *    `handoff`, `sessions`, `switch`, `auto-capture`, `memory`, `watch`, and `rules-preview`.
+ * 4. **Core helpers** (`./core/*`): canonical folder loading, profile templates, cross-agent memory
+ *    parsing and merging, YAML frontmatter, JSON/JSONC editing, safe file writes, executable lookup,
+ *    path resolution, and filename safety checks.
+ * 5. **Shared types** (`./types.js`): config file shapes, adapter contracts, and command options/results.
+ *
+ * Note: Relative imports use `.js` extensions because TypeScript compiles this package as Node ESM
+ * (`NodeNext`), where runtime imports must match the emitted `.js` filenames.
+ *
+ * @example
+ * ```ts
+ * import { detectInstalledClients, runSync } from 'onesetup';
+ *
+ * const clients = detectInstalledClients();
+ * const result = runSync({ scope: 'global', dryRun: true });
+ * console.log(result.changes);
+ * ```
+ */
+
+// Client adapters and client-specific rule formatting
 export { ALL_ADAPTERS, ADAPTER_MAP, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from './adapters/index.js';
 export { renderWindsurfRules } from './adapters/windsurf.js';
+
+// Command-line argument parsing and command dispatch
 export { parseCliArgs, runCli } from './cli.js';
+
+// Top-level command runners
 export { runAudit } from './commands/audit.js';
 export { runAutoCapture } from './commands/auto-capture.js';
 export { runDetect } from './commands/detect.js';
 export { runDoctor } from './commands/doctor.js';
 export { runHandoff } from './commands/handoff.js';
 export { runInit } from './commands/init.js';
-export { listBackupSummaries, readBackupManifest, runRestore } from './commands/restore.js';
+export { listBackupSummaries, readBackupManifest, restoreBackupFile, runRestore } from './commands/restore.js';
 export { runSessions } from './commands/sessions.js';
+export { getRulesPreview } from './commands/rules-preview.js';
 export { hasDesktopApp, listSwitchTargets, openDesktopApp, runSwitch } from './commands/switch.js';
 export { runMemory } from './commands/memory.js';
 export {
@@ -21,10 +61,14 @@ export {
   stopBackgroundWatcher,
   syncEverything,
 } from './commands/watch.js';
+
+// Profile templates, cross-agent memory merging, and sync planning
 export { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGET_LABELS, MEMORY_TARGETS, PROFILE_FILES, PROFILE_IDS, PROFILE_LABELS, PROFILE_TEMPLATES } from './core/profile.js';
 export { entryKey, mergeMemory, parseMarkdown, renderMarkdown, sectionCodec } from './core/memory.js';
 export type { MemoryEntry } from './core/memory.js';
 export { createScopePlan, runSync } from './commands/sync.js';
+
+// Core detection, config parsing, safe file writes, and path helpers
 export { detectInstalledClients, detectWorkspaceClients } from './core/detect.js';
 export { parseFrontmatter, renderFrontmatter } from './core/frontmatter.js';
 export { atomicWriteFile, uniquePath } from './core/fs-utils.js';
@@ -33,4 +77,6 @@ export { getConfigPath, isInitialized, resolveSettings } from './core/canonical.
 export { editJsonSection, readJsonFile } from './core/jsonc.js';
 export { isInside, isSafeFileName } from './core/names.js';
 export { getClientPaths, resolveClaudeDesktopConfig, resolveHermesHome, resolveOpenClaw } from './core/paths.js';
+
+// Shared TypeScript interfaces and union types
 export * from './types.js';

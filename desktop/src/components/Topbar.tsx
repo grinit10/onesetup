@@ -1,22 +1,56 @@
+/**
+ * Persistent header bar across the top of the main workspace pane.
+ *
+ * Displays the scope toggle ("All projects" vs. "Only <project>"), the active project folder picker,
+ * live sync/conflict indicators, the primary "Update agents" sync button when changes are pending,
+ * and a "Refresh" button to re-read files from disk.
+ */
 import { AlertTriangle, CheckCircle2, FolderOpen, RefreshCw } from 'lucide-react';
 import type { ActiveScope } from '../types/ipc';
 import { folderName, plural } from '../words';
 import { primaryButton, secondaryButton } from './ui';
 
+/** Props accepted by {@link Topbar}. */
 interface TopbarProps {
   /** Null on pages that are about the project as a whole, where choosing a setup would do nothing. */
   scope: ActiveScope | null;
+  /** Switches between `'global'` and `'workspace'` setup scopes. */
   onChangeScope: (scope: ActiveScope) => void;
+  /** Full path to the active project folder. */
   workspace: string;
+  /** Opens the OS folder picker to choose a different project directory. */
   onPickWorkspace: () => void;
   /** Null while loading, and when there is no setup yet. */
   status: { changes: number; conflicts: number } | null;
+  /** `true` while a load, sync, or write operation is running; disables sync/refresh actions. */
   busy: boolean;
+  /** Runs `syncNow` for the active scope. */
   onSync: () => void;
+  /** Re-reads all setup files from disk. */
   onRefresh: () => void;
+  /** Jumps to the Home page where pending conflicts are explained. */
   onShowConflicts: () => void;
 }
 
+/**
+ * Top bar showing the active scope/project controls on the left and sync/refresh actions on the
+ * right, plus a one-line scope explanation underneath when `scope` is active.
+ *
+ * @example
+ * ```tsx
+ * <Topbar
+ *   scope="workspace"
+ *   onChangeScope={selectScope}
+ *   workspace="C:\\Projects\\braid"
+ *   onPickWorkspace={pickWorkspace}
+ *   status={{ changes: 2, conflicts: 0 }}
+ *   busy={false}
+ *   onSync={syncNow}
+ *   onRefresh={refresh}
+ *   onShowConflicts={() => selectTab('overview')}
+ * />
+ * ```
+ */
 export function Topbar({ scope, onChangeScope, workspace, onPickWorkspace, status, busy, onSync, onRefresh, onShowConflicts }: TopbarProps) {
   const project = folderName(workspace);
   const choices = [

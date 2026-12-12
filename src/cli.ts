@@ -1,3 +1,37 @@
+/**
+ * @module cli
+ *
+ * Turns command-line arguments into options and runs the requested `onesetup` command.
+ *
+ * What this file does:
+ * - {@link parseCliArgs} reads raw words from the terminal (for example `['switch', 'codex', '--diff']`)
+ *   and produces a clean {@link CliOptions} object with defaults filled in.
+ * - {@link runCli} takes those options and calls the matching command runner (`init`, `sync`,
+ *   `check`, `restore`, `doctor`, `detect`, `audit`, `switch`, `handoff`, `watch`, or `memory`).
+ *
+ * Important rules to know:
+ * - Running `onesetup` with no command defaults to `sync` with `scope: 'all'`.
+ * - Running `onesetup init` without `--scope` defaults to `'global'` (so it sets up `~/.agents/`).
+ * - `onesetup check` runs the same code as `sync` with `check: true`, so it checks for out-of-sync
+ *   files without editing anything on disk.
+ * - `--diff` automatically turns on `dryRun: true` for `sync`, `restore`, and `switch`, so
+ *   previewing a diff never modifies files.
+ * - Running `onesetup watch` in the foreground returns {@link KEEP_RUNNING} (`-1`) instead of `0`,
+ *   telling `src/bin/onesetup.ts` not to exit while file watchers stay open.
+ * - `onesetup switch` checks whether stdin and stdout are real interactive terminals (`isTTY`).
+ *   When an AI agent or script runs `switch` in the background, there is no terminal to hand over,
+ *   so it falls back to `open: 'no'` and prints the command/prompt for the user instead.
+ *
+ * @example
+ * ```ts
+ * import { parseCliArgs, runCli } from './cli.js';
+ *
+ * const opts = parseCliArgs(['init', '--scope', 'workspace', '--no-import']);
+ * // opts.command === 'init', opts.scope === 'workspace', opts.importExisting === false
+ *
+ * const exitCode = runCli(['check', '--scope', 'global']);
+ * ```
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,27 +49,50 @@ import { runMemory } from './commands/memory.js';
 import { getWatchStatus, runWatchLoop, setWatchedWorkspace, setWatchEnabled, startBackgroundWatcher, stopBackgroundWatcher } from './commands/watch.js';
 import type { ActiveScope, CliOptions, Scope } from './types.js';
 
-function findPackageJson(): string {
-  let cur = path.dirname(fileURLToPath(import.meta.url));
+/**
+ * Walks up at most 6 parent folders from `startDir` to find Onesetup's `package.json`.
+ *
+ * Works whether Onesetup is running from `src/`, compiled `dist/`, or `.test-build/`.
+ *
+ * @param startDir - Folder to start searching from. Defaults to this file's directory.
+ * @returns Full path to `package.json`, or `''` if none is found within 6 parent folders.
+ */
+function findPackageJson(startDir = path.dirname(fileURLToPath(import.meta.url))): string {
+  let cur = startDir;
+  // Stop after 6 levels so we don't wander into unrelated parent folders outside the package.
   for (let i = 0; i < 6; i += 1) {
     const candidate = path.join(cur, 'package.json');
     if (fs.existsSync(candidate)) return candidate;
     const parent = path.dirname(cur);
-    if (!parent || parent === cur) break;
+    if (parent === cur) break;
     cur = parent;
   }
   return '';
 }
 
-function getVersion(): string {
+/**
+ * Reads the package version string from Onesetup's `package.json`.
+ *
+ * @param startDir - Optional starting folder passed through to {@link findPackageJson} (mostly for tests).
+ * @returns Version string such as `'0.1.0'`, or `'unknown'` if `package.json` is missing or unreadable.
+ *
+ * @example
+ * ```ts
+ * console.log(`onesetup v${getVersion()}`);
+ * ```
+ */
+export function getVersion(startDir?: string): string {
   try {
-    const parsed = JSON.parse(fs.readFileSync(findPackageJson(), 'utf8')) as { version?: string };
+    const parsed = JSON.parse(fs.readFileSync(findPackageJson(startDir), 'utf8')) as { version?: string };
     return parsed.version ?? 'unknown';
   } catch {
     return 'unknown';
   }
 }
 
+/**
+ * Prints the `onesetup --help` usage text, commands, and flag list to standard output.
+ */
 function printHelp(): void {
   console.log(`onesetup v${getVersion()} — Pick up unfinished work in another AI coding agent, with the same setup everywhere.
 
@@ -93,11 +150,50 @@ Options:
 `);
 }
 
+/**
+ * Checks that a `--scope` flag value is one of `'global'`, `'workspace'`, or `'all'`.
+ *
+ * @param raw - The string typed right after `--scope`.
+ * @returns The validated {@link Scope} value.
+ * @throws {Error} If `raw` is anything other than `'global'`, `'workspace'`, or `'all'`.
+ *
+ * @example
+ * ```ts
+ * parseScope('workspace'); // 'workspace'
+ * parseScope('local');     // throws Error: Invalid --scope "local". Expected global, workspace, or all.
+ * ```
+ */
 function parseScope(raw: string): Scope {
   if (raw === 'global' || raw === 'workspace' || raw === 'all') return raw;
   throw new Error(`Invalid --scope "${raw}". Expected global, workspace, or all.`);
 }
 
+/**
+ * Turns a list of terminal argument strings into a {@link CliOptions} object.
+ *
+ * How arguments are read:
+ * 1. If `-h`, `--help`, `-v`, or `--version` appears anywhere in `argv`, it returns right away
+ *    with `command: 'help'` or `command: 'version'`.
+ * 2. Leading words that don't start with `-` set `command`, then any subcommand (`handoff` or
+ *    `watch`), then any value (`handoff auto on` -> `value: 'on'`, `switch codex` -> `value: 'codex'`).
+ * 3. Command defaults are applied before reading flags (`init` -> `scope: 'global'`,
+ *    `check` -> `check: true`, bare `watch` -> `subcommand: 'run'`).
+ * 4. Remaining `--flag` options are read left-to-right; `--workspace` is turned into a full path.
+ *
+ * @param argv - Command-line arguments without `node` or the script filename (for example `process.argv.slice(2)`).
+ * @returns Populated {@link CliOptions} ready for {@link runCli}.
+ * @throws {Error} If `switch` is missing a target client, `--scope` is invalid, a flag is missing
+ *   its value, or an unknown flag is passed.
+ *
+ * @example
+ * ```ts
+ * parseCliArgs(['switch', 'codex', '--from', 'claude-code', '--diff']);
+ * // { command: 'switch', value: 'codex', from: 'claude-code', diff: true, ... }
+ *
+ * parseCliArgs(['handoff', 'auto', 'on']);
+ * // { command: 'handoff', subcommand: 'auto', value: 'on', ... }
+ * ```
+ */
 export function parseCliArgs(argv: readonly string[]): CliOptions {
   const args = [...argv];
   const opts: CliOptions = {
@@ -125,23 +221,27 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     watch: true,
     app: false,
   };
+  // Help and version always win, even if they appear after incomplete or invalid flags.
   if (args.includes('-h') || args.includes('--help')) return { ...opts, command: 'help' };
   if (args.includes('-v') || args.includes('--version')) return { ...opts, command: 'version' };
 
-  if (args[0] && !args[0].startsWith('-')) opts.command = args.shift() ?? 'sync';
-  if (opts.command === 'handoff' && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift() ?? 'status';
-  // On its own, `watch` runs here.
-  if (opts.command === 'watch') opts.subcommand = args[0] && !args[0].startsWith('-') ? (args.shift() ?? 'run') : 'run';
-  if (opts.subcommand === 'auto' && args[0] && !args[0].startsWith('-')) opts.value = args.shift() ?? '';
+  // Read leading non-flag words first: <command> [subcommand] [value].
+  if (args[0] && !args[0].startsWith('-')) opts.command = args.shift()!;
+  if (opts.command === 'handoff' && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift()!;
+  // Bare `onesetup watch` runs the watcher in the foreground until Ctrl+C.
+  if (opts.command === 'watch') opts.subcommand = args[0] && !args[0].startsWith('-') ? args.shift()! : 'run';
+  if (opts.subcommand === 'auto' && args[0] && !args[0].startsWith('-')) opts.value = args.shift()!;
   if (opts.command === 'switch') {
     if (!args[0] || args[0].startsWith('-')) throw new Error('Say where to continue, for example "onesetup switch codex".');
-    opts.value = args.shift() ?? '';
+    opts.value = args.shift()!;
   }
+  // `init` defaults to global scope so `onesetup init` with no flags sets up `~/.agents/`.
   if (opts.command === 'init') opts.scope = 'global';
   if (opts.command === 'check') opts.check = true;
 
   while (args.length > 0) {
-    const flag = args.shift() ?? '';
+    const flag = args.shift()!;
+    // Reject missing values or values starting with `--` so `onesetup sync --scope --dry-run` fails clearly.
     const value = (): string => {
       const v = args.shift();
       if (v === undefined || v === '' || v.startsWith('--')) throw new Error(`Option ${flag} needs a value.`);
@@ -173,6 +273,23 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   return opts;
 }
 
+/**
+ * Handles `onesetup restore`, either listing saved backups (`--list`) or rolling back files.
+ *
+ * Listing works with `--scope all` (printing both global and workspace backups). Actually
+ * restoring requires `--scope global` or `--scope workspace` so you can't accidentally roll
+ * back the wrong scope.
+ *
+ * @param opts - Parsed CLI options.
+ * @returns Exit code (`0` when clean, `1` if restore finds conflicts or the backup is missing).
+ * @throws {Error} When restoring without `--list` while `opts.scope` is `'all'`.
+ *
+ * @example
+ * ```sh
+ * onesetup restore --list
+ * onesetup restore --scope global --id 2026-04-01T12-00-00Z-sync
+ * ```
+ */
 function restore(opts: CliOptions): number {
   const { scope, workspace } = opts;
   if (opts.list) {
@@ -189,17 +306,39 @@ function restore(opts: CliOptions): number {
     scope,
     workspace,
     ...(opts.id ? { id: opts.id } : {}),
+    // `--diff` always means preview-only so inspecting a restore diff never touches disk.
     dryRun: opts.dryRun || opts.diff,
     diff: opts.diff,
     force: opts.force,
   }).exitCode;
 }
 
-/** Returned by `runCli` when a command keeps running, such as the watcher, so the process must not exit. */
+/**
+ * Special return value from {@link runCli} meaning "stay alive and don't exit Node yet".
+ * Used by foreground `onesetup watch` so file watchers and timers keep running until Ctrl+C.
+ */
 export const KEEP_RUNNING = -1;
 
+/**
+ * Handles all `onesetup watch` subcommands: `run`, `start`, `stop`, `enable`, `disable`,
+ * `add`, `remove`, and `status`.
+ *
+ * @param opts - Parsed CLI options.
+ * @returns `0` for one-shot subcommands (`start`, `stop`, `status`, etc.), or
+ *   {@link KEEP_RUNNING} when running the foreground watch loop (`onesetup watch`).
+ * @throws {Error} If adding a repository that doesn't have `.agents/` yet, or if the
+ *   subcommand name isn't recognized.
+ *
+ * @example
+ * ```sh
+ * onesetup watch start
+ * onesetup watch add --workspace C:\Projects\my-app
+ * onesetup watch status
+ * ```
+ */
 function watch(opts: CliOptions): number {
   const { workspace } = opts;
+  // Shared helper so `status`, `enable`, and `disable` all print the same summary block.
   const status = (): void => {
     const s = getWatchStatus({ workspace });
     console.log(`The watcher is ${s.running ? `running (process ${s.pid})` : 'not running'}, and ${s.atLogin ? 'starts' : 'does not start'} when you log in.`);
@@ -229,6 +368,7 @@ function watch(opts: CliOptions): number {
     case 'add':
     case 'remove': {
       const list = setWatchedWorkspace(workspace, opts.subcommand === 'add', { workspace });
+      // `setWatchedWorkspace(..., true)` ignores repos without `.agents/`, so tell the user why it wasn't added.
       if (opts.subcommand === 'add' && !list.some((w) => w === workspace)) throw new Error(`${workspace} does not use Onesetup yet. Run "onesetup init --scope workspace" in it first.`);
       console.log(`Watched repositories: ${list.length > 0 ? list.join(', ') : 'none'}`);
       return 0;
@@ -241,6 +381,20 @@ function watch(opts: CliOptions): number {
   }
 }
 
+/**
+ * Parses CLI arguments and runs the matching `onesetup` command.
+ *
+ * @param argv - Argument strings without `node` or script path. Defaults to `process.argv.slice(2)`.
+ * @returns Exit code (`0` on success, `1` when `check`/`restore`/`audit`/`memory` finds a
+ *   problem, or {@link KEEP_RUNNING} when `onesetup watch` stays running in the foreground).
+ * @throws {Error} On bad flags, an invalid `handoff auto` value, or an unknown command name.
+ *
+ * @example
+ * ```ts
+ * const code = runCli(['sync', '--dry-run']);
+ * if (code !== 0) process.exit(code);
+ * ```
+ */
 export function runCli(argv: readonly string[] = process.argv.slice(2)): number {
   const opts = parseCliArgs(argv);
   switch (opts.command) {
@@ -257,6 +411,7 @@ export function runCli(argv: readonly string[] = process.argv.slice(2)): number 
       runInit({
         scope: opts.scope,
         clientsArg: opts.clientsArg,
+        // Leave `importExisting` out when undefined so `runInit` can pick its scope default (true for a new workspace, false for global).
         ...(opts.importExisting === undefined ? {} : { importExisting: opts.importExisting }),
         force: opts.force,
         workspace: opts.workspace,
@@ -273,6 +428,7 @@ export function runCli(argv: readonly string[] = process.argv.slice(2)): number 
         scope: opts.scope,
         clientsArg: opts.clientsArg,
         check: opts.check,
+        // `--diff` implies `--dry-run` so viewing a diff never edits files on disk.
         dryRun: opts.dryRun || opts.diff,
         diff: opts.diff,
         adopt: opts.adopt,
@@ -285,7 +441,7 @@ export function runCli(argv: readonly string[] = process.argv.slice(2)): number 
     case 'audit':
       return runAudit({ scope: opts.scope, workspace: opts.workspace }).exitCode;
     case 'switch': {
-      // An agent running this command has no terminal to give away, so tell the person what to run instead.
+      // If an agent or script runs `switch` without an interactive terminal, don't try to take over the terminal; print the next command instead.
       const interactive = process.stdin.isTTY && process.stdout.isTTY;
       return runSwitch({
         to: opts.value,

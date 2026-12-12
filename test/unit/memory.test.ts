@@ -3,17 +3,27 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  claudeMemoryStore,
+  claudeProjectDirs,
+  dailyNoteNames,
   entryKey,
+  fileStore,
+  GEMINI_MEMORY_HEADING,
   hashKey,
   listCodec,
   markdownCodec,
   mergeMemory,
   parseMarkdown,
+  parseMemoryState,
+  planMemory,
   project,
   renderMarkdown,
+  readMarkdownSection,
   sectionCodec,
   type MemoryEntry,
 } from '../../src/core/memory.js';
+import { Plan } from '../../src/core/plan.js';
+import { createSandbox } from '../helpers.js';
 import { envDir } from '../../src/core/paths.js';
 import { composeInstructions, meaningfulText, PROFILE_TEMPLATES } from '../../src/core/profile.js';
 
@@ -97,4 +107,61 @@ test("a folder from this user's environment is not used for another home", () =>
   const elsewhere = path.resolve(path.parse(real).root, 'shared-profile-xyz', 'AppData');
   assert.equal(envDir(elsewhere, other), elsewhere);
   assert.equal(envDir(undefined, real), undefined);
+});
+
+test('memory planning retains titles, tracks projected entries and leaves unselected documents alone', (t) => {
+  const s = createSandbox(t);
+  const io = new Plan({ command: 'memory fixture', backupsDir: path.join(s.home, 'backups') });
+  s.write('canonical.md', '# Existing Title\n\n- Short\n- A longer entry that does not fit\n');
+  s.write('state.json', { version: 2, documents: { unrelated: { canonical: ['prior-hash'] } } });
+  const state = path.join(s.home, 'state.json');
+  const canonical = fileStore(io, { id: 'canonical', label: 'Canonical', path: path.join(s.home, 'canonical.md'), canCreate: true });
+  const limited = fileStore(io, { id: 'target', label: 'Target', path: path.join(s.home, 'limited.md'), canCreate: true, codec: sectionCodec, limit: 8 });
+  const absent = fileStore(io, { id: 'absent', label: 'Absent', path: path.join(s.home, 'absent.md'), canCreate: false });
+  const result = planMemory(io, state, [{ id: 'memory', label: 'memory', stores: [canonical, limited, absent] }]);
+  assert.match(result.notes.join('\n'), /Target holds 8 characters, so 1 entry/);
+  assert.equal(io.read(path.join(s.home, 'limited.md')), 'Short');
+  assert.equal(io.read(path.join(s.home, 'absent.md')), null);
+  assert.match(io.read(path.join(s.home, 'canonical.md')) ?? '', /^# Existing Title/);
+  assert.deepEqual(parseMemoryState(io.read(state)).documents.unrelated, { canonical: ['prior-hash'] });
+  assert.equal(parseMemoryState(io.read(state)).documents.memory?.target?.length, 1);
+  assert.deepEqual(parseMemoryState('broken'), { version: 2, documents: {} });
+  assert.deepEqual(parseMemoryState(null), { version: 2, documents: {} });
+});
+
+test('Claude memory store builds its index, retains unrelated text and removes the dropped file', (t) => {
+  const s = createSandbox(t);
+  const io = new Plan({ command: 'Claude memory fixture', backupsDir: path.join(s.home, 'backups') });
+  const dir = path.join(s.home, 'memories');
+  s.write('memories/MEMORY.md', '# Index\n\nKeep this paragraph.\n- [old](old.md)\n');
+  s.write('memories/old.md', '---\nname: Old\ndescription: Prior note\n---\nOld content.');
+  s.write('memories/keep.md', '---\nonesetup: true\n---\nKeep this entry.');
+  s.write('memories/empty.md', '---\nonesetup: true\n---\n');
+  const store = claudeMemoryStore(io, { id: 'claude', label: 'Claude', dir });
+  assert.deepEqual(store.entries?.map((entry) => entry.text), ['Keep this entry.', '**Old**: Prior note\n\nOld content.']);
+  store.write?.([{ kind: 'para', text: 'Keep this entry.' }, { kind: 'para', text: 'New entry.' }]);
+  assert.equal(io.read(path.join(dir, 'old.md')), null);
+  assert.match(io.read(path.join(dir, 'new-entry.md')) ?? '', /onesetup: true[\s\S]*New entry\./);
+  const index = io.read(path.join(dir, 'MEMORY.md')) ?? '';
+  assert.match(index, /Keep this paragraph/);
+  assert.match(index, /\[new-entry\]\(new-entry\.md\)/);
+  assert.doesNotMatch(index, /\(old\.md\)/);
+  assert.equal(claudeMemoryStore(io, { id: 'missing', label: 'Missing', dir: path.join(s.home, 'missing') }).entries, null);
+});
+
+test('memory discovery matches the project key and collects unique daily notes', (t) => {
+  const s = createSandbox(t);
+  const slug = s.repo.replace(/[^a-zA-Z0-9]/g, '-').toUpperCase();
+  assert.deepEqual(claudeProjectDirs(s.home, s.repo), []);
+  s.write(`projects/${slug}/memory/MEMORY.md`, '# Index');
+  s.write('projects/other/memory/MEMORY.md', '# Other');
+  assert.deepEqual(claudeProjectDirs(s.home, s.repo), [path.join(s.home, 'projects', slug, 'memory')]);
+  s.write('first/2026-12-12.md', 'shared');
+  s.write('second/2026-12-12.md', 'shared');
+  s.write('second/2026-12-11_review.md', 'older');
+  s.write('second/MEMORY.md', 'not daily');
+  assert.deepEqual(dailyNoteNames(...['first', 'second', 'unused'].map((dir) => path.join(s.home, dir))), ['2026-12-11_review.md', '2026-12-12.md']);
+  assert.equal(readMarkdownSection(null, GEMINI_MEMORY_HEADING), null);
+  assert.equal(readMarkdownSection('# No memory', GEMINI_MEMORY_HEADING), null);
+  assert.equal(readMarkdownSection(`# Rules\r\n${GEMINI_MEMORY_HEADING}\r\n- Keep\r\n### Subheading\r\n## Other\r\n- Ignore`, GEMINI_MEMORY_HEADING), '- Keep\n### Subheading');
 });

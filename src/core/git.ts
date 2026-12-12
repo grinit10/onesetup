@@ -1,11 +1,37 @@
+/**
+ * @module core/git
+ *
+ * Small, safe wrappers around `git` commands plus a pre-sync check for broken symlinks.
+ *
+ * Safety & OS details:
+ * - Looks up the full path to `git` once via {@link findExecutable} and runs it directly with
+ *   `execFileSync` (no shell, `windowsHide: true`), so a cloned repo cannot trick Windows into
+ *   running a planted `git.exe` in the repo folder.
+ * - {@link assertLinksAreLinks} catches repositories where Git checked out symlinks as tiny
+ *   plain-text pointer files (common on Windows when `core.symlinks` was disabled), stopping
+ *   before Onesetup accidentally overwrites them.
+ */
+
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findExecutable } from './exec.js';
 
+/** Cached full path to `git` (`undefined` = not checked yet, `null` = not installed). */
 let gitPath: string | null | undefined;
 
-/** Output of a git command, or an empty string when it fails or git is not installed. */
+/**
+ * Runs a `git` command in `cwd` and returns its trimmed stdout, or `''` if `git` is missing
+ * or the command fails (for example, when `cwd` is not a git repo).
+ *
+ * @example
+ * git('/projects/my-app', 'rev-parse', '--show-toplevel'); // => '/projects/my-app'
+ * git('/tmp/not-a-repo', 'status');                        // => ''
+ *
+ * @param cwd - Folder to run `git` inside.
+ * @param args - Git subcommand and flags (passed directly, not through a shell).
+ * @returns Trimmed stdout text, or `''` on failure.
+ */
 export function git(cwd: string, ...args: string[]): string {
   gitPath ??= findExecutable('git');
   if (!gitPath) return '';
@@ -16,11 +42,24 @@ export function git(cwd: string, ...args: string[]): string {
   }
 }
 
+/**
+ * Checks whether `filePath` is ignored by `.gitignore` (or other git ignore rules) inside `cwd`.
+ *
+ * @example
+ * isGitIgnored('/projects/my-app', 'CLAUDE.md'); // => true (if listed in .gitignore)
+ *
+ * @param cwd - Git repository folder.
+ * @param filePath - Relative or absolute path to check via `git check-ignore`.
+ * @returns `true` if git ignores the file; `false` if tracked/unignored or outside a git repo.
+ */
 export function isGitIgnored(cwd: string, filePath: string): boolean {
   return git(cwd, 'check-ignore', '--', filePath) !== '';
 }
 
-/** Files and folders that agents read, and that repositories often link to one another. */
+/**
+ * Common agent instruction/config paths in a repository that teams often link to one another
+ * (for example, `CLAUDE.md` symlinked to `AGENTS.md`).
+ */
 const OFTEN_LINKED = [
   ...['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.mcp.json', '.windsurfrules', 'opencode.json'],
   ...['.agents', '.agents/skills', '.claude', '.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills', '.codex', '.codex/config.toml'],
@@ -28,13 +67,26 @@ const OFTEN_LINKED = [
 ];
 
 /**
- * Where links are not allowed, as on many Windows computers, git writes a small text file with the target instead.
- * Agents cannot read through such a file, and git would commit new content in it as the target of the link.
+ * Stops before syncing if any common agent file in `workspace` is supposed to be a symlink
+ * in Git, but was checked out as a plain text file on disk.
+ *
+ * On Windows computers where symlinks were disabled (`core.symlinks = false`), Git writes a
+ * tiny one-line text file containing the link target path (such as `AGENTS.md`) instead of a
+ * real symlink. AI tools cannot follow those text files, and syncing over them would make Git
+ * commit the full generated text in place of the symlink.
+ *
+ * @example
+ * // If CLAUDE.md is stored in git as mode 120000 (symlink) but on disk is a 9-byte file "AGENTS.md":
+ * assertLinksAreLinks('/projects/my-app'); // throws with step-by-step fix commands
+ *
+ * @param workspace - Repository root folder to inspect.
+ * @throws {Error} If any path in {@link OFTEN_LINKED} is a broken symlink text file, with OS-specific fix steps.
  */
 export function assertLinksAreLinks(workspace: string): void {
   const broken = OFTEN_LINKED.filter((rel) => {
     const file = path.join(workspace, rel);
     const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    // Emulated git symlinks are regular files (<300 bytes, single line) whose git index entry has mode `120000`.
     return st?.isFile() && st.size > 0 && st.size < 300 && !fs.readFileSync(file, 'utf8').includes('\n') && git(workspace, 'ls-files', '-s', '--', rel).startsWith('120000 ');
   });
   if (broken.length === 0) return;

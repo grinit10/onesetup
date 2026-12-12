@@ -1,3 +1,13 @@
+/**
+ * @module adapters/gemini-cli
+ * Client adapter for Google's Gemini CLI across global (`~/.gemini/`) and workspace scopes.
+ *
+ * What this adapter writes and reads:
+ * - Rules: Global `~/.gemini/GEMINI.md` (using `renderGeminiRules` so Gemini's `## Gemini Added Memories`
+ *   section from `save_memory` isn't wiped out) and workspace `GEMINI.md`.
+ * - MCP servers: Global `~/.gemini/settings.json` under `mcpServers`.
+ * - Skills, hooks, and subagents are not managed by this adapter (`capabilities` sets them to `false`).
+ */
 import type { ClientAdapter, SyncContext } from '../types.js';
 import {
   importMcpJson,
@@ -8,17 +18,23 @@ import {
   WORKSPACE_RULES_HEADER,
 } from './_helpers.js';
 
+/**
+ * Gemini CLI client adapter for Onesetup.
+ * Manages global/workspace `GEMINI.md` rules and global `~/.gemini/settings.json` `mcpServers`.
+ */
 export const geminiCliAdapter: ClientAdapter = {
   id: 'gemini-cli',
   label: 'Gemini CLI',
   capabilities: { rules: true, skills: false, mcp: true, hooks: false, subagents: false, global: true, workspace: true },
 
+  /** Syncs global `~/.gemini/GEMINI.md` (keeping memories intact) and `~/.gemini/settings.json` `mcpServers`. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths['gemini-cli'].global;
     syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Gemini CLI global GEMINI.md');
     syncMcpJson(ctx, 'gemini-cli', p.settings, 'mcpServers', 'Gemini CLI ~/.gemini/settings.json mcpServers');
   },
 
+  /** Syncs workspace `GEMINI.md`. */
   syncWorkspace(ctx: SyncContext): void {
     syncRules(
       ctx,
@@ -28,10 +44,12 @@ export const geminiCliAdapter: ClientAdapter = {
     );
   },
 
+  /** Returns `GEMINI.md` for the requested scope so `onesetup init --import` can read existing rules. */
   rulesFiles(paths, scope) {
     return [paths['gemini-cli'][scope].rules];
   },
 
+  /** Imports existing `mcpServers` from `~/.gemini/settings.json` (no skills folder is managed). */
   importExisting({ paths }) {
     return { skills: [], mcpServers: importMcpJson('gemini-cli', paths['gemini-cli'].global.settings, 'mcpServers') };
   },

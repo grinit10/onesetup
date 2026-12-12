@@ -1,19 +1,43 @@
+/**
+ * `onesetup handoff auto [on|off]` — manages automatic cross-agent handoff capture.
+ *
+ * When turned on, Onesetup installs a `Stop` hook in `~/.agents/hooks.manifest.json` so that after
+ * Claude Code or Codex finishes answering, it automatically updates `.agents/memory/local/HANDOFF.md`
+ * in the repository it was working in. That way, switching to another agent later picks up right where
+ * the previous agent left off.
+ *
+ * Safety rules:
+ * - Stored only in the personal global root (`~/.agents/`), never in a repository, so a repo cannot
+ *   silently read your local session history.
+ * - Requires the `onesetup` CLI binary to be available on `PATH` when enabling.
+ * - Checks whether `~/.agents/hooks/session-memory-inject.mjs` matches the latest shipped template
+ *   so truncated sessions or self-echo loops are avoided.
+ *
+ * @example
+ * ```ts
+ * // Enable automatic capture and report whether clients still need `onesetup sync --scope global`.
+ * const status = runAutoCapture({ enable: true });
+ * ```
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isInitialized } from '../core/canonical.js';
 import { findExecutable } from '../core/exec.js';
-import { deepEqual, normalizeEol, sha256 } from '../core/fs-utils.js';
+import { deepEqual, errorMessage, normalizeEol, sha256 } from '../core/fs-utils.js';
 import { editJsonSection, readJsonFile } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import { readTemplate, SHIPPED_SESSION_SCRIPTS } from '../templates/index.js';
 import type { AutoCaptureOptions, AutoCaptureResult, HookManifestEntry, HooksManifest } from '../types.js';
 import { createScopePlan, planScope } from './sync.js';
 
+/** Relative path to the Stop hook script inside `~/.agents/`. */
 const SCRIPT = 'hooks/auto-capture.mjs';
+/** Relative path to the SessionStart hook script that feeds captured handoffs into the next agent. */
 const SESSION_SCRIPT = 'hooks/session-memory-inject.mjs';
 
 
+/** Hook manifest entry added to `~/.agents/hooks.manifest.json` when auto-capture is enabled. */
 const ENTRY: HookManifestEntry = {
   id: 'onesetup-auto-capture',
   enabled: true,
@@ -25,8 +49,20 @@ const ENTRY: HookManifestEntry = {
 };
 
 /**
- * Turn automatic capture on or off, or report its state. It is a personal setting in `~/.agents/`, because it
- * reads your sessions: a repository cannot turn it on. The change reaches the clients with the next global sync.
+ * Turn automatic capture on or off, or report its current state.
+ *
+ * It is a personal setting in `~/.agents/` because it reads your local sessions: a repository
+ * cannot turn it on. Client configs receive the hook on the next `onesetup sync --scope global`.
+ *
+ * @param options - Set `enable: true` to turn on, `enable: false` to turn off, or omit `enable` to inspect status. Pass `force: true` to overwrite a customized `session-memory-inject.mjs`.
+ * @returns Whether auto-capture is currently enabled, any files changed in `~/.agents/`, and any setup problems found.
+ * @throws When enabling before `~/.agents/` is initialized or when `onesetup` is missing from `PATH`.
+ *
+ * @example
+ * ```ts
+ * // Check current auto-capture status without changing anything
+ * const { enabled, problems } = runAutoCapture();
+ * ```
  */
 export function runAutoCapture({
   enable,
@@ -59,6 +95,7 @@ export function runAutoCapture({
     if (enable) {
       plan.writeText(path.join(root, SCRIPT), readTemplate('auto-capture.mjs'), 'auto-capture.mjs');
       const current = plan.read(sessionScript);
+      // Only auto-upgrade the session hook if it is missing, forced, or still an unmodified Onesetup-shipped version.
       if (current === null || force || SHIPPED_SESSION_SCRIPTS.has(sha256(normalizeEol(current)))) {
         plan.writeText(sessionScript, readTemplate('session-memory-inject.mjs'), 'session-memory-inject.mjs');
       }
@@ -82,7 +119,7 @@ export function runAutoCapture({
       const { plan } = planScope('global', { home, platform, env, workspace, clientsArg: '', check: true, adopt: false, command: 'check' });
       if (plan.messages.some((m) => /hooks/i.test(m))) problems.push('Your agents do not have the current hooks yet. Run "onesetup sync --scope global".');
     } catch (err) {
-      problems.push(`Could not check whether your agents have the hook: ${err instanceof Error ? err.message : String(err)}`);
+      problems.push(`Could not check whether your agents have the hook: ${errorMessage(err)}`);
     }
   }
 

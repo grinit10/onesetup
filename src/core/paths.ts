@@ -1,3 +1,25 @@
+/**
+ * @module core/paths
+ *
+ * Figures out where Onesetup's shared `.agents` folders live and where each of the 12 supported
+ * AI clients stores its global and per-repo files on Windows, macOS, and Linux.
+ *
+ * How it fits into Onesetup:
+ * - Centralizes every file path in one place ({@link getClientPaths}) so adapters, session readers,
+ *   and `doctor` never hardcode OS-specific locations.
+ * - Honors each tool's environment variable overrides (`LOCALAPPDATA`, `APPDATA`, `XDG_CONFIG_HOME`,
+ *   `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`, `HERMES_HOME`, `OPENCLAW_*`).
+ *
+ * Safety rules & OS quirks:
+ * - {@link envDir} ignores environment variables that point into the real user's home folder when Onesetup
+ *   was given a different `home` path (for example in tests or another profile), so tests never touch real files.
+ * - {@link resolvePluginDir} keeps an existing `braid-agents` or `braid-workspace` Antigravity plugin folder
+ *   in place if `onesetup-*` does not exist yet, preventing duplicate agent entries after the rename from `braid`.
+ * - {@link resolveClaudeDesktopConfig} checks Windows Store (MSIX) folders under `%LOCALAPPDATA%\Claude-Data\claude_*`
+ *   (picking the most recently edited config) before falling back to classic `%APPDATA%\Claude\claude_desktop_config.json`.
+ * - {@link resolveHermesHome} checks both native Windows `%LOCALAPPDATA%\hermes` and `~/.hermes` (for WSL/dotfile users).
+ */
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,9 +28,19 @@ import { isObject } from './jsonc.js';
 import type { ClientPathsMap, PathResolveOptions } from '../types.js';
 
 /**
- * A per-user folder named by the environment, such as %APPDATA%, or undefined to use the default under `home`. When a
- * caller points Onesetup at another home (a test, or a tool working for another profile) but keeps this user's
- * environment, a folder of this user's own home would lead outside that home, so it is not used.
+ * Checks whether an environment-variable folder (such as `APPDATA` or `CODEX_HOME`) is safe to use for `home`.
+ * If the caller asked Onesetup to work against a different home folder (for example, a temporary test home),
+ * an env var pointing back into the real user's `os.homedir()` is ignored so real files are never touched.
+ *
+ * @example
+ * // Real os.homedir() is 'C:\\Users\\Alice', test home is 'C:\\Temp\\fake-home':
+ * envDir('C:\\Users\\Alice\\AppData\\Roaming', 'C:\\Temp\\fake-home', path.win32); // -> undefined
+ * envDir('C:\\Temp\\fake-home\\custom', 'C:\\Temp\\fake-home', path.win32); // -> 'C:\\Temp\\fake-home\\custom'
+ *
+ * @param value - Folder path read from an environment variable.
+ * @param home - Target home folder Onesetup is currently resolving for.
+ * @param p - Platform path helper (`path.win32` or `path.posix`).
+ * @returns `value` if safe to use, or `undefined` to fall back to the default path under `home`.
  */
 export function envDir(value: string | undefined, home: string, p: typeof path.posix = path): string | undefined {
   if (!value) return undefined;
@@ -20,7 +52,13 @@ export function envDir(value: string | undefined, home: string, p: typeof path.p
 }
 
 /**
- * Resolve Claude Desktop config file path across macOS, Linux, and Windows (MSIX + classic).
+ * Finds Claude Desktop's `claude_desktop_config.json` path on macOS, Linux, and Windows.
+ * On Windows, checks Microsoft Store (MSIX) folders under `%LOCALAPPDATA%\Claude-Data\claude_*` first
+ * (picking the newest `claude_desktop_config.json` if more than one exists) before falling back to
+ * `%APPDATA%\Claude\claude_desktop_config.json`.
+ *
+ * @param options - Optional `home`, `platform`, and `env` overrides.
+ * @returns Path where Claude Desktop's config file lives (or should be created).
  */
 export function resolveClaudeDesktopConfig({
   home = os.homedir(),
@@ -57,14 +95,30 @@ export function resolveClaudeDesktopConfig({
   return p.join(xdgConfig, 'Claude', 'claude_desktop_config.json');
 }
 
-/** Antigravity plugin folder. One created when the project was called braid stays in use, so agents are not listed twice. */
+/**
+ * Picks the Antigravity plugin folder (`onesetup-agents` or `onesetup-workspace`).
+ * If an older `braid-agents` / `braid-workspace` folder already has a `plugin.json` and the new
+ * `onesetup-*` folder does not exist yet, the old folder is kept so Antigravity does not show duplicates.
+ *
+ * @param plugins - Parent `plugins` folder.
+ * @param kind - `'agents'` for global plugins or `'workspace'` for repo plugins.
+ * @param p - Platform path helper.
+ * @returns Path to the active plugin folder.
+ */
 function resolvePluginDir(plugins: string, kind: 'agents' | 'workspace', p: typeof path.posix): string {
   const current = p.join(plugins, `onesetup-${kind}`);
   const old = p.join(plugins, `braid-${kind}`);
   return !fs.existsSync(current) && fs.existsSync(p.join(old, 'plugin.json')) ? old : current;
 }
 
-/** OpenCode reads either `opencode.json` or `opencode.jsonc`; use the one that is already there. */
+/**
+ * Picks OpenCode's config file (`opencode.json` or `opencode.jsonc`).
+ * Uses `opencode.jsonc` if it already exists without `opencode.json`; otherwise defaults to `opencode.json`.
+ *
+ * @param dir - Folder holding OpenCode's config.
+ * @param p - Platform path helper.
+ * @returns Path to `opencode.json` or `opencode.jsonc`.
+ */
 function resolveOpenCodeConfig(dir: string, p: typeof path.posix): string {
   const jsonc = p.join(dir, 'opencode.jsonc');
   const json = p.join(dir, 'opencode.json');
@@ -72,8 +126,12 @@ function resolveOpenCodeConfig(dir: string, p: typeof path.posix): string {
 }
 
 /**
- * Hermes Agent keeps everything in one home: `$HERMES_HOME`, else `%LOCALAPPDATA%\\hermes` for the native Windows
- * install, else `~/.hermes`. On Windows an existing `~/.hermes` that holds a config (from WSL-style setups) still counts.
+ * Finds Hermes Agent's home directory: `$HERMES_HOME` if set and safe, otherwise `%LOCALAPPDATA%\hermes` on
+ * native Windows (unless `~/.hermes/config.yaml` already exists without a native config), or `~/.hermes`
+ * on macOS and Linux.
+ *
+ * @param options - Optional `home`, `platform`, and `env` overrides.
+ * @returns Resolved Hermes home folder path.
  */
 export function resolveHermesHome({
   home = os.homedir(),
@@ -89,11 +147,29 @@ export function resolveHermesHome({
   return !fs.existsSync(p.join(native, 'config.yaml')) && fs.existsSync(p.join(dotHermes, 'config.yaml')) ? dotHermes : native;
 }
 
+/**
+ * Replaces a leading `~` or `~/` / `~\` in a path string with `home`.
+ *
+ * @example
+ * expandHome('~/my-workspace', '/home/alice', path.posix); // -> '/home/alice/my-workspace'
+ *
+ * @param value - Raw path string (for instance from an env var or OpenClaw config).
+ * @param home - Home directory to substitute for `~`.
+ * @param p - Platform path helper.
+ * @returns Expanded path string.
+ */
 function expandHome(value: string, home: string, p: typeof path.posix): string {
   return value === '~' ? home : /^~[\\/]/.test(value) ? p.join(home, value.slice(2)) : value;
 }
 
-/** OpenClaw's state folder and the workspace its agent works in, following its documented overrides. */
+/**
+ * Finds OpenClaw's state folder, config file (`openclaw.json`), and workspace folder.
+ * Checks `OPENCLAW_PROFILE`, `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW_WORKSPACE_DIR`,
+ * and `agents.defaults.workspace` inside `openclaw.json`.
+ *
+ * @param options - Optional `home`, `platform`, and `env` overrides.
+ * @returns Resolved `stateDir`, `config`, and `workspace` paths.
+ */
 export function resolveOpenClaw({
   home = os.homedir(),
   platform = process.platform,
@@ -107,6 +183,7 @@ export function resolveOpenClaw({
   let workspace = fromEnv(env.OPENCLAW_WORKSPACE_DIR) ?? '';
   if (!workspace) {
     try {
+      // OpenClaw allows JSON5 (comments, trailing commas) and `~` paths in `agents.defaults.workspace`.
       const parsed: unknown = JSON5.parse(fs.readFileSync(config, 'utf8'));
       const agents = isObject(parsed) ? parsed.agents : undefined;
       const defaults = isObject(agents) ? agents.defaults : undefined;
@@ -119,7 +196,43 @@ export function resolveOpenClaw({
   return { stateDir, config, workspace: p.resolve(workspace || p.join(stateDir, 'workspace')) };
 }
 
-/** Resolve canonical roots and every supported client's configuration paths. */
+/**
+ * Resolves home directories for Claude Code, Codex, Gemini CLI, and Copilot CLI, honoring safe
+ * overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`).
+ * Shared by both {@link getClientPaths} and session discovery in `core/sessions`.
+ *
+ * @param options - Optional `home`, `platform`, and `env` overrides.
+ * @returns Resolved home folders plus `claudeConfigDir` (which also relocates `.claude.json` when set).
+ */
+export function resolveAgentHomes({
+  home = os.homedir(),
+  platform = process.platform,
+  env = process.env,
+}: PathResolveOptions = {}) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const override = (value: string | undefined) => envDir(value && p.resolve(expandHome(value, home, p)), home, p);
+  const claudeConfigDir = override(env.CLAUDE_CONFIG_DIR);
+  return {
+    claudeHome: claudeConfigDir ?? p.join(home, '.claude'),
+    claudeConfigDir,
+    codexHome: override(env.CODEX_HOME) ?? p.join(home, '.codex'),
+    geminiHome: override(env.GEMINI_CLI_HOME) ?? home,
+    copilotHome: override(env.COPILOT_HOME) ?? p.join(home, '.copilot'),
+  };
+}
+
+/**
+ * Builds the complete map of shared `.agents` paths and every supported AI client's global and
+ * workspace paths for the current OS and environment.
+ *
+ * @example
+ * const paths = getClientPaths({ home: '/home/alice', platform: 'linux', workspace: '/src/my-app' });
+ * // paths.canonical.globalRoot -> '/home/alice/.agents'
+ * // paths['claude-code'].workspace.mcp -> '/src/my-app/.mcp.json'
+ *
+ * @param options - Optional `home`, `platform`, `env`, and `workspace` overrides.
+ * @returns Full {@link ClientPathsMap} for `canonical` and all 12 clients.
+ */
 export function getClientPaths({
   home = os.homedir(),
   platform = process.platform,
@@ -129,11 +242,7 @@ export function getClientPaths({
   const p = platform === 'win32' ? path.win32 : path.posix;
   const ws = p.resolve(workspace);
   const xdgConfig = envDir(env.XDG_CONFIG_HOME, home, p) ?? p.join(home, '.config');
-  const codexHome = envDir(env.CODEX_HOME && p.resolve(expandHome(env.CODEX_HOME, home, p)), home, p) ?? p.join(home, '.codex');
-  const claudeConfigDir = envDir(env.CLAUDE_CONFIG_DIR && p.resolve(expandHome(env.CLAUDE_CONFIG_DIR, home, p)), home, p);
-  const claudeHome = claudeConfigDir ?? p.join(home, '.claude');
-  const geminiHome = envDir(env.GEMINI_CLI_HOME && p.resolve(expandHome(env.GEMINI_CLI_HOME, home, p)), home, p) ?? home;
-  const copilotHome = envDir(env.COPILOT_HOME && p.resolve(expandHome(env.COPILOT_HOME, home, p)), home, p) ?? p.join(home, '.copilot');
+  const { claudeConfigDir, claudeHome, codexHome, geminiHome, copilotHome } = resolveAgentHomes({ home, platform, env });
   const hermesHome = resolveHermesHome({ home, platform, env });
   const openclaw = resolveOpenClaw({ home, platform, env });
   const devinDir =

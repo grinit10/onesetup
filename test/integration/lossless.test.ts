@@ -6,7 +6,7 @@ import test from 'node:test';
 import { ALL_ADAPTERS } from '../../src/adapters/index.js';
 import { runInit } from '../../src/commands/init.js';
 import { listBackupSummaries, runRestore } from '../../src/commands/restore.js';
-import { runSync } from '../../src/commands/sync.js';
+import { createScopePlan, runSync } from '../../src/commands/sync.js';
 import { importMcpEntry, mcpCore, renderMcpEntry } from '../../src/core/mcp.js';
 import type { ClientId, McpServerDef } from '../../src/types.js';
 import { createSandbox, snapshot } from '../helpers.js';
@@ -18,6 +18,22 @@ const DEFS: Record<string, McpServerDef> = {
 };
 // These clients cannot represent the difference, so an SSE entry reads back as plain HTTP.
 const SSE_READS_AS_HTTP: ClientId[] = ['cursor', 'windsurf', 'opencode'];
+
+test('restoring a snapshot preserves binary bytes and can itself be undone', (t) => {
+  const s = createSandbox(t);
+  const file = path.join(s.repo, 'fixture.bin');
+  const original = Buffer.from([0xff, 0xfe, 0, 0x80]);
+  fs.writeFileSync(file, original);
+  const plan = createScopePlan({ scope: 'workspace', command: 'test', canonicalRoot: path.join(s.repo, '.agents'), workspace: s.repo, platform: process.platform });
+  plan.replace(file, { kind: 'file', text: 'replacement' }, 'Replace fixture');
+  plan.apply();
+  const result = runRestore({ ...s.opts, scope: 'workspace', diff: true });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(fs.readFileSync(file), original);
+  assert.match(result.diff ?? '', /RESTORE/);
+  runRestore({ ...s.opts, scope: 'workspace', id: path.basename(result.backups[0] ?? '') });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'replacement');
+});
 
 for (const { id } of ALL_ADAPTERS) {
   test(`${id}: every MCP definition it supports reads back unchanged`, () => {

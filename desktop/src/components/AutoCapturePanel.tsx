@@ -1,17 +1,37 @@
+/**
+ * Settings card for Onesetup's automatic handoff-capture hook on the "Continue work" page.
+ *
+ * Lets the user toggle whether Claude Code and Codex automatically save a task-status note after
+ * every answer (stored globally so it works across projects), and offers a one-click "Replace it"
+ * recovery button if an existing user hook blocks installation (`--force`).
+ */
 import { useEffect, useState } from 'react';
 import type { AutoCaptureState } from '../types/ipc';
 import { Switch } from './ui';
 
+/** Props accepted by {@link AutoCapturePanel}. */
 interface AutoCapturePanelProps {
+  /** Active workspace path passed to the IPC calls so sync/status checks have workspace context. */
   workspace: string;
+  /** Callback to show a success or error toast banner. */
   notify: (kind: 'success' | 'error', message: string) => void;
+  /** Callback invoked after toggling so the parent page reloads handoff/setup status. */
   onChanged: () => Promise<void>;
 }
 
+/**
+ * Toggle card that reads and updates the global auto-capture hook state.
+ *
+ * @example
+ * ```tsx
+ * <AutoCapturePanel workspace={workspace} notify={notify} onChanged={refresh} />
+ * ```
+ */
 export function AutoCapturePanel({ workspace, notify, onChanged }: AutoCapturePanelProps) {
   const [state, setState] = useState<AutoCaptureState | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Load initial hook state whenever the selected workspace changes.
   useEffect(() => {
     void window.onesetupApi
       .getAutoCapture({ workspace })
@@ -19,6 +39,9 @@ export function AutoCapturePanel({ workspace, notify, onChanged }: AutoCapturePa
       .catch((err: unknown) => notify('error', err instanceof Error ? err.message : String(err)));
   }, [workspace, notify]);
 
+  /**
+   * Enables or disables the auto-capture hook, optionally overwriting a conflicting hook (`force`).
+   */
   const update = async (enable: boolean, force = false) => {
     setBusy(true);
     try {
@@ -46,6 +69,7 @@ export function AutoCapturePanel({ workspace, notify, onChanged }: AutoCapturePa
         </div>
         <Switch label="Always keep a note ready" checked={enabled} disabled={busy || state === null} onChange={(next) => void update(next)} />
       </div>
+      {/* Surface hook conflicts; if the backend suggests `--force`, offer a one-click replace button. */}
       {state?.problems.map((p) => (
         <div key={p} className="mt-2 flex flex-wrap items-center gap-2 text-xs text-warning">
           <span className="min-w-0 flex-1 break-words">{p}</span>

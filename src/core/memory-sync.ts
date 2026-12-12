@@ -1,8 +1,30 @@
+/**
+ * @module core/memory-sync
+ *
+ * Connects Onesetup's central memory files (`~/.agents/memory/`, `~/.agents/USER.md`, and per-repo
+ * `.agents/memory/local/MEMORY.md`) to every enabled AI agent's memory location during a sync.
+ *
+ * How it fits into Onesetup:
+ * - Finds all active agent memory stores for Hermes Agent (including named profiles), OpenClaw
+ *   (`MEMORY.md`, `USER.md`, and `memory/YYYY-MM-DD*.md` daily notes), Antigravity/Gemini CLI
+ *   (`## Gemini Added Memories` inside `GEMINI.md`), and Claude Code's per-repo memory folder.
+ * - Reads Hermes's `memory_char_limit` and `user_char_limit` from each profile's `config.yaml` so
+ *   Onesetup never overflows Hermes's character cap.
+ * - Hands the documents to {@link planMemory} to merge and schedule writes, and stores Gemini's projected
+ *   entries on `ctx.memory.gemini` so the Antigravity/Gemini CLI adapters can embed them when writing `GEMINI.md`.
+ * - Adds a `.gitignore` (`*\n`) to `.agents/memory/local/` so personal repo memories stay out of git.
+ *
+ * Safety rules:
+ * - If Antigravity and Gemini CLI point to the same `GEMINI.md` file on disk, only one Gemini store is
+ *   registered so the same section is not merged twice.
+ * - Onesetup only syncs `## Gemini Added Memories` when it already owns `GEMINI.md` (or `--adopt` is set),
+ *   so it never overwrites a hand-written `GEMINI.md`.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ClientId, ClientPathsMap, MemoryTargetId, SyncContext } from '../types.js';
-import { isGeneratedByOnesetup } from '../adapters/_helpers.js';
-import { isInitialized } from './canonical.js';
+import { isGeneratedByOnesetup, isInitialized } from './canonical.js';
 import { isSameLocation } from './fs-utils.js';
 import {
   claudeMemoryStore,
@@ -22,28 +44,51 @@ import type { Plan } from './plan.js';
 import { profilePath } from './profile.js';
 import { readYamlScalar } from './yaml.js';
 
-/** Where the memory sync keeps what it knows about each store between runs. */
+/**
+ * Returns the path where global memory sync history is stored (`~/.agents/.state/memory-sync.json`).
+ *
+ * @param globalRoot - Path to the canonical `~/.agents` folder.
+ * @returns Full path to `memory-sync.json`.
+ */
 export function memoryStatePath(globalRoot: string): string {
   return path.join(globalRoot, '.state', 'memory-sync.json');
 }
 
-/** A repository's own memory, beside the handoff note, and the record of its sync. Both stay out of git. */
+/**
+ * Returns the file paths used for personal per-repository memory (`<ws>/.agents/memory/local/`).
+ * Keeping both `MEMORY.md` and `.memory-sync.json` behind a local `.gitignore` ensures personal notes
+ * are never committed to the repository.
+ *
+ * @param workspaceRoot - Path to `<workspace>/.agents`.
+ * @returns Paths for `memory` (`MEMORY.md`), `state` (`.memory-sync.json`), and `ignore` (`.gitignore`).
+ */
 export function projectMemoryPaths(workspaceRoot: string): { memory: string; state: string; ignore: string } {
   const local = path.join(workspaceRoot, 'memory', 'local');
   return { memory: path.join(local, 'MEMORY.md'), state: path.join(local, '.memory-sync.json'), ignore: path.join(local, '.gitignore') };
 }
 
-/** Hermes's default limits, used when its config.yaml does not set them. */
+/** Default Hermes character caps used when `config.yaml` does not specify `memory_char_limit` or `user_char_limit`. */
 const HERMES_LIMITS = { memory: 2200, user: 1375 } as const;
 
+/** Location and display details for either the main Hermes installation or one named Hermes profile. */
 interface HermesHome {
+  /** Store ID used in sync state (`'hermes'` or `'hermes:<profile>'`). */
   id: string;
+  /** Friendly label shown in plan logs (`'Hermes'` or `'Hermes profile <name>'`). */
   label: string;
+  /** Root folder of this Hermes home or profile. */
   dir: string;
+  /** Path to `config.yaml` where character limits may be set. */
   config: string;
 }
 
-/** The default Hermes home and every profile in it. Each profile has memory of its own. */
+/**
+ * Finds the main Hermes directory plus any named profiles under `paths.hermes.global.profiles`.
+ * Only directories that already have a `memories/` folder are returned so unused profiles are skipped.
+ *
+ * @param paths - Resolved client paths map.
+ * @returns List of initialized {@link HermesHome} descriptors.
+ */
 function hermesHomes(paths: ClientPathsMap): HermesHome[] {
   const p = paths.hermes.global;
   const homes: HermesHome[] = [{ id: 'hermes', label: 'Hermes', dir: p.home, config: p.config }];
@@ -57,16 +102,44 @@ function hermesHomes(paths: ClientPathsMap): HermesHome[] {
   return homes.filter((h) => fs.existsSync(path.join(h.dir, 'memories')));
 }
 
+/**
+ * Reads `memory.memory_char_limit` or `memory.user_char_limit` from a Hermes `config.yaml`,
+ * falling back to {@link HERMES_LIMITS} if the setting is missing or invalid.
+ *
+ * @param plan - Active {@link Plan} used to read `home.config`.
+ * @param home - Hermes home or profile descriptor.
+ * @param key - `'memory'` for `MEMORY.md` limit or `'user'` for `USER.md` limit.
+ * @returns Positive character limit for that file.
+ */
 function hermesLimit(plan: Plan, home: HermesHome, key: 'memory' | 'user'): number {
   const value = readYamlScalar(plan.read(home.config), home.config, ['memory', key === 'memory' ? 'memory_char_limit' : 'user_char_limit']);
   return typeof value === 'number' && value > 0 ? value : HERMES_LIMITS[key];
 }
 
+/**
+ * Checks whether a memory target is enabled in `config.json` and at least one of its client adapters
+ * is running in the current sync.
+ *
+ * @param ctx - Active sync context.
+ * @param adapters - Client IDs enabled for this sync pass.
+ * @param target - Memory target ID (for example, `'gemini'` or `'hermes'`).
+ * @param clients - Client IDs that back `target` (for example, `['antigravity', 'gemini-cli']` for `'gemini'`).
+ * @returns `true` if `target` should be synced.
+ */
 function targetOn(ctx: SyncContext, adapters: readonly ClientId[], target: MemoryTargetId, clients: readonly ClientId[]): boolean {
   return ctx.canonical.config.memory.targets[target] && clients.some((c) => adapters.includes(c));
 }
 
-/** The Gemini section is only kept in step when Onesetup writes GEMINI.md, because only then can it put entries back. */
+/**
+ * Creates a read-only {@link MemoryStore} for the `## Gemini Added Memories` section inside a `GEMINI.md` file.
+ * It has no `write` callback because the Antigravity / Gemini CLI adapters write the full `GEMINI.md` file
+ * later using `ctx.memory.gemini`.
+ *
+ * @param ctx - Active sync context.
+ * @param file - Path to `GEMINI.md`.
+ * @param id - Store ID (`'gemini'` or `'gemini-cli'`).
+ * @returns Store descriptor, or `null` if `GEMINI.md` is not managed by Onesetup.
+ */
 function geminiStore(ctx: SyncContext, file: string, id: string): MemoryStore | null {
   const current = ctx.io.read(file);
   if (!ctx.canonical.rulesContent) return null;
@@ -84,8 +157,20 @@ function geminiStore(ctx: SyncContext, file: string, id: string): MemoryStore | 
 }
 
 /**
- * Plan the memory sync of the global scope: MEMORY.md, USER.md, and daily notes across the agents that keep their
- * own copies, and the memory of the repository the command runs in when it uses Onesetup.
+ * Plans memory synchronization for the global scope (`MEMORY.md`, `USER.md`, and OpenClaw daily notes),
+ * plus the current repository's personal Claude Code memory when running inside an initialized workspace.
+ *
+ * @example
+ * // During `onesetup sync` inside a repo with `.agents/`, this syncs:
+ * // 1. `~/.agents/memory/MEMORY.md` <-> Hermes, OpenClaw, Gemini/Antigravity
+ * // 2. `~/.agents/USER.md` <-> Hermes, OpenClaw
+ * // 3. `~/.agents/memory/daily/*.md` <-> OpenClaw `memory/*.md`
+ * // 4. `<repo>/.agents/memory/local/MEMORY.md` <-> `~/.claude/projects/<repo-slug>/memory/`
+ *
+ * @param ctx - Global {@link SyncContext} whose `io` plan collects changes and whose `memory.gemini` receives projected Gemini entries.
+ * @param adapters - Client IDs active in this global sync.
+ * @param workspace - Current working directory info; when `isHome` is `false`, per-repo Claude Code memory is checked too.
+ * @returns Warning notes (for example, if Hermes could not fit all entries within its character cap).
  */
 export function planGlobalMemory(ctx: SyncContext, adapters: readonly ClientId[], workspace: { root: string; isHome: boolean }): string[] {
   ctx.memory.gemini = null;
@@ -97,6 +182,7 @@ export function planGlobalMemory(ctx: SyncContext, adapters: readonly ClientId[]
   const openclaw = targetOn(ctx, adapters, 'openclaw', ['openclaw']) && fs.existsSync(oc.workspace);
   const antigravityRules = paths.antigravity.global.rules;
   const geminiRules = paths['gemini-cli'].global.rules;
+  // Antigravity and Gemini CLI both target `~/.gemini/GEMINI.md` by default unless `GEMINI_CLI_HOME` overrides it.
   const sameGeminiFile = isSameLocation(antigravityRules, geminiRules);
   const gemini = [
     targetOn(ctx, adapters, 'gemini', sameGeminiFile ? ['antigravity', 'gemini-cli'] : ['antigravity'])
@@ -143,17 +229,25 @@ export function planGlobalMemory(ctx: SyncContext, adapters: readonly ClientId[]
       }))
     : [];
 
+  // Only documents with at least one external agent store alongside the canonical copy need syncing.
   const docs = [memory, user, ...daily].filter((d) => d.stores.length > 1);
   const result = planMemory(plan, memoryStatePath(root), docs);
   const merged = result.merged.get('memory');
-  if (gemini[0]) ctx.memory.gemini = merged ? project(gemini[0], merged).kept : gemini[0].entries ?? [];
+  if (gemini[0]) ctx.memory.gemini = project(gemini[0], merged!).kept;
 
   const notes = [...result.notes];
   if (!workspace.isHome && targetOn(ctx, adapters, 'claude-code', ['claude-code'])) notes.push(...planProjectMemory(ctx, workspace.root));
   return notes;
 }
 
-/** Claude Code's automatic memory of a repository, kept in step with the repository's `.agents/memory/local/MEMORY.md`. */
+/**
+ * Syncs Claude Code's automatic per-repository memory folder with `<repo>/.agents/memory/local/MEMORY.md`.
+ * Does nothing if the repo has not been initialized with `.agents/` or has no Claude Code memory folder yet.
+ *
+ * @param ctx - Active sync context.
+ * @param repo - Absolute path of the repository root.
+ * @returns Notes produced by {@link planMemory}.
+ */
 function planProjectMemory(ctx: SyncContext, repo: string): string[] {
   const workspaceRoot = ctx.paths.canonical.workspaceRoot;
   if (!isInitialized(workspaceRoot)) return [];
@@ -170,7 +264,7 @@ function planProjectMemory(ctx: SyncContext, repo: string): string[] {
   ];
   const result = planMemory(ctx.io, state, [{ id: 'project', label: 'project memory', stores }]);
   // Personal notes about a repository are not for its git history.
-  if ((result.merged.get('project') ?? []).length > 0 && ctx.io.read(ignore) === null) {
+  if (result.merged.get('project')!.length > 0 && ctx.io.read(ignore) === null) {
     ctx.io.writeText(ignore, '*\n', '.agents/memory/local/.gitignore', { silent: true });
   }
   return result.notes;

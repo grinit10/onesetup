@@ -6,6 +6,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
+    "types": ["node"],
     "rootDir": "electron",
     "outDir": "dist-electron",
     "sourceMap": true

@@ -71,8 +71,11 @@ for (const platform of platforms) {
       assert.equal(servers['sync-probe']?.command, 'node', file);
       assert.deepEqual(servers['sync-probe']?.args, ['probe.mjs'], file);
     }
-    const yaml = parseYaml(s.read(`${hermes}/config.yaml`));
-    assert.equal(yaml.mcp_servers['sync-probe'].command, 'node');
+    const yaml = parseYaml(s.read(`${hermes}/config.yaml`)) as {
+      mcp_servers: Record<string, { command: string }>;
+      display: { compact: boolean };
+    };
+    assert.equal(yaml.mcp_servers['sync-probe']?.command, 'node');
     assert.equal(yaml.display.compact, true);
     const claw = s.readJson('.openclaw/openclaw.json') as { mcp: { servers: Record<string, { command: string }> } };
     assert.equal(claw.mcp.servers['sync-probe']?.command, 'node');

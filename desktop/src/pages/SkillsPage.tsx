@@ -1,3 +1,19 @@
+/**
+ * @fileoverview "Skills" page for the Onesetup desktop app.
+ *
+ * Displays reusable skill guides (`SKILL.md` files) for the active scope
+ * ("All projects" or the current project), lets the user search and read them,
+ * shows whether each relevant agent already has a link to each skill, and
+ * provides a "New skill" modal to create new skills.
+ *
+ * When viewing a project (`scope === 'workspace'`), global skills inherited
+ * from "All projects" are shown below via {@link InheritedList}.
+ *
+ * @example
+ * // A skill named "release-checklist" lives in a folder containing SKILL.md.
+ * // The left pane lists skills with a green check if all configured agents
+ * // have the skill linked, and the right pane renders the full SKILL.md text.
+ */
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleDashed, Plus, Search } from 'lucide-react';
 import { InheritedList, type Inherited } from '../components/InheritedList';
@@ -6,30 +22,57 @@ import { EmptyState, PageHeader, primaryButton } from '../components/ui';
 import type { ActiveScope, ClientId, SkillEntry } from '../types/ipc';
 import { AGENT_NAMES, globalReaders } from '../words';
 
+/** Props passed to {@link SkillsPage}. */
 interface SkillsPageProps {
+  /** Whether the user is viewing global ("All projects") or project-level skills. */
   scope: ActiveScope;
+  /** Skills defined in the active scope, including per-agent link status. */
   skills: SkillEntry[];
-  /** The agents this setup is for. Others never get a skill, so they say nothing about its state. */
+  /** The agents this setup targets; others never receive a skill, so their link state is ignored. */
   agents: ClientId[];
+  /** Global skills inherited when viewing a project, or `null` in global scope. */
   inherited: Inherited<SkillEntry[]> | null;
+  /** Shows a toast banner in the desktop app if reading a `SKILL.md` file fails. */
   notify: (kind: 'success' | 'error', message: string) => void;
-  /** Resolves to false when it failed. */
+  /** Creates a new skill folder + `SKILL.md` and syncs agents; resolves to false when it failed. */
   onCreateSkill: (args: { name: string; description: string; body: string }) => Promise<boolean>;
 }
 
+/**
+ * Renders the "Skills" browser, `SKILL.md` viewer, inherited skills list, and
+ * "New skill" creation modal.
+ *
+ * @param props - Component props; see {@link SkillsPageProps}.
+ * @returns The skills page view.
+ */
 export function SkillsPage({ scope, skills, agents, inherited, notify, onCreateSkill }: SkillsPageProps) {
+  /** Search box filter matched against skill names and descriptions. */
   const [query, setQuery] = useState('');
+  /** Name of the currently selected skill (defaults to the first skill when null). */
   const [selectedName, setSelectedName] = useState<string | null>(null);
-  // Looked up every time, so its link status is the current one.
+  // Look up the selected skill from the current `skills` prop on every render so
+  // its per-agent link badges immediately reflect changes after a sync.
   const selected = skills.find((s) => s.name === selectedName) ?? skills[0] ?? null;
   const skillMdPath = selected?.skillMdPath;
+  /** Full text of the selected skill's `SKILL.md` loaded asynchronously from disk. */
   const [content, setContent] = useState('');
+  /** Controls visibility of the "New skill" modal dialog. */
   const [modalOpen, setModalOpen] = useState(false);
 
+  /** Lowercase kebab-case name input in the "New skill" modal. */
   const [newName, setNewName] = useState('');
+  /** Trigger description telling agents when to open this skill. */
   const [newDesc, setNewDesc] = useState('');
+  /** Markdown instructions body for the new skill. */
   const [newBody, setNewBody] = useState('## Steps\n\n1. Inspect files first.\n2. Run verification checks.');
 
+  /**
+   * Returns only the link-status entries for agents targeted by this setup,
+   * so unconfigured agents do not make a skill look "missing".
+   *
+   * @param s - Skill entry to inspect.
+   * @returns Filtered array of `{ clientId, linked }` entries.
+   */
   const linksOf = (s: SkillEntry) => s.clientLinks.filter((l) => agents.includes(l.clientId));
   const filtered = skills.filter(
     (s) =>
@@ -40,6 +83,7 @@ export function SkillsPage({ scope, skills, agents, inherited, notify, onCreateS
   useEffect(() => {
     setContent('');
     if (!skillMdPath) return;
+    // Guard against an older read finishing after the user selects another skill.
     let stale = false;
     window.onesetupApi
       .readSkill({ skillMdPath })
@@ -54,6 +98,11 @@ export function SkillsPage({ scope, skills, agents, inherited, notify, onCreateS
     };
   }, [skillMdPath, notify]);
 
+  /**
+   * Submits the "New skill" modal form and clears/closes the dialog on success.
+   *
+   * @param e - Form submit event.
+   */
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!(await onCreateSkill({ name: newName, description: newDesc, body: newBody }))) return;

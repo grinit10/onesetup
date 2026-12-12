@@ -1,3 +1,17 @@
+/**
+ * @fileoverview "Hooks & Subagents" page for the Onesetup desktop app.
+ *
+ * Manages two related automation features for the active scope (global or project):
+ * 1. **Hooks** — small scripts that run automatically at lifecycle moments (for
+ *    example, blocking `git push --force` before a shell command runs). Users can
+ *    turn individual hooks on or off.
+ * 2. **Subagents** — specialized helper personas (such as `security-auditor`)
+ *    with their own instructions and optional read-only restriction. Users can
+ *    create, edit, or delete subagents and sync them to supported agents.
+ *
+ * When viewing a project (`scope === 'workspace'`), any global hooks or subagents
+ * inherited from "All projects" are shown below each section via {@link InheritedList}.
+ */
 import { useEffect, useState } from 'react';
 import { Bot, Plus, Trash2 } from 'lucide-react';
 import { InheritedList, type Inherited } from '../components/InheritedList';
@@ -5,24 +19,32 @@ import { EmptyState, PageHeader, primaryButton, secondaryButton, Switch } from '
 import type { ActiveScope, HookManifestEntry, SubagentItem } from '../types/ipc';
 import { globalReaders } from '../words';
 
+/** Props passed to {@link HooksAgentsPage}. */
 interface HooksAgentsPageProps {
+  /** Whether the user is editing global ("All projects") or project-level hooks/subagents. */
   scope: ActiveScope;
+  /** Hooks configured in the active scope. */
   hooks: HookManifestEntry[];
+  /** Subagents configured in the active scope. */
   subagents: SubagentItem[];
+  /** Global hooks and subagents inherited when viewing a project, or `null` in global scope. */
   inherited: Inherited<{ hooks: HookManifestEntry[]; subagents: SubagentItem[] }> | null;
-  /** Actions resolve to false when they failed. */
+  /** Enables or disables a hook by ID and syncs agents; resolves to false when it failed. */
   onToggleHook: (id: string, enabled: boolean) => Promise<boolean>;
+  /** Saves a new or updated subagent and syncs agents; resolves to false when it failed. */
   onSaveSubagent: (args: { name: string; description: string; readonly: boolean; body: string }) => Promise<boolean>;
+  /** Deletes a subagent by name (after keeping a backup); resolves to false when it failed. */
   onDeleteSubagent: (name: string) => Promise<boolean>;
 }
 
-/** The hooks that come with Onesetup, by the name of their script. */
+/** Friendly titles and plain-English descriptions for built-in Onesetup hook scripts, keyed by filename. */
 const KNOWN_HOOKS: Record<string, { title: string; what: string }> = {
   'guard-dangerous-git.mjs': { title: 'Git safety check', what: 'Stops an agent before it runs a git command that can destroy work, such as a forced push.' },
   'session-memory-inject.mjs': { title: 'Remember the last task', what: 'Gives an agent the handoff note when it starts, so it knows where the work stands.' },
   'auto-capture.mjs': { title: 'Always keep a note ready', what: 'Saves where the task stands.' },
 };
 
+/** Maps internal hook lifecycle event names to plain-English phrases describing when they run. */
 const EVENTS: Record<string, string> = {
   PreToolUse: 'before an agent uses a tool',
   PostToolUse: 'after an agent used a tool',
@@ -32,12 +54,38 @@ const EVENTS: Record<string, string> = {
   UserPromptSubmit: 'when you send a message',
 };
 
+/**
+ * Turns a raw {@link HookManifestEntry} into a user-friendly title and
+ * explanation sentence for display in the UI.
+ *
+ * @param h - The hook entry from the hooks manifest.
+ * @returns A plain-English `{ title, what }` pair.
+ *
+ * @example
+ * explainHook({
+ *   id: 'guard-dangerous-git',
+ *   event: 'PreToolUse',
+ *   toolCategory: 'shell',
+ *   script: 'hooks/guard-dangerous-git.mjs',
+ * });
+ * // => {
+ * //   title: 'Git safety check',
+ * //   what: 'Stops an agent before it runs a git command that can destroy work, such as a forced push. Runs before an agent runs a command.'
+ * // }
+ */
 function explainHook(h: HookManifestEntry): { title: string; what: string } {
+  // Split on both `/` and `\` so built-in script names match on Windows and macOS/Linux alike.
   const known = KNOWN_HOOKS[h.script.split(/[\\/]/).pop() ?? ''];
   const when = h.event === 'PreToolUse' && h.toolCategory === 'shell' ? 'before an agent runs a command' : (EVENTS[h.event] ?? `on ${h.event}`);
   return { title: known?.title ?? h.id, what: `${known ? `${known.what} ` : ''}Runs ${when}.` };
 }
 
+/**
+ * Renders the "Hooks" and "Subagents" management sections.
+ *
+ * @param props - Component props; see {@link HooksAgentsPageProps}.
+ * @returns The hooks and subagents page view.
+ */
 export function HooksAgentsPage({
   scope,
   hooks,
@@ -47,13 +95,19 @@ export function HooksAgentsPage({
   onSaveSubagent,
   onDeleteSubagent,
 }: HooksAgentsPageProps) {
-  /** Null while the form holds a new subagent. */
+  /** Selected subagent name, or `null` while the form holds an unsaved new subagent. */
   const [selectedName, setSelectedName] = useState<string | null>(subagents[0]?.name ?? null);
+  /** Subagent name input in the right-hand editor form. */
   const [name, setName] = useState('');
+  /** Short "What is it good at?" description used by parent agents to decide when to delegate. */
   const [description, setDescription] = useState('');
+  /** When true, the subagent is configured as read-only (cannot edit files). */
   const [readonly, setReadonly] = useState(true);
+  /** Markdown instructions body for the subagent. */
   const [body, setBody] = useState('');
 
+  // Keep form fields synced to the selected subagent whenever the selection or list changes.
+  // Skip when `selectedName === null` so clicking "New subagent" does not get overwritten.
   useEffect(() => {
     if (selectedName === null) return;
     const found = subagents.find((s) => s.name === selectedName) || subagents[0];
@@ -66,6 +120,7 @@ export function HooksAgentsPage({
     }
   }, [subagents, selectedName]);
 
+  /** Resets the form with starter text to author a brand-new subagent. */
   const startNew = () => {
     setSelectedName(null);
     setName('');
@@ -74,11 +129,17 @@ export function HooksAgentsPage({
     setBody('When invoked:\n1. Inspect relevant files.\n2. Return concise findings.');
   };
 
+  /**
+   * Validates and saves the subagent form, then selects the saved subagent
+   * (computing its slugified name if it was newly created).
+   *
+   * @param e - Form submit event.
+   */
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     if (!(await onSaveSubagent({ name, description, readonly, body }))) return;
-    // A new subagent is saved under a simplified name.
+    // A new subagent is saved under a simplified lowercase kebab-case filename.
     const known = subagents.some((s) => s.name === name.trim());
     setSelectedName(known ? name.trim() : name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, ''));
   };

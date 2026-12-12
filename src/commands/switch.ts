@@ -1,4 +1,28 @@
-import { spawn, spawnSync } from 'node:child_process';
+/**
+ * `onesetup switch <client>` — hands your current work off from one AI coding agent to another in
+ * three steps:
+ * 1. **Handoff**: captures the latest (or `--session <id>`) transcript from another agent into
+ *    `<repo>/.agents/memory/local/HANDOFF.md` (or keeps your existing hand-written note if newer).
+ * 2. **Setup**: syncs global and workspace Onesetup configuration for the target client (unless
+ *    `sync: false`).
+ * 3. **Launch**: opens the target client CLI (here, in a new terminal window, or printed as a
+ *    command) or its desktop app (`--app`), pointing it at `HANDOFF.md`.
+ *
+ * Safety rules and OS quirks:
+ * - Passes only a fixed, constant prompt sentence on the command line (`PROMPT` or `promptFor`) so
+ *   untrusted text from a session transcript never becomes a shell argument.
+ * - Desktop app detection checks Windows Registry URL schemes (`HKCU`/`HKLM\Software\Classes`),
+ *   macOS `/Applications` & `~/Applications`, and Linux `xdg-mime`.
+ * - If the caller passes `reviewed` (note + expected setup diff from a UI preview), `runSwitch`
+ *   verifies that the live setup diff still matches before writing anything.
+ *
+ * @example
+ * ```ts
+ * // Preview switching from the latest Claude Code session to Codex without modifying files
+ * const preview = runSwitch({ to: 'codex', dryRun: true, diff: true });
+ * ```
+ */
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,10 +30,10 @@ import { ADAPTER_MAP, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from 
 import { getConfigPath, isInitialized, loadCanonicalRoot } from '../core/canonical.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { displayCommand, findExecutable, openTerminal, runHere, type AgentCommand } from '../core/exec.js';
-import { isSameLocation } from '../core/fs-utils.js';
+import { errorMessage, isSameLocation } from '../core/fs-utils.js';
 import { getClientPaths } from '../core/paths.js';
-import { SESSION_CLIENTS } from '../core/sessions.js';
-import type { ActiveScope, ClientCapabilities, ClientId, PathResolveOptions, SetupReport, SwitchOptions, SwitchResult, SwitchTarget } from '../types.js';
+import { SESSION_CLIENTS, type SessionClient } from '../core/sessions.js';
+import type { ActiveScope, ClientId, PathResolveOptions, SetupReport, SwitchOptions, SwitchResult, SwitchTarget } from '../types.js';
 import { nameClients, resolveRepoRoot, runHandoff, SESSION_LABELS } from './handoff.js';
 import { runSync } from './sync.js';
 
@@ -17,10 +41,13 @@ import { runSync } from './sync.js';
 const PROMPT =
   'Continue the work described in .agents/memory/local/HANDOFF.md. Read that file first, then check git status before you change anything.';
 
+/** How to launch one AI client's CLI or desktop app from `onesetup switch`. */
 interface Launcher {
+  /** Executable name searched on `PATH` (for example `'claude'`, `'codex'`, `'agy'`). */
   command: string;
   /** Arguments for a session that starts with a prompt, or null when the client has no documented way to do that. */
   withPrompt: ((prompt: string) => string[]) | null;
+  /** Fixed arguments used when `withPrompt` is `null` (for example `['.']` for Cursor). */
   args?: string[];
   /** The agent does not work in the repository's folder, so what to ask it names the note by its full path. */
   elsewhere?: boolean;
@@ -28,7 +55,9 @@ interface Launcher {
   app?: DesktopApp;
 }
 
+/** Metadata needed to detect and launch a client's GUI desktop application. */
 export interface DesktopApp {
+  /** Display name shown in terminal output and warnings (for example `'Claude'`). */
   label: string;
   /** Link scheme the app registers, such as `claude` for claude://. */
   scheme: string;
@@ -52,29 +81,45 @@ const LAUNCHERS: Partial<Record<ClientId, Launcher>> = {
   openclaw: { command: 'openclaw', withPrompt: null, args: ['tui'], elsewhere: true },
 };
 
-/** Whether a desktop app is installed: its link scheme is registered, or the app is where macOS keeps apps. */
+/**
+ * Check whether a desktop app is installed on this OS:
+ * - Windows: checks `HKCU` / `HKLM\Software\Classes\<scheme>` for a `URL Protocol` value.
+ * - macOS: checks `/Applications/<macName>.app` and `~/Applications/<macName>.app`.
+ * - Linux: queries `xdg-mime query default x-scheme-handler/<scheme>`.
+ *
+ * @param app - Desktop app descriptor from `LAUNCHERS`.
+ * @param options - Optional `home` and `platform` overrides.
+ * @returns `true` if the desktop app appears to be installed.
+ */
 export function hasDesktopApp(app: DesktopApp, { home = os.homedir(), platform = process.platform }: PathResolveOptions = {}): boolean {
   if (platform === 'win32') {
     const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
     return ['HKCU\\Software\\Classes', 'HKLM\\Software\\Classes'].some(
-      (base) => spawnSync(reg, ['query', `${base}\\${app.scheme}`, '/v', 'URL Protocol'], { stdio: 'ignore', windowsHide: true }).status === 0
+      (base) => childProcess.spawnSync(reg, ['query', `${base}\\${app.scheme}`, '/v', 'URL Protocol'], { stdio: 'ignore', windowsHide: true }).status === 0
     );
   }
   if (platform === 'darwin') return ['/Applications', path.join(home, 'Applications')].some((dir) => fs.existsSync(path.join(dir, `${app.macName}.app`)));
   const xdg = findExecutable('xdg-mime');
-  return xdg !== null && spawnSync(xdg, ['query', 'default', `x-scheme-handler/${app.scheme}`], { encoding: 'utf8' }).stdout.trim() !== '';
+  return xdg !== null && childProcess.spawnSync(xdg, ['query', 'default', `x-scheme-handler/${app.scheme}`], { encoding: 'utf8' }).stdout.trim() !== '';
 }
 
-/** Open a desktop app without waiting for it. Only the fixed link scheme is passed, never text from a session. */
+/**
+ * Open a desktop app without waiting for it.
+ * Only the fixed link scheme (such as `claude://`) is passed, never text from a session.
+ *
+ * @param app - Desktop app descriptor.
+ * @param platform - Target OS platform (defaults to `process.platform`).
+ */
 export function openDesktopApp(app: DesktopApp, platform: NodeJS.Platform = process.platform): void {
   const url = `${app.scheme}://`;
   const [file, args, verbatim]: [string, string[], boolean] =
     platform === 'win32'
+      // `start "" "scheme://"` needs an empty title "" so cmd.exe does not treat the quoted URL as the window title.
       ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), [`/d /s /c "start "" "${url}""`], true]
       : platform === 'darwin'
         ? ['/usr/bin/open', ['-a', app.macName], false]
         : [findExecutable('xdg-open') ?? 'xdg-open', [url], false];
-  const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: verbatim });
+  const child = childProcess.spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: verbatim });
   child.on('error', () => undefined);
   child.unref();
 }
@@ -84,29 +129,43 @@ function promptFor(repoRoot: string): string {
   return `Continue the work in ${repoRoot}, described in ${path.join(repoRoot, '.agents', 'memory', 'local', 'HANDOFF.md')}. Read that file first, then check git status in that folder before you change anything.`;
 }
 
-const NO_CAPABILITIES: ClientCapabilities = { rules: false, skills: false, mcp: false, hooks: false, subagents: false, global: false, workspace: false };
-
+/** Short names users can pass to `onesetup switch <to>` (for example `claude` -> `claude-code`). */
 const ALIASES: Record<string, ClientId> = { claude: 'claude-code', gemini: 'gemini-cli', agy: 'antigravity', claw: 'openclaw' };
 
+/**
+ * List every client supported by `onesetup switch`, along with whether its CLI executable and
+ * desktop app are installed and whether it accepts an initial prompt or has readable sessions.
+ *
+ * @param options - Optional `home`, `env`, and `platform` overrides.
+ * @returns Target metadata for all switchable clients.
+ */
 export function listSwitchTargets({ home = os.homedir(), env = process.env, platform = process.platform }: PathResolveOptions = {}): SwitchTarget[] {
-  return (Object.entries(LAUNCHERS) as Array<[ClientId, Launcher]>).map(([id, l]) => ({
-    id,
-    label: ADAPTER_MAP.get(id)?.label ?? id,
-    available: findExecutable(l.command, env, home) !== null,
-    takesPrompt: l.withPrompt !== null,
-    readable: SESSION_CLIENTS.some((c) => c === id),
-    capabilities: ADAPTER_MAP.get(id)?.capabilities ?? NO_CAPABILITIES,
-    app: l.app && hasDesktopApp(l.app, { home, platform }) ? l.app.label : null,
-  }));
+  return (Object.entries(LAUNCHERS) as Array<[ClientId, Launcher]>).map(([id, l]) => {
+    const adapter = ADAPTER_MAP.get(id)!;
+    return {
+      id,
+      label: adapter.label,
+      available: findExecutable(l.command, env, home) !== null,
+      takesPrompt: l.withPrompt !== null,
+      readable: SESSION_CLIENTS.some((c) => c === id),
+      capabilities: adapter.capabilities,
+      app: l.app && hasDesktopApp(l.app, { home, platform }) ? l.app.label : null,
+    };
+  });
 }
 
+/** Options for syncing a single client across global and workspace scopes during `switch`. */
 interface SetupOptions extends Required<PathResolveOptions> {
   id: ClientId;
   dryRun: boolean;
   diff: boolean;
 }
 
-/** Bring one client up to date in both scopes. A problem is reported instead of thrown: it must not hold up the work. */
+/**
+ * Bring one client up to date in both scopes. A problem is reported instead of thrown so it does not hold up the work.
+ *
+ * @returns Per-scope `SetupReport` list, accumulated warnings, and combined diff text.
+ */
 function syncSetup({ id, dryRun, diff, ...paths }: SetupOptions): { setup: SetupReport[]; warnings: string[]; diff: string } {
   const { canonical } = getClientPaths(paths);
   const detectedClients = detectInstalledClients(paths);
@@ -127,12 +186,13 @@ function syncSetup({ id, dryRun, diff, ...paths }: SetupOptions): { setup: Setup
       const status = changes.length > 0 ? (dryRun ? 'pending' : 'applied') : conflicts.length > 0 ? 'conflict' : 'matched';
       return { scope, status, changes, conflicts };
     } catch (err) {
-      return without('failed', err instanceof Error ? err.message : String(err));
+      return without('failed', errorMessage(err));
     }
   });
   return { setup, warnings, diff: diffs.join('\n') };
 }
 
+/** Format a single scope's `SetupReport` into a readable one-line status summary. */
 function describeSetup({ scope, status, changes, conflicts, reason }: SetupReport): string {
   const kept = conflicts.length > 0 ? `, and ${conflicts.length} conflict(s) left untouched` : '';
   const text = {
@@ -146,7 +206,19 @@ function describeSetup({ scope, status, changes, conflicts, reason }: SetupRepor
   return `${scope === 'global' ? 'Global' : 'Repository'} setup: ${text}`;
 }
 
-/** Capture the current session, bring the next client's configuration up to date, and continue there. */
+/**
+ * Capture the current session (or reuse the active handoff note), bring the target client's
+ * configuration up to date, and launch the next client.
+ *
+ * @param options - Target client (`to`), optional source filter (`from`, `session`), `sync`/`open`/`app`/`dryRun`/`diff` flags, and optional `reviewed` preview check.
+ * @returns Full switch summary including handoff path/content, per-scope setup results, launch status, next-step text, and exit code.
+ * @throws When `to` is unknown, `--app` is passed for a client without a desktop app, the command is run outside a repository (at home), `reviewed.diff` changed since preview, or no handoff/session is available.
+ *
+ * @example
+ * ```ts
+ * const res = runSwitch({ to: 'claude', from: 'codex', open: 'no' });
+ * ```
+ */
 export function runSwitch({
   to,
   from = 'auto',
@@ -196,18 +268,17 @@ export function runSwitch({
     workspace: repoRoot,
     quiet: true,
   });
-  const content = handoff.content ?? '';
+  const content = handoff.content!;
   if (!content) throw new Error(`Nothing to hand over: ${repoRoot} has no handoff note and no session from another agent that Onesetup can read (${nameClients(SESSION_CLIENTS)}).`);
   const { session } = handoff;
   const outcome = reviewed ? 'reviewed' : handoff.outcome === 'captured' ? 'captured' : 'kept';
-  const handoffPath = handoff.handoffPath ?? '';
+  const handoffPath = handoff.handoffPath!;
   // Two sections of output need to be told apart from the note itself.
   if (dryRun) log(`--- The note ---\n\n${content.trim()}\n\n--- What would happen ---\n`);
   if (outcome === 'reviewed') log(`Handoff: the note you reviewed is in ${handoffPath}`);
   else if (outcome === 'kept') log(`Handoff: using the note already in ${handoffPath}`);
   else if (session) {
-    const source = SESSION_CLIENTS.find((c) => c === session.client);
-    log(`Handoff: ${dryRun ? 'would capture' : 'captured'} ${source ? SESSION_LABELS[source] : session.client} session ${session.id}, last active ${session.updatedAt}`);
+    log(`Handoff: ${dryRun ? 'would capture' : 'captured'} ${SESSION_LABELS[session.client as SessionClient]} session ${session.id}, last active ${session.updatedAt}`);
     if (!sessionId) log('         Not the right one? Run "onesetup handoff sessions", then switch with --session <id>.');
   }
 

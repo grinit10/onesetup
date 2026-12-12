@@ -1,21 +1,44 @@
+/**
+ * Reusable read-only summary card shown on workspace-scoped pages (MCP servers, Skills, Hooks &
+ * Subagents) to remind users which items from their global "All projects" setup are already active
+ * in the current repository.
+ */
 import { secondaryButton } from './ui';
 
 /** What a page for one project shows about the setup for all projects. */
 export interface Inherited<T> {
+  /** Global items inherited by the active workspace. */
   items: T;
+  /** Navigates to the `'global'` ("All projects") scope so the user can edit them. */
   onOpenGlobal: () => void;
 }
 
+/** Props accepted by {@link InheritedList}. */
 interface InheritedListProps {
   /** For example "skills". */
   kind: string;
+  /** Inherited items to display, with optional `"Off"` or `"Also in this project"` badges. */
   items: Array<{ name: string; detail: string; disabled?: boolean; alsoHere?: boolean }>;
   /** The agents that read this kind of thing from the setup for all projects. */
   agents: string;
+  /** Callback that switches the app to the global scope for editing. */
   onOpenGlobal: () => void;
 }
 
-/** The items from the setup for all projects, which agents use in this project too. They can only be changed there. */
+/**
+ * The items from the setup for all projects, which agents use in this project too. They can only be changed there.
+ * Renders nothing when `items` is empty.
+ *
+ * @example
+ * ```tsx
+ * <InheritedList
+ *   kind="skills"
+ *   items={[{ name: 'code-review', detail: 'Checklist before PRs' }]}
+ *   agents="Antigravity, Claude Code, and Codex"
+ *   onOpenGlobal={() => selectScope('global')}
+ * />
+ * ```
+ */
 export function InheritedList({ kind, items, agents, onOpenGlobal }: InheritedListProps) {
   if (items.length === 0) return null;
   return (

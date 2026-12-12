@@ -1,3 +1,28 @@
+/**
+ * `onesetup sync` — the core synchronization engine command that reads canonical files from
+ * `~/.agents/` (global) and `<repo>/.agents/` (workspace), plans every change needed across all
+ * selected AI client adapters, and applies them safely with backups.
+ *
+ * How it works:
+ * 1. `selectScopes` decides whether global, workspace, or both scopes are initialized and valid.
+ * 2. `planScope` loads canonical rules, MCP servers, hooks, skills, subagents, and (for global)
+ *    bi-directional memory/profile files, then runs every selected adapter into a `Plan` without
+ *    touching disk.
+ * 3. `runSync` either prints drift (`check: true`), previews changes (`dryRun: true`), or applies
+ *    the plans atomically via `applyPlans` after backing up overwritten files in `.agents/.backups/`.
+ *
+ * Safety rules and OS quirks:
+ * - Workspace plans enforce a strict write boundary (`boundary: workspace`) so an untrusted
+ *   repository cannot write files outside itself, and `assertLinksAreLinks` verifies symlink safety.
+ * - Global new files use mode `0o600` (owner-only) because global configs frequently hold tokens.
+ * - Windows uses directory junctions (`linkType: 'junction'`) so skill links work without admin rights.
+ *
+ * @example
+ * ```ts
+ * // Check for drift without modifying any files (returns exitCode: 1 if out of sync)
+ * const res = runSync({ scope: 'all', check: true, diff: true });
+ * ```
+ */
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
@@ -5,7 +30,7 @@ import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { isSameLocation, normalizeEol, sha256 } from '../core/fs-utils.js';
 import { planGlobalMemory } from '../core/memory-sync.js';
-import { composeInstructions, meaningfulText, profilePath } from '../core/profile.js';
+import { composeGlobalInstructions, meaningfulText, profilePath } from '../core/profile.js';
 import { readTemplate, SHIPPED_SESSION_SCRIPTS } from '../templates/index.js';
 import { assertLinksAreLinks } from '../core/git.js';
 import { getClientPaths } from '../core/paths.js';
@@ -13,15 +38,29 @@ import { applyPlans, Plan } from '../core/plan.js';
 import { EMPTY_CLIENT_STATE, getStatePath, loadManagedState, ownedBy, renderState } from '../core/state.js';
 import type { ActiveScope, ClientId, PathResolveOptions, SyncContext, SyncOptions, SyncResult } from '../types.js';
 
+/** Planned sync result for a single scope (`'global'` or `'workspace'`) before disk writes happen. */
 export interface ScopePlan {
+  /** Which scope this plan covers. */
   scope: ActiveScope;
+  /** Batched filesystem operations (writes, replacements, deletes, backups). */
   plan: Plan;
+  /** IDs of the client adapters included in this plan. */
   adapters: ClientId[];
+  /** Human-managed client files left untouched unless `--adopt` is passed. */
   conflicts: string[];
+  /** Non-fatal warnings emitted by adapters or memory sync. */
   warnings: string[];
+  /** Informational notes (not counted as drift by `--check`). */
   notes: string[];
 }
 
+/**
+ * Create a `Plan` configured with the right safety boundary, file permissions, and link type for
+ * either global or workspace operations.
+ *
+ * @param args - Scope, command label recorded in backup manifests, canonical `.agents/` root, workspace path, and OS platform.
+ * @returns An empty `Plan` ready for adapters or commands to queue changes into.
+ */
 export function createScopePlan(args: {
   scope: ActiveScope;
   command: string;
@@ -42,7 +81,13 @@ export function createScopePlan(args: {
   });
 }
 
-/** Work out everything one scope needs, without writing anything. */
+/**
+ * Work out everything one scope needs, without writing anything to disk.
+ *
+ * @param scope - `'global'` or `'workspace'`.
+ * @param options - Path overrides, optional `--clients` filter, `check`/`adopt` flags, and command name for backup metadata.
+ * @returns Planned filesystem operations, selected adapter IDs, conflicts, warnings, and notes.
+ */
 export function planScope(
   scope: ActiveScope,
   options: Required<PathResolveOptions> & { clientsArg: string; check: boolean; adopt: boolean; command: string }
@@ -78,7 +123,7 @@ export function planScope(
     io: plan,
     owned: (client) => ownedBy(prevState, client),
     record: (client, patch) => {
-      nextClients[client] = { ...(nextClients[client] ?? EMPTY_CLIENT_STATE), ...patch };
+      nextClients[client] = { ...nextClients[client]!, ...patch };
     },
     conflicts: [],
     warnings: [],
@@ -89,8 +134,8 @@ export function planScope(
     // Memory first: what agents learned can be part of the instructions every adapter writes.
     ctx.notes.push(...planGlobalMemory(ctx, adapters.map((a) => a.id), { root: workspace, isHome: isSameLocation(workspace, home) }));
     canonical.profile.user = meaningfulText(plan.read(profilePath(canonicalRoot, 'user')));
-    canonical.rulesContent = composeInstructions(canonical.agentsMdContent, canonical.config.profile.instructions, (part) =>
-      part === 'memory' ? (plan.read(path.join(canonicalRoot, 'memory', 'MEMORY.md')) ?? '') : (canonical.profile[part] ?? '')
+    canonical.rulesContent = composeGlobalInstructions(canonicalRoot, canonical.agentsMdContent, canonical.config.profile.instructions, (file) =>
+      plan.read(file)
     );
   }
   upgradeSessionHook(plan, canonicalRoot);
@@ -120,7 +165,12 @@ function upgradeSessionHook(plan: Plan, canonicalRoot: string): void {
   plan.writeText(script, readTemplate('session-memory-inject.mjs'), 'session hook session-memory-inject.mjs');
 }
 
-/** Resolve which scopes exist. Syncing from the home directory must not treat it as a repository. */
+/**
+ * Determine which scopes (`'global'`, `'workspace'`, or both) exist and should be synced.
+ * Syncing from the home directory must not treat `~` as a workspace repository.
+ *
+ * @throws When `'workspace'` is requested inside the home directory, or a requested `.agents/` root is not initialized.
+ */
 function selectScopes(scope: SyncOptions['scope'], globalRoot: string, workspaceRoot: string): ActiveScope[] {
   const isHome = path.resolve(globalRoot) === path.resolve(workspaceRoot) || isSameLocation(globalRoot, workspaceRoot);
   if (scope === 'workspace' && isHome) {
@@ -139,6 +189,19 @@ function selectScopes(scope: SyncOptions['scope'], globalRoot: string, workspace
   return scopes;
 }
 
+/**
+ * Plan and optionally apply configuration, rules, skills, hooks, MCP servers, and memory sync
+ * across global and/or workspace scopes.
+ *
+ * @param options - Scope (`'all'`, `'global'`, `'workspace'`), `--clients` filter, `check`/`dryRun`/`adopt`/`diff` flags, and path overrides.
+ * @returns Sync status (`inSync`), change/conflict/warning/note lists, optional diff text, backup folder paths, adapters per scope, and exit code (`1` when `check && !inSync`).
+ *
+ * @example
+ * ```ts
+ * // Apply workspace sync and adopt any conflicting client files
+ * const result = runSync({ scope: 'workspace', adopt: true });
+ * ```
+ */
 export function runSync({
   scope = 'all',
   clientsArg = '',

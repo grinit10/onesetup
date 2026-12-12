@@ -1,9 +1,28 @@
+/**
+ * `onesetup audit` — reads your Onesetup canonical folders (`~/.agents/` and `<repo>/.agents/`) and
+ * every supported AI coding client's config files to warn you about accidentally leaked secrets
+ * (tokens, passwords, API keys) and risky settings (such as unencrypted HTTP MCP servers, shell
+ * auto-approval, or invisible characters that can hide instructions).
+ *
+ * Safety rules:
+ * - Strictly read-only: this command never changes any file on disk.
+ * - Secret values are never printed to the screen or returned in findings; only the rule, file path,
+ *   and suggested fix are shown.
+ * - Text scanning caps at `MAX_TEXT_FILES` (3000) and `MAX_TEXT_BYTES` (512 KiB) so huge folders
+ *   cannot stall the check.
+ *
+ * @example
+ * ```ts
+ * const result = runAudit({ scope: 'workspace', workspace: '/path/to/repo' });
+ * // Returns { findings: [...], filesChecked: 12, unreadable: [], exitCode: 0 | 1 }
+ * ```
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ALL_ADAPTERS } from '../adapters/index.js';
 import { isInitialized, loadMcpRegistry } from '../core/canonical.js';
-import { isSameLocation } from '../core/fs-utils.js';
+import { errorMessage, isSameLocation } from '../core/fs-utils.js';
 import { git, isGitIgnored } from '../core/git.js';
 import { isObject, parseJsonObject, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, isRemoteServer } from '../core/mcp.js';
@@ -13,8 +32,10 @@ import { findKnownSecrets } from '../core/redact.js';
 import { getTomlServers, parseToml } from '../core/toml.js';
 import type { ActiveScope, AuditFinding, AuditOptions, AuditResult, ClientId, McpServerDef, Severity } from '../types.js';
 
+/** Severity order from most urgent (`high`) to informational (`low`). */
 const SEVERITIES: Severity[] = ['high', 'medium', 'low'];
 
+/** Shell commands that fetch content from the network (used to spot download-and-execute patterns). */
 const DOWNLOAD = String.raw`(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b`;
 /** Commands that run code nobody has looked at: a download piped into a shell, or an encoded script. */
 const REMOTE_CODE = new RegExp(
@@ -30,31 +51,63 @@ const REMOTE_CODE = new RegExp(
 /** A command that sends data to another machine. */
 const UPLOAD = /\b(?:curl|wget)\b[^\n]*\s(?:-d|--data(?:-\w+)?|-F|--form|-T|--upload-file|--post-(?:data|file))\b[^\n]*/i;
 
+/** Environment variable, header, or flag names that usually hold a secret. */
 const SECRET_NAME = /(?:token|secret|passw(?:or)?d|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key)/i;
+/** Template placeholders and dummy strings that should not trigger secret warnings (for example `${API_KEY}` or `changeme`). */
 const PLACEHOLDER = /\$\{?[A-Za-z_(]|%\w+%|\{(?:env|file|input):|^<.*>$|your|xxx|changeme|example|placeholder|redacted/i;
 
 /** Characters a person does not see but an agent reads: reversed text, invisible tags, and runs of zero-width marks. */
 const HIDDEN_TEXT = /[\u202A-\u202E\u2066-\u2069]|(?<!\u{1F3F4}[\u{E0020}-\u{E007F}]*)[\u{E0000}-\u{E007F}]|[\u200B-\u200D\u2060]{3,}/u;
 
+/** Maximum number of skill/hook/rule text files read in a single audit run. */
 const MAX_TEXT_FILES = 3000;
+/** Maximum size (512 KiB) of a single text file before the audit skips it. */
 const MAX_TEXT_BYTES = 512 * 1024;
+/** File extensions inspected by the text scanner for secrets, hidden characters, and hook commands. */
 const TEXT_FILE = /\.(?:md|mdc|txt|json|jsonc|toml|ya?ml|js|mjs|cjs|ts|py|sh|bash|ps1|cmd|bat|env)$/i;
 
+/**
+ * Decide whether a named setting or header value looks like a real hardcoded credential rather
+ * than a placeholder, file path, or URL.
+ *
+ * @param name - The key, header, or CLI flag name (for example `GITHUB_TOKEN` or `--api-key`).
+ * @param value - The configured value to check.
+ * @returns `true` if `value` matches a known secret prefix or pairs a sensitive `name` with a non-placeholder value.
+ */
 function isLiteralSecret(name: string, value: string): boolean {
+  // Strip auth schemes so a header like "Bearer ${TOKEN}" is recognized as a placeholder, not a raw secret.
   const bare = value.replace(/^(?:Bearer|Basic|token)\s+/i, '');
   if (PLACEHOLDER.test(bare)) return false;
   if (findKnownSecrets(bare).length > 0) return true;
   return SECRET_NAME.test(name) && bare.length >= 8 && !/\s/.test(bare) && !/^(?:https?:|[./~]|[A-Za-z]:[\\/])/.test(bare);
 }
 
+/**
+ * Check whether a hostname points to the local machine (where plain HTTP is acceptable).
+ *
+ * @param host - Hostname parsed from a server URL.
+ * @returns `true` for localhost, loopback IPs, `host.docker.internal`, or `*.localhost`.
+ */
 function isLocalHost(host: string): boolean {
   return /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|host\.docker\.internal)$/i.test(host) || host.endsWith('.localhost');
 }
 
-/** The package a runner such as npx downloads, when nothing fixes its version. */
+/**
+ * Return the package specifier a runner such as `npx`, `bunx`, `uvx`, `pnpm dlx`, `yarn dlx`, or
+ * `pipx run` will download when no version or commit is pinned.
+ *
+ * For example: `unpinnedPackage('npx', ['-y', '@modelcontextprotocol/server-github'])` returns
+ * `'@modelcontextprotocol/server-github'`, whereas `'...@1.2.3'` returns `null`.
+ *
+ * @param command - Executable name or path (for example `npx` or `cmd.exe`).
+ * @param args - Command-line arguments passed to the runner.
+ * @returns The unpinned package name, or `null` if the command is not a package runner, runs a local path, or pins a version.
+ */
 function unpinnedPackage(command: string, args: string[]): string | null {
+  // Normalize Windows extensions so "npx.cmd" and "npx" follow the same rules on every OS.
   const name = path.win32.basename(command).replace(/\.(?:cmd|exe|bat)$/i, '').toLowerCase();
   let rest = args;
+  // Windows configs often wrap runners in "cmd /c npx ..."; unwrap it to inspect the real runner.
   if (name === 'cmd' && /^\/c$/i.test(args[0] ?? '')) return unpinnedPackage(args[1] ?? '', args.slice(2));
   if ((name === 'pnpm' || name === 'yarn') && args[0] === 'dlx') rest = args.slice(1);
   else if (name === 'pipx' && args[0] === 'run') rest = args.slice(1);
@@ -62,10 +115,22 @@ function unpinnedPackage(command: string, args: string[]): string | null {
   const from = rest.findIndex((a) => a === '--from' || a === '--package' || a === '-p');
   const spec = from >= 0 ? rest[from + 1] : rest.find((a) => !a.startsWith('-'));
   if (!spec || /^[./~]|^[A-Za-z]:[\\/]/.test(spec)) return null;
+  // Require a version tag (@1.2.3 / ==1.2.3) or full commit hash (#abc1234); scoped packages start with "@" so look for ".@".
   return /.@v?\d|[=~]=\d|#[0-9a-f]{7,}$/i.test(spec) ? null : spec;
 }
 
-/** Look for leaked credentials and unsafe settings in every file Onesetup knows about. Reads only; values are never shown. */
+/**
+ * Look for leaked credentials and unsafe settings in every file Onesetup knows about.
+ * Reads only; secret values are never printed or returned.
+ *
+ * @param options - Optional audit scope (`'global'`, `'workspace'`, or `'all'`), workspace path, and output settings.
+ * @returns Sorted findings, count of unique files inspected, any unreadable/skipped files, and exit code (`1` if any `'high'` finding exists, else `0`).
+ *
+ * @example
+ * ```ts
+ * const { findings, exitCode } = runAudit({ scope: 'all', quiet: true });
+ * ```
+ */
 export function runAudit({
   scope = 'all',
   home = os.homedir(),
@@ -76,6 +141,7 @@ export function runAudit({
 }: AuditOptions = {}): AuditResult {
   const paths = getClientPaths({ home, platform, env, workspace });
   const { globalRoot, workspaceRoot } = paths.canonical;
+  // When run from the home folder, skip the workspace pass so we do not scan ~/.agents twice.
   const isHome = isSameLocation(workspace, home);
   const scopes = (['global', 'workspace'] satisfies ActiveScope[]).filter((s) => (scope === 'all' || scope === s) && !(s === 'workspace' && isHome));
 
@@ -84,6 +150,7 @@ export function runAudit({
   const unreadable: string[] = [];
   const isRepo = git(workspace, 'rev-parse', '--git-dir') !== '';
 
+  /** Record a finding, merging duplicate file paths and keeping the highest severity seen for that rule+title. */
   const add = (severity: Severity, rule: string, title: string, fix: string, file: string): void => {
     const key = `${rule}\n${title}`;
     const known = findings.get(key);
@@ -114,16 +181,18 @@ export function runAudit({
     try {
       look(fs.readFileSync(file, 'utf8'));
     } catch (err) {
-      unreadable.push(`${file}: ${err instanceof Error ? err.message : String(err)}`);
+      unreadable.push(`${file}: ${errorMessage(err)}`);
     }
   };
 
+  /** Flag shell commands that download remote scripts directly into an interpreter or run encoded PowerShell. */
   const checkCommand = (what: string, command: string, file: string): void => {
     if (REMOTE_CODE.test(command)) {
       add('high', 'remote-code', `${what} downloads code and runs it, or runs an encoded script`, 'Download the script, read it, and run the local copy instead.', file);
     }
   };
 
+  /** Inspect one MCP server definition (remote URL/headers or local command/args/env) for security risks. */
   const checkServer = (s: ActiveScope, client: ClientId | null, id: string, def: McpServerDef, file: string): void => {
     const what = `MCP server "${id}"`;
     if (def.enabled === false) return;
@@ -169,6 +238,7 @@ export function runAudit({
     }
   };
 
+  /** Normalize and check every entry in a client's MCP server map. */
   const checkServers = (s: ActiveScope, client: ClientId, entries: unknown, file: string): void => {
     if (!isObject(entries)) return;
     for (const [id, raw] of Object.entries(entries)) {
@@ -195,6 +265,7 @@ export function runAudit({
     }
   };
 
+  /** Check Claude Code settings for bypassed approvals, unrestricted shell rules, plain-text secrets, or redirected API URLs. */
   const checkClaudeSettings = (s: ActiveScope, doc: JsonObject, file: string): void => {
     checkHooks(doc.hooks, file);
     const permissions = isObject(doc.permissions) ? doc.permissions : {};
@@ -216,6 +287,7 @@ export function runAudit({
     }
   };
 
+  /** Check Codex `config.toml` for MCP servers, hooks, and disabled sandboxing/approvals. */
   const checkCodexConfig = (s: ActiveScope, doc: JsonObject, file: string): void => {
     checkServers(s, 'codex', getTomlServers(doc), file);
     checkHooks(doc.hooks, file);
@@ -227,6 +299,7 @@ export function runAudit({
     }
   };
 
+  /** Scan a markdown, rule, skill, or hook script file for raw secrets, invisible characters, and unsafe commands. */
   const checkText = (s: ActiveScope, file: string): void =>
     inspect(file, (text) => {
       const name = path.basename(file);
@@ -240,6 +313,7 @@ export function runAudit({
 
   let textFiles = 0;
   const seenDirs = new Set<string>();
+  /** Recursively scan a skills, hooks, or agents directory while skipping symlinked duplicates and giant folders. */
   const checkTextDir = (s: ActiveScope, dir: string | undefined): void => {
     if (!dir || !fs.existsSync(dir)) return;
     // Skills are usually linked from one place into every client.

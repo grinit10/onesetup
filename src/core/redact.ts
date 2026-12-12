@@ -1,10 +1,30 @@
+/**
+ * @module core/redact
+ *
+ * Best-effort secret scanner and masker for diffs, logs, and diagnostic reports.
+ *
+ * Catches common ways credentials appear in config files:
+ * - Multi-line PEM private key blocks (`-----BEGIN ... PRIVATE KEY-----`)
+ * - Labeled `key: value` / `KEY=value` settings (like `api_key`, `password`, `token`, `secret`)
+ * - Secret URL query parameters (`?token=...`, `&api_key=...`) and `user:pass@host` URLs
+ * - HTTP `Bearer ...` headers
+ * - Well-known provider token formats (OpenAI/Stripe `sk-...`, GitHub `ghp_...`/`github_pat_...`,
+ *   GitLab `glpat-...`, Slack `xox...`, AWS `AKIA...`/`ASIA...`, Google `AIza...`/`ya29....`,
+ *   npm `npm_...`, Hugging Face `hf_...`, and JWTs `eyJ...`).
+ */
+
+/** Matches `key: value` or `key=value` where the key name sounds like a credential (skips URL query keys). */
 const SECRET_KEY =
   /(?<![?&\w.-])((?:["']?[\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|authorization|credential|private[_-]?key)[\w.-]*["']?)\s*[:=]\s*)\S.*$/gim;
+/** Matches secret-like query parameters inside URLs (for example, `?token=abc` or `&api_key=xyz`). */
 const SECRET_QUERY = /([?&][\w-]*(?:token|key|secret|password)[\w-]*=)[^&"'\s]+/gi;
+/** Matches complete or cut-off PEM private key blocks. */
 const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+/** Matches the password part of `scheme://user:password@host` URLs. */
 const URL_PASSWORD = /(:\/\/[^/\s:@]*:)[^/\s@]+@/g;
+/** Matches `Bearer <token>` authorization values. */
 const BEARER = /\b(Bearer\s+)[\w.~+/=-]{8,}/gi;
-/** Well-known credential formats, recognizable without a label. */
+/** Matches recognizable API token formats even when there is no label next to them. */
 const KNOWN_TOKEN = new RegExp(
   [
     '\\b(?:sk|pk|rk)[-_][\\w-]{16,}',
@@ -22,12 +42,32 @@ const KNOWN_TOKEN = new RegExp(
   'g'
 );
 
-/** Lines that are part of a multi-line private key, for output that is shown one line at a time. */
+/**
+ * Returns every non-empty line inside any PEM private key block in `text`.
+ *
+ * Line-by-line tools like {@link unifiedDiff} call this on the whole file first, because
+ * looking at a single middle base64 line alone wouldn't tell you it belongs to a private key.
+ *
+ * @param text - Full multi-line text to scan.
+ * @returns Set of individual lines that belong to a PEM private key block.
+ */
 export function privateKeyLines(text: string): Set<string> {
   return new Set((text.match(PEM_BLOCK) ?? []).flatMap((block) => block.split('\n')).filter((line) => line.trim()));
 }
 
-/** Well-known credentials in a text, without the obvious placeholders that documentation uses. */
+/**
+ * Finds real-looking unlabeled tokens (like GitHub or AWS keys) in `text`, while ignoring
+ * obvious fake examples used in docs.
+ *
+ * Filters out strings with fewer than 12 distinct characters, fewer than 2 digits, or words
+ * like `xxxx`, `your`, `example`, or `placeholder`.
+ *
+ * @example
+ * findKnownSecrets('token=ghp_xxxxxxxxxxxxxxxxxxxx'); // => [] (ignored as placeholder)
+ *
+ * @param text - Text to scan for exposed provider tokens.
+ * @returns List of candidate secret tokens found.
+ */
 export function findKnownSecrets(text: string): string[] {
   return (text.match(KNOWN_TOKEN) ?? []).filter(
     (t) => new Set(t).size >= 12 && (t.match(/\d/g) ?? []).length >= 2 && !/x{4}|your|example|placeholder/i.test(t)
@@ -35,8 +75,19 @@ export function findKnownSecrets(text: string): string[] {
 }
 
 /**
- * Hide values that look like credentials. This is a safety net for text people may paste or share: it
- * knows common formats and labels, and cannot recognize every secret.
+ * Masks values that look like credentials with `<redacted>` (or `<redacted private key>`).
+ *
+ * Acts as a safety net before diffs or logs are printed or shared; it recognizes common token
+ * formats and key names, though it cannot catch every custom secret format.
+ *
+ * @example
+ * redactSecrets('API_KEY=super-secret-123');
+ * // => 'API_KEY=<redacted>'
+ * redactSecrets('https://alice:hunter2@git.example.com/repo.git');
+ * // => 'https://alice:<redacted>@git.example.com/repo.git'
+ *
+ * @param text - Text to clean before showing or saving it.
+ * @returns Text with detected secrets replaced by `<redacted>` placeholders.
  */
 export function redactSecrets(text: string): string {
   return text

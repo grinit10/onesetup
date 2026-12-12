@@ -89,8 +89,24 @@ test('restoring one file keeps its exact bytes', (t) => {
   fs.mkdirSync(path.dirname(backup), { recursive: true });
   fs.writeFileSync(backup, bytes);
   const targetPath = path.join(opts.home, 'logo.png');
+  const before = Buffer.from([0xfe, 0x80, 0x00, 0xff]);
+  fs.writeFileSync(targetPath, before);
   restoreBackupFile({ ...opts, backupFilePath: backup, targetPath });
   assert.deepEqual(fs.readFileSync(targetPath), bytes);
+  const snapshot = listBackups(opts).find((entry) => entry.restorable);
+  assert.ok(snapshot);
+  restoreSnapshot({ ...opts, id: snapshot.timestamp });
+  assert.deepEqual(fs.readFileSync(targetPath), before);
+});
+
+test('the global Claude rules preview includes the profile that sync writes', (t) => {
+  const opts = { ...sandbox(t), scope: 'global' as const, clientsArg: 'claude-code' };
+  initScope(opts);
+  fs.writeFileSync(path.join(opts.root, 'SOUL.md'), '# Soul\n\nKeep examples short.\n');
+  const preview = getRules(opts).previews.claude;
+  assert.match(preview, /Keep examples short/);
+  syncNow(opts);
+  assert.equal(fs.readFileSync(path.join(opts.home, '.claude', 'CLAUDE.md'), 'utf8'), preview);
 });
 
 test('an archived handoff alone is not a global setup', (t) => {

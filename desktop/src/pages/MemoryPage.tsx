@@ -1,19 +1,39 @@
+/**
+ * @fileoverview "Memory & soul" page for the Onesetup desktop app.
+ *
+ * Manages Onesetup's central identity and memory documents (`SOUL.md`,
+ * `IDENTITY.md`, `USER.md`, `TOOLS.md`, `MEMORY.md`) plus two-way memory sync
+ * across desktop and coding agents (such as Hermes, OpenClaw, Gemini, and
+ * Claude Code).
+ *
+ * The page is organized into four sections:
+ * 1. {@link WatcherCard} — controls the background file watcher and login auto-start.
+ * 2. {@link ProfileEditor} — edits the central markdown documents and pushes changes.
+ * 3. {@link SettingsCard} — chooses which docs go into agent instructions and which agents share memory.
+ * 4. {@link Inventory} — lists every memory file found across agents and its sync state.
+ */
 import { useCallback, useEffect, useState } from 'react';
 import { Check, CircleAlert, Cloud, FolderOpen, Lock, RefreshCw } from 'lucide-react';
 import { EmptyState, More, PageHeader, Switch, card, primaryButton, secondaryButton } from '../components/ui';
 import type { InstructionPart, MemoryLocation, MemoryPageData, MemorySettings, MemoryTargetId, ProfileDocKind, SyncResult, WatchStatus } from '../types/ipc';
 import { folderName, plural } from '../words';
 
+/** Props passed to {@link MemoryPage}. */
 interface MemoryPageProps {
+  /** Absolute path to the active project folder. */
   workspace: string;
+  /** Shows a toast banner in the desktop app. */
   notify: (kind: 'success' | 'error', message: string) => void;
+  /** Tells the parent navigation shell whether the central document editor has unsaved text. */
   onDirtyChange: (dirty: boolean) => void;
-  /** Load the rest of the app again after a sync changed files. */
+  /** Reloads the rest of the app after a sync or save changed files on disk. */
   onChanged: () => Promise<void>;
 }
 
+/** Extracts a readable string from an unknown thrown value. */
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+/** Short plain-English explanation shown under each central document tab in {@link ProfileEditor}. */
 const DOC_HINTS: Record<ProfileDocKind, string> = {
   soul: 'Who your agents are: personality, tone, and values. Hermes reads it as its SOUL.md; OpenClaw gets its own copy; the others read it with their instructions.',
   identity: 'The name, role, and style your agents present.',
@@ -22,6 +42,7 @@ const DOC_HINTS: Record<ProfileDocKind, string> = {
   memory: 'What agents have learned. Onesetup merges it with the memory of Hermes, OpenClaw, Gemini, and Claude Code, both ways.',
 };
 
+/** Maps internal memory location sync modes to everyday labels in {@link Inventory}. */
 const MODE_LABELS: Record<MemoryLocation['mode'], string> = {
   canonical: 'You edit this',
   synced: 'Kept in step',
@@ -31,12 +52,26 @@ const MODE_LABELS: Record<MemoryLocation['mode'], string> = {
   cloud: 'Online, not on this computer',
 };
 
-/** What a sync did, in one sentence. */
+/**
+ * Formats a {@link SyncResult} into a single toast banner message.
+ *
+ * @param res - Result returned by saving profile docs or memory settings.
+ * @param done - Prefix sentence such as `"Saved."`.
+ * @returns Toast severity (`'success'` or `'error'`) and message text.
+ *
+ * @example
+ * syncOutcome({ changes: ['CLAUDE.md'], conflicts: [] }, 'Saved.');
+ * // => { kind: 'success', text: 'Saved. 1 change passed on to your agents.' }
+ */
 function syncOutcome(res: SyncResult, done: string): { kind: 'success' | 'error'; text: string } {
   if (res.conflicts.length > 0) return { kind: 'error', text: `${done} ${plural(res.conflicts.length, 'file')} left alone because it was changed elsewhere; see Home.` };
   return { kind: 'success', text: `${done} ${res.changes.length > 0 ? `${plural(res.changes.length, 'change')} passed on to your agents.` : 'Your agents already had it.'}` };
 }
 
+/**
+ * Card controlling the background memory watcher daemon (auto-start at login,
+ * manual start/stop, per-project watching, and recent log lines).
+ */
 function WatcherCard({ watcher, workspace, workspaceWatched, busy, run }: {
   watcher: WatchStatus;
   workspace: string;
@@ -46,6 +81,7 @@ function WatcherCard({ watcher, workspace, workspaceWatched, busy, run }: {
 }) {
   const api = window.onesetupApi;
   const last = watcher.lastSync;
+  // Build user-facing messages that explain both current running state and login-startup state.
   const startOutcome = (status: WatchStatus) => {
     if (status.running) return { kind: 'success' as const, text: status.atLogin ? 'Running now and starts at every login.' : 'Started.' };
     return { kind: 'error' as const, text: status.atLogin ? 'Set to start at login, but the watcher did not start now.' : 'The watcher did not start.' };
@@ -118,6 +154,11 @@ function WatcherCard({ watcher, workspace, workspaceWatched, busy, run }: {
   );
 }
 
+/**
+ * Tabbed editor for the central profile documents (`SOUL.md`, `IDENTITY.md`,
+ * `USER.md`, `TOOLS.md`, `MEMORY.md`). Prompts before discarding unsaved edits
+ * when switching tabs and syncs changes to agents on save.
+ */
 function ProfileEditor({ data, busy, onSave, onDirtyChange }: {
   data: MemoryPageData;
   busy: boolean;
@@ -128,10 +169,12 @@ function ProfileEditor({ data, busy, onSave, onDirtyChange }: {
   const doc = data.docs.find((d) => d.id === tab) ?? data.docs[0];
   const saved = doc?.content ?? '';
   const [draft, setDraft] = useState(saved);
+  // Reset the textarea when switching documents or after a save updates `saved`.
   useEffect(() => setDraft(saved), [tab, saved]);
   const dirty = draft !== saved;
   useEffect(() => {
     onDirtyChange(dirty);
+    // Clear dirty state if the user navigates away from the Memory page.
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
   if (!doc) return null;
@@ -185,10 +228,16 @@ function ProfileEditor({ data, busy, onSave, onDirtyChange }: {
   );
 }
 
+/**
+ * Two-column settings card controlling (left) which central documents are
+ * appended to generated agent instruction files, and (right) which agents
+ * participate in two-way memory merging.
+ */
 function SettingsCard({ data, busy, onSave }: { data: MemoryPageData; busy: boolean; onSave: (settings: Partial<Omit<MemorySettings, 'watch'>>) => Promise<boolean> }) {
   const { settings, partLabels, targetLabels } = data;
   const parts = Object.keys(partLabels) as InstructionPart[];
   const targets = Object.keys(targetLabels) as MemoryTargetId[];
+  // Filter `parts` rather than appending so the saved order always matches `partLabels`.
   const togglePart = (part: InstructionPart, on: boolean) =>
     void onSave({ instructions: on ? parts.filter((p) => p === part || settings.instructions.includes(p)) : settings.instructions.filter((p) => p !== part) });
 
@@ -239,6 +288,7 @@ function SettingsCard({ data, busy, onSave }: { data: MemoryPageData; busy: bool
   );
 }
 
+/** Picks a status icon matching a memory location's mode and sync state. */
 function ModeIcon({ location }: { location: MemoryLocation }) {
   if (location.mode === 'cloud') return <Cloud className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
   if (location.mode === 'agent-only') return <Lock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
@@ -246,6 +296,10 @@ function ModeIcon({ location }: { location: MemoryLocation }) {
   return <Check className={`h-3.5 w-3.5 ${location.exists ? 'text-success' : 'text-muted-foreground'}`} aria-hidden="true" />;
 }
 
+/**
+ * Lists every discovered memory file or cloud store across installed agents,
+ * showing its entry count, sync status, and a button to reveal local files.
+ */
 function Inventory({ locations }: { locations: MemoryLocation[] }) {
   return (
     <ul className="divide-y divide-border/40">
@@ -280,11 +334,22 @@ function Inventory({ locations }: { locations: MemoryLocation[] }) {
   );
 }
 
+/**
+ * Renders the "Memory & soul" page, loading its own data via IPC and keeping
+ * the rest of the desktop app in sync whenever documents, settings, or watcher
+ * state change.
+ *
+ * @param props - Component props; see {@link MemoryPageProps}.
+ * @returns The memory & soul page view.
+ */
 export function MemoryPage({ workspace, notify, onDirtyChange, onChanged }: MemoryPageProps) {
+  /** Snapshot of profile docs, settings, watcher status, and memory inventory. */
   const [data, setData] = useState<MemoryPageData | null>(null);
+  /** Disables buttons and switches while an IPC write or sync is in flight. */
   const [busy, setBusy] = useState(false);
   const api = window.onesetupApi;
 
+  /** Fetches the latest Memory page data from the main process. */
   const load = useCallback(async () => {
     try {
       setData(await api.getMemoryPage({ workspace }));
@@ -297,7 +362,14 @@ export function MemoryPage({ workspace, notify, onDirtyChange, onChanged }: Memo
     void load();
   }, [load]);
 
-  /** Run one action, report it, and show the new state. False when it failed. */
+  /**
+   * Runs one async IPC action with the busy lock, displays a toast outcome,
+   * and refreshes both this page and the parent app dashboard afterward.
+   *
+   * @param action - Async IPC call to execute.
+   * @param done - Static success message or callback turning the result into a toast.
+   * @returns True if the action resolved without throwing; false when it failed.
+   */
   const run = async (action: () => Promise<unknown>, done: string | ((result: never) => { kind: 'success' | 'error'; text: string })): Promise<boolean> => {
     setBusy(true);
     try {
@@ -315,6 +387,7 @@ export function MemoryPage({ workspace, notify, onDirtyChange, onChanged }: Memo
     }
   };
 
+  /** Runs an immediate two-way memory sync across all enabled agents. */
   const syncNow = () =>
     run(
       () => api.syncMemoryNow({ workspace }),

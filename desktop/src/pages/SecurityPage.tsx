@@ -1,24 +1,52 @@
+/**
+ * @fileoverview "Security check" page for the Onesetup desktop app.
+ *
+ * Runs a read-only security audit across both the global ("All projects") setup
+ * and the active project, checking for accidentally stored API keys/tokens,
+ * risky MCP server definitions, unsafe hooks, and hidden/invisible text.
+ *
+ * Safety rule: the audit only reads files and reports risk descriptions, fix
+ * hints, and file paths — it never displays secret values in the UI.
+ *
+ * @example
+ * // On mount (or when clicking "Check again"), invokes `onesetupApi.audit({ workspace })`
+ * // and displays findings grouped by severity badge ("High risk", "Medium risk", "Low risk").
+ */
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { PageHeader, secondaryButton } from '../components/ui';
 import type { AuditResult } from '../types/ipc';
 import { plural } from '../words';
 
+/** Props passed to {@link SecurityPage}. */
 interface SecurityPageProps {
+  /** Absolute path to the active project folder to include in the audit. */
   workspace: string;
+  /** Shows a toast banner in the desktop app if running the audit fails. */
   notify: (kind: 'success' | 'error', message: string) => void;
 }
 
+/** Tailwind badge colors for each finding severity level (`'high'`, `'medium'`, `'low'`). */
 const TONES = {
   high: 'bg-destructive/15 text-destructive',
   medium: 'bg-warning/15 text-warning',
   low: 'bg-muted text-muted-foreground',
 };
 
+/**
+ * Renders the "Security check" page and runs an initial audit on mount or
+ * whenever the active `workspace` changes.
+ *
+ * @param props - Component props; see {@link SecurityPageProps}.
+ * @returns The security check view.
+ */
 export function SecurityPage({ workspace, notify }: SecurityPageProps) {
+  /** Latest audit report from the main process, or `null` before the first check finishes. */
   const [result, setResult] = useState<AuditResult | null>(null);
+  /** True while an audit scan is running. */
   const [busy, setBusy] = useState(false);
 
+  /** Runs the read-only security audit via IPC and stores the result. */
   const check = useCallback(async () => {
     setBusy(true);
     try {
@@ -30,6 +58,7 @@ export function SecurityPage({ workspace, notify }: SecurityPageProps) {
     }
   }, [workspace, notify]);
 
+  // Automatically scan whenever the user opens this page or switches workspaces.
   useEffect(() => void check(), [check]);
 
   return (

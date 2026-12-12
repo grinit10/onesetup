@@ -15,10 +15,21 @@ const ID = '3f2a9c10-1111-4222-8333-444455556666';
 const options = (s: Sandbox) => ({ home: s.home, env: {}, workspace: s.repo, quiet: true });
 const capture = (s: Sandbox, extra: Json = {}): string => runHandoff({ ...options(s), subcommand: 'capture', ...extra }).content ?? '';
 
-function copilotSession(s: Sandbox, events: Array<[type: string, data: Json, extra?: Json]>, { cwd = s.repo, id = ID } = {}): void {
+function copilotSession(s: Sandbox, events: Array<[type: string, data: Json, extra?: Json]>, { cwd = s.repo, id = ID, agentHome = '.copilot' } = {}): void {
   const rows = [['session.start', { sessionId: id, context: { cwd } }] as [string, Json, Json?], ...events];
-  s.write(`.copilot/session-state/${id}/events.jsonl`, jsonl(rows.map(([type, data, extra], i) => ({ type, data, id: `e${i}`, timestamp: at(i), parentId: null, ...extra }))));
+  s.write(`${agentHome}/session-state/${id}/events.jsonl`, jsonl(rows.map(([type, data, extra], i) => ({ type, data, id: `e${i}`, timestamp: at(i), parentId: null, ...extra }))));
 }
+
+test('session discovery expands an agent home override relative to the selected home', (t) => {
+  const s = createSandbox(t);
+  copilotSession(s, [
+    ['user.message', { content: 'Continue the fixture task' }],
+    ['assistant.message', { content: 'Fixture response.' }],
+  ], { agentHome: 'custom-copilot' });
+  const sessions = runSessions({ ...options(s), env: { COPILOT_HOME: '~/custom-copilot' } });
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0]?.client, 'copilot');
+});
 
 test('a Copilot session becomes a note, without what Copilot added itself', (t) => {
   const s = createSandbox(t);

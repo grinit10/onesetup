@@ -1,3 +1,21 @@
+/**
+ * @fileoverview "MCP servers" page for the Onesetup desktop app.
+ *
+ * Lets the user add, edit, toggle on/off, and delete Model Context Protocol
+ * (MCP) servers in either global ("All projects") or project scope. Each server
+ * can either run locally as a command (`stdio`, e.g. `uvx mcp-server-git`) or
+ * connect to a remote URL (`http` or `sse`), and can optionally be limited to a
+ * subset of supported agents.
+ *
+ * @example
+ * // Adding a local stdio MCP server:
+ * //   Name: "git"
+ * //   Command: "uvx"
+ * //   Arguments: "mcp-server-git"
+ * // Adding an online HTTP MCP server:
+ * //   Name: "docs"
+ * //   Web address: "https://mcp.example.com/mcp"
+ */
 import { useState } from 'react';
 import { Globe, Plus, Terminal, Trash2, Pencil } from 'lucide-react';
 import { InheritedList, type Inherited } from '../components/InheritedList';
@@ -6,28 +24,51 @@ import { EmptyState, PageHeader, primaryButton, Switch } from '../components/ui'
 import type { ActiveScope, ClientId, McpServerDef } from '../types/ipc';
 import { AGENT_NAMES, ALL_AGENTS, globalReaders } from '../words';
 
+/** Props passed to {@link McpPage}. */
 interface McpPageProps {
+  /** Whether the user is viewing global ("All projects") or project-level MCP servers. */
   scope: ActiveScope;
+  /** Map of server ID (such as `"context7"`) to its MCP server configuration. */
   servers: Record<string, McpServerDef>;
+  /** Global MCP servers inherited when viewing a project, or `null` in global scope. */
   inherited: Inherited<Record<string, McpServerDef>> | null;
-  /** Actions resolve to false when they failed. */
+  /** Creates or updates an MCP server definition; resolves to false when it failed. */
   onUpsert: (id: string, def: McpServerDef) => Promise<boolean>;
+  /** Enables or disables an MCP server without deleting it; resolves to false when it failed. */
   onToggle: (id: string, enabled: boolean) => Promise<boolean>;
+  /** Removes an MCP server (keeping a backup); resolves to false when it failed. */
   onDelete: (id: string) => Promise<boolean>;
 }
 
+/**
+ * Renders the "MCP servers" list, inherited global servers (in project scope),
+ * and the Add/Edit modal dialog.
+ *
+ * @param props - Component props; see {@link McpPageProps}.
+ * @returns The MCP servers page view.
+ */
 export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelete }: McpPageProps) {
+  /** Server ID currently being edited, or `null` when creating a new server. */
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** Controls visibility of the Add/Edit MCP server modal. */
   const [modalOpen, setModalOpen] = useState(false);
 
+  /** Server name/ID field inside the modal (locked while editing an existing server). */
   const [id, setId] = useState('');
+  /** Connection type: local subprocess (`stdio`), Streamable HTTP (`http`), or legacy SSE (`sse`). */
   const [transport, setTransport] = useState<'stdio' | 'http' | 'sse'>('stdio');
+  /** Executable command for `stdio` servers (e.g. `"uvx"` or `"npx"`). */
   const [command, setCommand] = useState('uvx');
+  /** Newline-separated CLI arguments passed to `command`. */
   const [argsText, setArgsText] = useState('');
+  /** Endpoint URL for `http` or `sse` servers. */
   const [url, setUrl] = useState('');
+  /** Newline-separated `NAME=value` environment variables for `stdio` servers. */
   const [envText, setEnvText] = useState('');
+  /** Which agents should receive this MCP server. */
   const [targets, setTargets] = useState<ClientId[]>(['antigravity', 'claude-code', 'claude-desktop', 'codex']);
 
+  /** Opens the modal with clean defaults for adding a new MCP server. */
   const openNew = () => {
     setEditingId(null);
     setId('');
@@ -40,6 +81,12 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
     setModalOpen(true);
   };
 
+  /**
+   * Opens the modal pre-populated with an existing server's settings.
+   *
+   * @param srvId - The existing server key/name.
+   * @param def - The existing server definition.
+   */
   const openEdit = (srvId: string, def: McpServerDef) => {
     setEditingId(srvId);
     setId(srvId);
@@ -64,6 +111,12 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
     setModalOpen(true);
   };
 
+  /**
+   * Validates the modal form, builds a `stdio` or URL-based {@link McpServerDef},
+   * saves it via `onUpsert`, and closes the modal if saving succeeded.
+   *
+   * @param e - Form submit event.
+   */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = id.trim();
@@ -71,7 +124,7 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
     if (!editingId && Object.hasOwn(servers, cleanId) && !window.confirm(`Replace the existing MCP server "${cleanId}"?`)) return;
 
     const enabled = editingId ? servers[editingId]?.enabled !== false : true;
-    // An entry without targets applies to every client, including ones Onesetup supports later.
+    // An entry without `targets` applies to every client, including ones Onesetup supports later.
     const targeting = targets.length === ALL_AGENTS.length ? {} : { targets };
     let def: McpServerDef;
     if (transport !== 'stdio') {
@@ -82,10 +135,12 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
         ...targeting,
       };
     } else {
+      // Split arguments one per line and drop blank lines.
       const args = argsText
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
+      // Parse "NAME=value" lines; slice after the first "=" so values containing "=" stay intact.
       const env: Record<string, string> = {};
       for (const line of envText.split(/\r?\n/)) {
         const idx = line.indexOf('=');
@@ -106,6 +161,11 @@ export function McpPage({ scope, servers, inherited, onUpsert, onToggle, onDelet
     if (await onUpsert(cleanId, def)) setModalOpen(false);
   };
 
+  /**
+   * Toggles a single agent in or out of the selected `targets` list.
+   *
+   * @param cid - Agent ID to toggle.
+   */
   const toggleTarget = (cid: ClientId) => {
     setTargets((prev) => (prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev, cid]));
   };

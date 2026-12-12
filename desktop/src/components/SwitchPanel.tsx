@@ -1,24 +1,49 @@
+/**
+ * Interactive "Who should continue?" handoff panel shown on the "Continue work" page.
+ *
+ * Lets the user pick an earlier session (or auto-pick the most recent one), choose which AI agent
+ * should take over, optionally sync the latest setup first, and preview both the handoff note and
+ * the exact file diff before anything is written or launched.
+ *
+ * Key safety behaviors:
+ * - **Preview before launch:** Clicking "Preview" runs a `dryRun` so nothing touches disk until the
+ *   user clicks "Continue in ..." or "Save the note".
+ * - **Stale-preview invalidation:** Changing the source session, target agent, sync toggle, or open
+ *   target clears the current preview (`selectionKey`) and invalidates in-flight `review()` calls
+ *   via `reviewGeneration`, while preserving any manual edits in `edited` across target switches.
+ * - **Clipboard fallback:** If the chosen agent opens as a desktop app or its CLI cannot accept an
+ *   initial prompt (`!target?.takesPrompt`), the handoff prompt is copied to the clipboard.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Minus, RotateCcw, X } from 'lucide-react';
 import type { ClientCapabilities, ClientId, SessionInfo, SetupReport, SwitchResult, SwitchTarget } from '../types/ipc';
 import { AGENT_NAMES, plural } from '../words';
 import { DiffView } from './DiffView';
 
+/** Props accepted by {@link SwitchPanel}. */
 interface SwitchPanelProps {
+  /** Active workspace folder path. */
   workspace: string;
+  /** Toast notification callback for success/error feedback. */
   notify: (kind: 'success' | 'error', message: string) => void;
   /** Ask about edits elsewhere on the page that are not saved yet. Returns false to stop. */
   confirmDiscard: () => boolean;
   /** Whether the reviewed note has edits that were not handed over yet. */
   onEditedChange: (edited: boolean) => void;
+  /** Reloads parent page data after a switch completes. */
   onChanged: () => Promise<void>;
 }
 
+/** Browser storage key remembering the last agent the user switched to. */
 const TARGET_STORAGE_KEY = 'onesetup.desktop.switchTarget';
+
+/** Short display labels for agents that can act as a handoff source session. */
 const SOURCE_LABELS: Partial<Record<ClientId, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', 'gemini-cli': 'Gemini CLI', cursor: 'Cursor', hermes: 'Hermes' };
 
 /** Where the next agent opens: its terminal command, its desktop app, or nowhere (only the note is saved). */
 type OpenIn = 'terminal' | 'app' | 'none';
+
+/** Capability rows displayed in the "Parts of your setup <agent> can use" checklist. */
 const PARTS: Array<[keyof ClientCapabilities, string]> = [
   ['rules', 'Instructions'],
   ['skills', 'Skills'],
@@ -27,11 +52,18 @@ const PARTS: Array<[keyof ClientCapabilities, string]> = [
   ['subagents', 'Subagents'],
 ];
 
+/** Converts an unknown error value into a plain string message. */
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** A captured note ends with a comment for Onesetup itself, which is not something to review or edit. */
 const withoutMark = (note: string): string => note.replace(/\n<!-- onesetup:capture .*-->\s*$/, '').trimEnd();
 
+/**
+ * Formats a {@link SetupReport} status into a short plain-English phrase shown under "Changes to its files".
+ *
+ * @param report - Sync report for either the global or workspace scope.
+ * @returns Short status sentence such as `"2 changes made"` or `"already up to date"`.
+ */
 function describe({ status, changes, conflicts, reason }: SetupReport): string {
   switch (status) {
     case 'applied':
@@ -49,6 +81,20 @@ function describe({ status, changes, conflicts, reason }: SetupReport): string {
   }
 }
 
+/**
+ * Two-step agent-switching panel (select & preview, then edit/review & launch).
+ *
+ * @example
+ * ```tsx
+ * <SwitchPanel
+ *   workspace={workspace}
+ *   notify={notify}
+ *   confirmDiscard={() => !dirty || window.confirm('Discard edits?')}
+ *   onEditedChange={setPanelDirty}
+ *   onChanged={refresh}
+ * />
+ * ```
+ */
 export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange, onChanged }: SwitchPanelProps) {
   const [targets, setTargets] = useState<SwitchTarget[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -58,13 +104,16 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
   const [openIn, setOpenIn] = useState<OpenIn>('terminal');
   const [busy, setBusy] = useState<'review' | 'switch' | null>(null);
   const [reviewedPreview, setPreview] = useState<{ key: string; result: SwitchResult } | null>(null);
+  // Bumped after a successful switch so the session dropdown re-fetches updated timestamps/entries.
   const [sessionRefresh, setSessionRefresh] = useState(0);
+  // Counter used to ignore stale dry-run preview responses if the selection changes mid-request.
   const reviewGeneration = useRef(0);
   /** The note as the person changed it, or null while it is untouched. It survives a change of destination. */
   const [edited, setEdited] = useState<string | null>(null);
 
   useEffect(() => onEditedChange(edited !== null), [edited, onEditedChange]);
 
+  // Fetch recent sessions for the current workspace (and whenever `sessionRefresh` increments).
   useEffect(() => {
     let current = true;
     void window.onesetupApi
@@ -74,6 +123,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
     return () => { current = false; };
   }, [workspace, notify, sessionRefresh]);
 
+  // Load available destination agents and pick the saved default (or Codex / first usable target).
   useEffect(() => {
     let current = true;
     void window.onesetupApi
@@ -90,6 +140,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
     return () => { current = false; };
   }, [workspace, notify]);
 
+  // Reset per-workspace selections when the user switches to a different project folder.
   useEffect(() => {
     setSession('');
     setEdited(null);
@@ -102,6 +153,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
   const open = where !== 'none';
   const selection = { workspace, to, session, sync, open, app: where === 'app' };
   const selectionKey = JSON.stringify(selection);
+  // Only show a preview if it matches the exact current selection; discard it as soon as options change.
   const preview = reviewedPreview?.key === selectionKey ? reviewedPreview.result : null;
   useEffect(() => {
     setPreview(null);
@@ -111,6 +163,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
   const label = AGENT_NAMES[to];
   const note = edited ?? (preview ? withoutMark(preview.content) : '');
 
+  /** Runs a dry-run switch to populate the note editor, capability checklist, and setup diff. */
   const review = async () => {
     const generation = ++reviewGeneration.current;
     setBusy('review');
@@ -131,6 +184,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
     setEdited(null);
   };
 
+  /** Writes the reviewed handoff note, syncs setup if checked, and opens the target agent if requested. */
   const launch = async () => {
     if (busy !== null || !preview || !confirmDiscard()) return;
     setBusy('switch');

@@ -1,8 +1,44 @@
 /**
- * Makes the `onesetup` command available in terminals, without npm and without administrator rights.
+ * Makes the `onesetup` terminal command available from the packaged desktop app,
+ * without requiring npm or administrator rights.
  *
- * The CLI is copied into a folder of its own, so it keeps working when the app is moved, and that folder goes last on
- * PATH, so a copy installed with npm is always the one that runs.
+ * In plain terms, this module lets a user click "Install terminal command" in the Onesetup
+ * desktop app (or run the installer with `--install-terminal-command`) and immediately type
+ * `onesetup` in PowerShell, cmd.exe, Terminal, zsh, bash, or fish.
+ *
+ * How it works and fits into Onesetup:
+ * - Copies the bundled `onesetup` CLI (`dist/`, `templates/`, `package.json`, and runtime
+ *   `node_modules/`) into a permanent per-user folder:
+ *   - Windows: `%LOCALAPPDATA%\onesetup-cli`
+ *   - macOS/Linux: `~/.local/share/onesetup-cli` (or `$XDG_DATA_HOME/onesetup-cli`)
+ * - Creates launcher scripts inside `<folder>/bin/` (`onesetup` shell script everywhere, plus
+ *   `onesetup.cmd` on Windows) and appends `<folder>/bin` to the *end* of the user's `PATH`.
+ *
+ * @example
+ * // Installed folder layout on Windows / macOS / Linux:
+ * // onesetup-cli/
+ * //   install.json
+ * //   package.json
+ * //   run.mjs
+ * //   dist/
+ * //   templates/
+ * //   node_modules/
+ * //   bin/
+ * //     onesetup
+ * //     onesetup.cmd   (Windows only)
+ *
+ * Safety rules and OS quirks:
+ * - Putting `<folder>/bin` *last* on `PATH` ensures an npm- or Homebrew-installed `onesetup`
+ *   always wins; `installTerminalCommand` refuses to run if another `onesetup` is already on `PATH`.
+ * - `writeFiles` refuses to overwrite a `onesetup-cli` folder that lacks `install.json`, and stages
+ *   into `onesetup-cli.new-<pid>` before swapping atomically with `onesetup-cli.old-<pid>` rollback.
+ * - Packaged Electron apps live inside `.asar` archives, so `copyDir` uses plain reads/writes.
+ * - Launchers try system Node.js 20+ first and fall back to the Electron executable with
+ *   `ELECTRON_RUN_AS_NODE=1` (via `run.mjs`, which deletes that env var so launched agents
+ *   do not inherit it). On Windows, Node.js is preferred because GUI Electron binaries cannot
+ *   read interactive console keyboard input properly.
+ * - On Windows, `REGISTRY_SCRIPT` preserves unexpanded variables like `%USERPROFILE%\bin` in
+ *   `HKCU\Environment` instead of flattening them as `setx` would.
  */
 import { findExecutable } from 'onesetup';
 import { execFileSync } from 'node:child_process';
@@ -11,9 +47,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * Options controlling where and how the standalone `onesetup` terminal command is inspected or installed.
+ */
 export interface TerminalCommandOpts {
+  /** Override for the user's home directory (defaults to `os.homedir()`). */
   home?: string;
+  /** Override for OS platform (`'win32'`, `'darwin'`, `'linux'`, etc.). */
   platform?: NodeJS.Platform;
+  /** Override for environment variables (used to read `PATH`, `LOCALAPPDATA`, `SHELL`, etc.). */
   env?: NodeJS.ProcessEnv;
   /** The app's program, which runs the CLI on computers without Node.js. Null when its location does not last. */
   app?: string | null;
@@ -21,6 +63,9 @@ export interface TerminalCommandOpts {
   registryKey?: string;
 }
 
+/**
+ * Current installation state of the desktop-managed `onesetup` terminal command.
+ */
 export interface TerminalCommandStatus {
   /** Version of the copy this app installed, or null. */
   installed: string | null;
@@ -28,24 +73,35 @@ export interface TerminalCommandStatus {
   other: string | null;
   /** What installing changes besides adding the folder itself. */
   pathSetting: string;
+  /** Permanent per-user folder where the standalone CLI copy is stored. */
   folder: string;
 }
 
+/** Metadata saved in `onesetup-cli/install.json` so Onesetup knows it owns the folder and how to undo it. */
 interface InstallRecord {
+  /** Installed `onesetup` package version (for example, `'1.4.0'`). */
   version: string;
+  /** Path to the desktop executable fallback, or `null` for portable builds. */
   app: string | null;
   /** The shell startup file that was changed. Null on Windows, where PATH is in the registry. */
   profile: string | null;
 }
 
+/** Marker filename confirming `onesetup-cli` was created by Onesetup. */
 const RECORD = 'install.json';
+/** Opening marker wrapping the PATH line added to Unix shell startup files. */
 const BLOCK_START = '# >>> Onesetup command >>>';
+/** Closing marker wrapping the PATH line added to Unix shell startup files. */
 const BLOCK_END = '# <<< Onesetup command <<<';
 
+/** Resolves the installed `onesetup` package root directory (works inside packaged `.asar` archives too). */
 const onesetupDir = (): string => path.dirname(path.dirname(fs.realpathSync(fileURLToPath(import.meta.resolve('onesetup')))));
+/** Reads and parses a UTF-8 JSON file. */
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, 'utf8'));
+/** Reads the version string from the bundled `onesetup` package's `package.json`. */
 const bundledVersion = (): string => (readJson(path.join(onesetupDir(), 'package.json')) as { version: string }).version;
 
+/** Resolves default paths and platform settings for terminal-command operations. */
 function settings(opts: TerminalCommandOpts) {
   const { home = os.homedir(), platform = process.platform, env = process.env, app = null, registryKey = 'Environment' } = opts;
   const data = platform === 'win32' ? env.LOCALAPPDATA || path.join(home, 'AppData', 'Local') : env.XDG_DATA_HOME || path.join(home, '.local', 'share');
@@ -54,6 +110,7 @@ function settings(opts: TerminalCommandOpts) {
 }
 type Settings = ReturnType<typeof settings>;
 
+/** Reads `install.json` from `folder`, returning `null` if missing, invalid, or lacking a `version` string. */
 function readRecord(folder: string): InstallRecord | null {
   try {
     const record = readJson(path.join(folder, RECORD)) as Partial<InstallRecord>;
@@ -63,7 +120,13 @@ function readRecord(folder: string): InstallRecord | null {
   }
 }
 
-/** Copies through plain reads and writes, because the packaged app keeps its files inside an archive. */
+/**
+ * Recursively copies a directory using plain `readFileSync`/`writeFileSync` calls,
+ * skipping `.map` and `.d.ts` files.
+ *
+ * Plain reads and writes are required because packaged Electron apps store files inside an `.asar` archive,
+ * where OS-level directory copy APIs can fail or preserve read-only archive attributes.
+ */
 function copyDir(from: string, to: string): void {
   fs.mkdirSync(to, { recursive: true });
   for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
@@ -73,6 +136,7 @@ function copyDir(from: string, to: string): void {
   }
 }
 
+/** Walks upward from `onesetupDir()` to locate a runtime npm dependency inside `node_modules`. */
 function findDependency(name: string): string {
   for (let dir = onesetupDir(); ; dir = path.dirname(dir)) {
     const candidate = path.join(dir, 'node_modules', name);
@@ -81,10 +145,12 @@ function findDependency(name: string): string {
   }
 }
 
+/** Single-quotes a string for POSIX shells (`sh`/`bash`/`zsh`/`fish`), escaping embedded single quotes. */
 const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+/** Error message printed by launchers when neither Node.js 20+ nor a usable app binary is available. */
 const NEEDS_NODE = 'onesetup needs Node.js 20 or later: https://nodejs.org';
 
-/** For macOS, Linux, and Git Bash. */
+/** Generates the POSIX `bin/onesetup` launcher script for macOS, Linux, and Git Bash. */
 function shellLauncher(app: string | null): string {
   const useApp = `app=${shellQuote(app ?? '')}
 if [ -x "$app" ]; then
@@ -102,7 +168,13 @@ exit 1
 `;
 }
 
-/** Node.js comes first: the app is not a console program, so agents it starts could not read the keyboard. */
+/**
+ * Generates the Windows `bin/onesetup.cmd` batch launcher with CRLF line endings.
+ *
+ * Node.js comes first: the Electron app is not a console program, so interactive agents it starts
+ * could not read the keyboard properly. Also avoids paths containing non-ASCII or `%` characters in the
+ * fallback because `cmd.exe` reads `.cmd` files using the legacy code page and expands `%` variables.
+ */
 function windowsLauncher(app: string | null, env: NodeJS.ProcessEnv): string {
   const local = env.LOCALAPPDATA;
   const rest = app && local && app.toLowerCase().startsWith(`${local.toLowerCase()}\\`) ? app.slice(local.length) : null;
@@ -131,7 +203,12 @@ exit /b 1
 `.replace(/\n/g, '\r\n');
 }
 
-/** Builds the new folder next to the old one and swaps them, so a failure leaves the old one in place. */
+/**
+ * Stages a fresh CLI copy in `<folder>.new-<pid>` and swaps it into `<folder>` atomically.
+ *
+ * Builds the new folder next to the old one and swaps them, so a failure leaves the old one in place
+ * (rolling back `<folder>.old-<pid>` if the final rename fails).
+ */
 function writeFiles(s: Settings, record: InstallRecord): void {
   if (fs.existsSync(s.folder) && !readRecord(s.folder)) throw new Error(`${s.folder} was not created by Onesetup, so nothing was changed.`);
   const source = onesetupDir();
@@ -143,7 +220,7 @@ function writeFiles(s: Settings, record: InstallRecord): void {
     const manifest = readJson(path.join(source, 'package.json')) as { dependencies?: Record<string, string> };
     fs.writeFileSync(path.join(next, 'package.json'), JSON.stringify(manifest, null, 2));
     for (const name of Object.keys(manifest.dependencies ?? {})) copyDir(findDependency(name), path.join(next, 'node_modules', name));
-    // Agents opened by the CLI can be Electron apps too, and must not inherit this setting.
+    // Agents opened by the CLI can be Electron apps too, and must not inherit ELECTRON_RUN_AS_NODE=1.
     fs.writeFileSync(path.join(next, 'run.mjs'), "delete process.env.ELECTRON_RUN_AS_NODE;\nawait import('./dist/bin/onesetup.js');\n");
     fs.mkdirSync(path.join(next, 'bin'));
     fs.writeFileSync(path.join(next, 'bin', 'onesetup'), shellLauncher(record.app), { mode: 0o755 });
@@ -163,7 +240,7 @@ function writeFiles(s: Settings, record: InstallRecord): void {
   }
 }
 
-/** The startup file of the person's own shell. */
+/** Picks the startup file of the user's current shell (`.zshrc`, `onesetup.fish`, `.bashrc`, `.bash_profile`, or `.profile`). */
 function profileFile({ home, platform, env }: Settings): string {
   const shell = path.basename(env.SHELL || os.userInfo().shell || '');
   if (shell === 'zsh') return path.join(env.ZDOTDIR || home, '.zshrc');
@@ -177,6 +254,7 @@ function profileFile({ home, platform, env }: Settings): string {
   return path.join(home, '.profile');
 }
 
+/** Appends the marked PATH block to the user's shell startup file if it is not already present. */
 function addToProfile(file: string, bin: string): void {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   if (text.includes(BLOCK_START)) return;
@@ -186,6 +264,7 @@ function addToProfile(file: string, bin: string): void {
   fs.appendFileSync(file, `${text && !text.endsWith('\n') ? '\n' : ''}\n${BLOCK_START}\n${line}\n${BLOCK_END}\n`);
 }
 
+/** Removes the marked Onesetup PATH block from `file`, deleting the file if it becomes empty (for example, `onesetup.fish`). */
 function removeFromProfile(file: string): void {
   if (!fs.existsSync(file)) return;
   const text = fs.readFileSync(file, 'utf8');
@@ -195,7 +274,12 @@ function removeFromProfile(file: string): void {
   else fs.writeFileSync(file, rest);
 }
 
-/** Keeps entries such as %USERPROFILE%\bin as they are, which setx and .NET's own method would not. */
+/**
+ * PowerShell script that adds or removes `ONESETUP_BIN` from the user's Windows `PATH` registry entry.
+ *
+ * Keeps unexpanded entries such as `%USERPROFILE%\bin` intact using `DoNotExpandEnvironmentNames`,
+ * which `setx` and `.NET`'s `Environment.SetEnvironmentVariable` would flatten.
+ */
 const REGISTRY_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($env:ONESETUP_KEY)
@@ -211,6 +295,7 @@ if ($new -cne $old) {
 }
 `;
 
+/** Runs `REGISTRY_SCRIPT` in hidden Windows PowerShell to add (`add = true`) or remove (`add = false`) `s.bin` on user `PATH`. */
 function updateWindowsPath(s: Settings, add: boolean): void {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(REGISTRY_SCRIPT, 'utf16le').toString('base64')], {
@@ -220,13 +305,20 @@ function updateWindowsPath(s: Settings, add: boolean): void {
   });
 }
 
-/** Looks for a copy on PATH, leaving out the folder this app adds itself. */
+/** Looks for another `onesetup` copy on `PATH` (such as an npm global install), excluding `s.bin`. */
 function findOther(s: Settings): string | null {
   const key = Object.keys(s.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
   const dirs = (s.env[key] ?? '').split(path.delimiter).filter((d) => d && path.relative(s.bin, d) !== '');
   return findExecutable('onesetup', { ...s.env, [key]: dirs.join(path.delimiter) }, s.home);
 }
 
+/**
+ * Inspects whether the desktop-managed `onesetup` terminal command is installed and whether another copy exists on `PATH`.
+ *
+ * @example
+ * const status = getTerminalCommand();
+ * // { installed: '1.4.0', other: null, pathSetting: 'the PATH of your Windows account', folder: '...' }
+ */
 export function getTerminalCommand(opts: TerminalCommandOpts = {}): TerminalCommandStatus {
   const s = settings(opts);
   return {
@@ -237,6 +329,17 @@ export function getTerminalCommand(opts: TerminalCommandOpts = {}): TerminalComm
   };
 }
 
+/**
+ * Installs (or updates) the standalone `onesetup` CLI copy and appends its `bin` folder to the user's `PATH`.
+ *
+ * Refuses to proceed if another `onesetup` executable (for example, from npm) is already on `PATH`.
+ * If updating the shell profile or Windows registry fails on a first-time install, removes the new folder cleanly.
+ *
+ * @example
+ * const status = installTerminalCommand({ app: process.execPath });
+ *
+ * @throws {Error} When another `onesetup` binary already exists on `PATH` or `onesetup-cli` is unmanaged.
+ */
 export function installTerminalCommand(opts: TerminalCommandOpts = {}): TerminalCommandStatus {
   const s = settings(opts);
   const before = readRecord(s.folder);
@@ -254,6 +357,11 @@ export function installTerminalCommand(opts: TerminalCommandOpts = {}): Terminal
   return getTerminalCommand(opts);
 }
 
+/**
+ * Removes the desktop-managed `onesetup` terminal command and cleans up its `PATH` entry.
+ *
+ * Does nothing if no `install.json` record exists (so unrelated folders or npm installs are never touched).
+ */
 export function removeTerminalCommand(opts: TerminalCommandOpts = {}): TerminalCommandStatus {
   const s = settings(opts);
   const record = readRecord(s.folder);
@@ -265,6 +373,7 @@ export function removeTerminalCommand(opts: TerminalCommandOpts = {}): TerminalC
   return getTerminalCommand(opts);
 }
 
+/** Returns `true` when semver-like version `a` is strictly older than `b` (comparing major.minor.patch). */
 function isOlder(a: string, b: string): boolean {
   const parse = (v: string): number[] => v.split(/[.+-]/).slice(0, 3).map(Number);
   const [x, y] = [parse(a), parse(b)];
@@ -272,7 +381,16 @@ function isOlder(a: string, b: string): boolean {
   return i !== -1 && (x[i] ?? 0) < (y[i] ?? 0);
 }
 
-/** After an update or a move of the app, bring an installed command up to date. Never installs or downgrades one. */
+/**
+ * Brings an already-installed terminal command up to date after an app update or move.
+ *
+ * Never installs from scratch and never downgrades a newer installed version.
+ *
+ * @example
+ * const updated = refreshTerminalCommand({ app: process.execPath });
+ *
+ * @returns `true` if files were updated; `false` if not installed, already up to date, or bundled version is older.
+ */
 export function refreshTerminalCommand(opts: TerminalCommandOpts = {}): boolean {
   const s = settings(opts);
   const record = readRecord(s.folder);

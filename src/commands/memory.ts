@@ -1,8 +1,24 @@
+/**
+ * `onesetup memory` — lists every place AI agents store memory on this computer (canonical files in
+ * `~/.agents/` and `<repo>/.agents/`, synced files in Hermes, OpenClaw, Gemini/Antigravity, and
+ * Claude Code, agent-only databases like Codex `memories.sqlite`, and cloud-only accounts) and shows
+ * whether each synced store is currently in step.
+ *
+ * Safety rules:
+ * - Strictly read-only: uses a dry-run sync (`check: true`) to detect out-of-step locations without
+ *   modifying any file.
+ *
+ * @example
+ * ```ts
+ * const status = runMemory({ workspace: '/path/to/repo' });
+ * const outOfStep = status.locations.filter((l) => l.inSync === false);
+ * ```
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
-import { isSameLocation } from '../core/fs-utils.js';
+import { errorMessage, isSameLocation } from '../core/fs-utils.js';
 import { claudeProjectDirs, dailyNoteNames, GEMINI_MEMORY_HEADING, parseMarkdown, readMarkdownSection, sectionCodec } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
 import { getClientPaths } from '../core/paths.js';
@@ -11,6 +27,14 @@ import { withDb } from '../core/sqlite.js';
 import type { MemoryLocation, MemoryOptions, MemoryResult, MemoryTargetId } from '../types.js';
 import { planScope } from './sync.js';
 
+/**
+ * Count memory entries in a Markdown file according to its client format:
+ * - `'sections'`: Hermes `##` heading blocks
+ * - `'gemini'`: list items under the `Gemini Added Memories` heading
+ * - `'markdown'`: non-heading, non-comment Markdown entries
+ *
+ * @returns Entry count, or `null` if the file does not exist.
+ */
 function count(file: string, kind: 'markdown' | 'sections' | 'gemini'): number | null {
   if (!fs.existsSync(file)) return null;
   const text = fs.readFileSync(file, 'utf8');
@@ -19,11 +43,15 @@ function count(file: string, kind: 'markdown' | 'sections' | 'gemini'): number |
   return parseMarkdown(text).filter((e) => e.kind !== 'heading' && e.kind !== 'comment').length;
 }
 
-const mdFiles = (dir: string): number => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'MEMORY.md').length : 0);
+/** Count topic Markdown files inside a Claude Code project memory folder (excluding `MEMORY.md`). */
+const mdFiles = (dir: string): number => fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'MEMORY.md').length;
 
 /**
- * Every place an agent keeps memory on this computer, and whether Onesetup keeps it in step. Stores that only the
- * agent itself can write, or that live in the cloud, are listed too, so nothing is a surprise.
+ * Inspect every place an agent keeps memory on this computer, and whether Onesetup keeps it in step.
+ * Stores that only the agent itself can write, or that live in the cloud, are listed too so nothing is a surprise.
+ *
+ * @param options - Optional path overrides (`home`, `platform`, `env`, `workspace`) and `quiet` flag.
+ * @returns Discovered memory locations, initialization status, any sync-check error, and exit code (`0` or `1`).
  */
 export function runMemory({ home = os.homedir(), platform = process.platform, env = process.env, workspace = process.cwd(), quiet = false }: MemoryOptions = {}): MemoryResult {
   const paths = getClientPaths({ home, platform, env, workspace });
@@ -39,7 +67,7 @@ export function runMemory({ home = os.homedir(), platform = process.platform, en
     try {
       pending = planScope('global', { home, platform, env, workspace, clientsArg: '', check: true, adopt: false, command: 'check' }).plan.messages;
     } catch (err) {
-      problem = err instanceof Error ? err.message : String(err);
+      problem = errorMessage(err);
     }
   }
   const inStep = (file: string): boolean => !pending.some((m) => m.includes(file));
@@ -111,8 +139,8 @@ export function runMemory({ home = os.homedir(), platform = process.platform, en
   if (codexDb) {
     const file = path.join(codexHome, codexDb);
     const rows = withDb(file, null as number | null, (db) => {
-      const row = db.prepare('select count(*) as n from stage1_outputs').get();
-      return row && typeof row === 'object' && 'n' in row ? Number(row.n) : null;
+      const row = db.prepare('select count(*) as n from stage1_outputs').get() as { n: number };
+      return Number(row.n);
     });
     add({ agent: 'Codex', label: 'Memories', path: file, mode: 'agent-only', exists: true, entries: rows, note: 'Codex builds these from its own sessions and keeps them in a database.' });
   }
@@ -123,6 +151,7 @@ export function runMemory({ home = os.homedir(), platform = process.platform, en
   return result;
 }
 
+/** Format and print the human-readable memory inventory grouped by agent name. */
 function printMemory({ locations, initialized, problem }: MemoryResult): void {
   if (!initialized) console.log('There is no ~/.agents/ yet, so nothing is kept in step. Run "onesetup init --scope global".\n');
   const mode: Record<MemoryLocation['mode'], string> = {

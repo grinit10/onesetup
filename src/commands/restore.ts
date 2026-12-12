@@ -1,19 +1,49 @@
+/**
+ * `onesetup restore` — lists snapshots stored in `.agents/.backups/` and rolls back a previous
+ * Onesetup run (or restores a single backed-up file).
+ *
+ * Before `init` or `sync` overwrites or deletes a path, `Plan` saves the prior state and records a
+ * `manifest.json` describing what each path was before and after (`sha256After` / `linkTargetAfter`).
+ * `runRestore` walks those entries in reverse order to put every path back to its previous state.
+ *
+ * Safety rules:
+ * - Checks that nobody else edited a path after the backup was created (`isUntouched`), skipping
+ *   modified paths as conflicts unless `--force` (`force: true`) is passed.
+ * - Verifies that backup filenames cannot escape `.agents/.backups/` (`isSafeBackupName`,
+ *   `assertResolvesInside`).
+ * - Even a restore creates a fresh backup snapshot of the current files before overwriting them,
+ *   unless `dryRun: true`.
+ *
+ * @example
+ * ```ts
+ * // Preview restoring the latest global backup without writing anything
+ * const preview = runRestore({ scope: 'global', dryRun: true, diff: true });
+ * ```
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sha256 } from '../core/fs-utils.js';
 import { isObject, readJsonFile, type JsonObject } from '../core/jsonc.js';
-import { isSafeFileName } from '../core/names.js';
+import { isInside, isSafeFileName } from '../core/names.js';
 import { getClientPaths } from '../core/paths.js';
-import { applyPlans, directoryFingerprint, MANIFEST_NAME, nodeKind, type BackupManifest, type BackupManifestEntry } from '../core/plan.js';
+import { applyPlans, assertResolvesInside, directoryFingerprint, MANIFEST_NAME, nodeKind, type BackupManifest, type BackupManifestEntry, type Plan } from '../core/plan.js';
 import type { ActiveScope, BackupSummary, PathResolveOptions, RestoreOptions, RestoreResult } from '../types.js';
 import { createScopePlan } from './sync.js';
 
+/** Return the canonical `.agents/` directory for `'global'` or `'workspace'`. */
 function canonicalRootFor(scope: ActiveScope, options: PathResolveOptions): string {
   const { canonical } = getClientPaths(options);
   return scope === 'global' ? canonical.globalRoot : canonical.workspaceRoot;
 }
 
+/**
+ * Read and validate `manifest.json` inside a single backup folder.
+ * Filters out any entry with an unsafe backup filename (such as `../...`).
+ *
+ * @param backupDir - Path to a timestamped folder inside `.agents/.backups/`.
+ * @returns Parsed `BackupManifest`, or `null` if missing or invalid.
+ */
 export function readBackupManifest(backupDir: string): BackupManifest | null {
   const raw = readJsonFile<JsonObject>(path.join(backupDir, MANIFEST_NAME), {});
   if (raw.version !== 1 || !Array.isArray(raw.entries)) return null;
@@ -25,11 +55,18 @@ export function readBackupManifest(backupDir: string): BackupManifest | null {
   return { version: 1, createdAt: text(raw.createdAt), command: text(raw.command), entries };
 }
 
+/** Reject path separators or `..` so a tampered manifest cannot read outside the backup directory. */
 function isSafeBackupName(name: unknown): name is string {
   return typeof name === 'string' && path.basename(name) === name && name !== '..';
 }
 
-/** Backups that can be restored, newest first. */
+/**
+ * List backups that can be restored for a scope, sorted newest first.
+ *
+ * @param scope - `'global'` or `'workspace'`.
+ * @param options - Optional path overrides.
+ * @returns Array of backup summaries with ID, timestamp, triggering command, and affected paths.
+ */
 export function listBackupSummaries(scope: ActiveScope, options: PathResolveOptions = {}): BackupSummary[] {
   const dir = path.join(canonicalRootFor(scope, options), '.backups');
   if (!fs.existsSync(dir)) return [];
@@ -48,13 +85,53 @@ export function listBackupSummaries(scope: ActiveScope, options: PathResolveOpti
 function isUntouched(entry: BackupManifestEntry): boolean {
   const kind = nodeKind(entry.path);
   if (kind !== entry.after) return false;
-  if (kind === 'file') return sha256(fs.readFileSync(entry.path, 'utf8')) === entry.sha256After;
+  if (kind === 'file') return sha256(fs.readFileSync(entry.path)) === entry.sha256After;
   if (kind === 'dir') return typeof entry.sha256After === 'string' && directoryFingerprint(entry.path) === entry.sha256After;
   if (kind === 'link') return fs.readlinkSync(entry.path) === entry.linkTargetAfter;
   return kind === 'none';
 }
 
-/** Undo one Onesetup run by putting every path it changed back to its previous state. */
+/** Queue restoring a single backed-up file after confirming the backup path stays inside `.agents/.backups/`. */
+function planFileRestore(plan: Plan, backup: string, target: string, backupsDir: string): void {
+  if (!isInside(backup, backupsDir)) throw new Error('Access denied: backup file must reside inside .agents/.backups.');
+  assertResolvesInside(backup, backupsDir);
+  plan.replace(target, { kind: 'file', bytes: fs.readFileSync(backup) }, `RESTORE ${target}`);
+}
+
+/**
+ * Restore a single file selected from a backup, saving whatever is currently at `targetPath` in a new snapshot.
+ *
+ * @param args - Scope, path to the file inside `.agents/.backups/`, destination path, and path overrides.
+ * @returns Resolved path where the file was restored.
+ * @throws When `targetPath` is blank, is now a directory/symlink, or `backupFilePath` escapes `.agents/.backups/`.
+ */
+export function restoreBackupFile({
+  scope, backupFilePath, targetPath, workspace = process.cwd(), platform = process.platform, ...options
+}: PathResolveOptions & { scope: ActiveScope; backupFilePath: string; targetPath: string }): { restoredTo: string } {
+  if (!targetPath.trim()) throw new Error('Target restore path is required.');
+  const root = canonicalRootFor(scope, { ...options, workspace, platform });
+  const target = path.resolve(targetPath);
+  const kind = nodeKind(target);
+  if (kind !== 'file' && kind !== 'none') throw new Error(`${target} is no longer a file`);
+  const plan = createScopePlan({ scope, command: 'restore backup file', canonicalRoot: root, workspace, platform });
+  planFileRestore(plan, path.resolve(backupFilePath), target, path.join(root, '.backups'));
+  applyPlans([plan]);
+  return { restoredTo: target };
+}
+
+/**
+ * Undo one Onesetup run by putting every path it changed back to its previous state.
+ *
+ * @param options - Scope, optional backup `id` (defaults to the newest backup), `dryRun`, `diff`, `force`, and path overrides.
+ * @returns Restored backup ID, planned/applied change messages, skipped conflicts, optional diff, new backup paths, and exit code (`1` if any conflict was skipped).
+ * @throws When no backups exist for `scope`, `id` is invalid, or the backup manifest cannot be found.
+ *
+ * @example
+ * ```ts
+ * // Undo the most recent workspace sync
+ * const res = runRestore({ scope: 'workspace' });
+ * ```
+ */
 export function runRestore({
   scope,
   id,
@@ -78,6 +155,7 @@ export function runRestore({
 
   const plan = createScopePlan({ scope, command: `restore ${backupId}`, canonicalRoot: root, workspace, platform });
   const conflicts: string[] = [];
+  // Walk entries in reverse order so newly created parent/child operations unwind cleanly.
   for (const entry of [...manifest.entries].reverse()) {
     if (!force && !isUntouched(entry)) {
       conflicts.push(`${entry.path} was changed after this backup was made`);
@@ -86,8 +164,7 @@ export function runRestore({
     const saved = entry.backup === undefined ? null : path.join(backupDir, entry.backup);
     if (entry.before === 'file' && saved) {
       if (nodeKind(entry.path) === 'file' || nodeKind(entry.path) === 'none') {
-        // Restore the exact bytes, including line endings that a normal sync would keep as they are now.
-        plan.replace(entry.path, { kind: 'file', text: fs.readFileSync(saved, 'utf8') }, `RESTORE ${entry.path}`);
+        planFileRestore(plan, saved, entry.path, path.join(root, '.backups'));
       } else {
         conflicts.push(`${entry.path} is no longer a file`);
       }

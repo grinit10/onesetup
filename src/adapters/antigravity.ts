@@ -1,3 +1,17 @@
+/**
+ * @module adapters/antigravity
+ * Client adapter for Antigravity across both global (`~/.gemini/`) and repository scopes.
+ *
+ * What this adapter writes and reads:
+ * - Rules: Global `~/.gemini/GEMINI.md` (using `renderGeminiRules` so Gemini/Antigravity's
+ *   `## Gemini Added Memories` list isn't erased). No workspace rules file is written because
+ *   Antigravity reads `AGENTS.md` in a repository directly.
+ * - Skills: Global `skills` directory; workspace skills already live in `.agents/skills`.
+ * - MCP servers: Global `mcp_config.json` and workspace plugin `mcp_config.json`, under `mcpServers`.
+ * - Hooks: Global `hooks.json` and workspace `.agents/hooks.json`, where each top-level key is a hook ID.
+ * - Subagents: A generated Antigravity plugin folder (`plugin.json` plus `agents/*.md`), created
+ *   whenever you have subagents (or workspace MCP servers) or Onesetup managed one previously.
+ */
 import path from 'node:path';
 import { renderFrontmatter } from '../core/frontmatter.js';
 import { deepEqual } from '../core/fs-utils.js';
@@ -15,7 +29,29 @@ import {
   syncRules,
 } from './_helpers.js';
 
-/** Antigravity keys hooks by ID at the top level of hooks.json. */
+/**
+ * Syncs hook definitions into Antigravity's `hooks.json`, where each top-level property is a hook ID.
+ *
+ * Safety & formatting rules:
+ * - If `hooks.json` already has a different hook with the same ID that Onesetup didn't create,
+ *   it is left untouched and reported to `ctx.conflicts` (unless `ctx.adopt` is true).
+ * - Old hook IDs that Onesetup owned earlier but are no longer active for `'antigravity'` are deleted.
+ * - Hooks with `toolCategory === 'shell'` map to Antigravity's `'run_command'` tool matcher.
+ *
+ * @example
+ * // Resulting shape in hooks.json for a PreToolUse shell hook:
+ * // {
+ * //   "guard-git": {
+ * //     "enabled": true,
+ * //     "PreToolUse": [{ "matcher": "run_command", "hooks": [{ "type": "command", "command": "node ...", "timeout": 15 }] }]
+ * //   }
+ * // }
+ *
+ * @param ctx - Active sync context.
+ * @param filePath - Path to Antigravity's global `hooks.json` or workspace `.agents/hooks.json`.
+ * @param buildCommand - Function that turns a script path into the command Antigravity should run.
+ * @param label - Short description shown in dry-run/plan output.
+ */
 function syncHooks(ctx: SyncContext, filePath: string, buildCommand: (script: string) => string, label: string): void {
   const existing = parseJsonObject(ctx.io.read(filePath), filePath);
   const owned = new Set(ctx.owned('antigravity').hooks);
@@ -41,6 +77,15 @@ function syncHooks(ctx: SyncContext, filePath: string, buildCommand: (script: st
   ctx.record('antigravity', { hooks: managed });
 }
 
+/**
+ * Converts a shared subagent definition into an Antigravity `.md` agent file with YAML frontmatter.
+ *
+ * Read-only subagents (`a.readonly === true`) omit file-editing tools (`write_to_file` and
+ * `replace_file_content`). Every generated agent sets `subagent: true` and `inheritMcp: true`.
+ *
+ * @param a - Subagent definition parsed from `.agents/subagents/`.
+ * @returns Markdown file text with Antigravity frontmatter and a Onesetup header comment.
+ */
 function renderAgent(a: SubagentDef): string {
   const tools = a.readonly
     ? ['view_file', 'run_command', 'search_web', 'send_message']
@@ -50,6 +95,16 @@ function renderAgent(a: SubagentDef): string {
   });
 }
 
+/**
+ * Writes Antigravity's `plugin.json` and fills its dedicated `agents/` folder with subagent `.md` files.
+ *
+ * Because this plugin folder belongs exclusively to Onesetup (`exclusiveDir: true`), existing files
+ * in `agents/` don't raise hand-written subagent conflicts.
+ *
+ * @param ctx - Active sync context.
+ * @param pluginDir - Root folder of the generated Antigravity plugin.
+ * @param description - Description written inside `plugin.json`.
+ */
 function syncPlugin(ctx: SyncContext, pluginDir: string, description: string): void {
   const name = path.basename(pluginDir);
   ctx.io.writeText(
@@ -60,11 +115,17 @@ function syncPlugin(ctx: SyncContext, pluginDir: string, description: string): v
   syncAgents(ctx, 'antigravity', path.join(pluginDir, 'agents'), '.md', renderAgent, { exclusiveDir: true });
 }
 
+/**
+ * Antigravity client adapter for Onesetup.
+ * Manages global `GEMINI.md` (with memories preserved), global skills, global/workspace MCP servers,
+ * hook configs, and generated subagent plugins.
+ */
 export const antigravityAdapter: ClientAdapter = {
   id: 'antigravity',
   label: 'Antigravity',
   capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
 
+  /** Syncs global `GEMINI.md`, global skills, `mcp_config.json`, `hooks.json`, and subagent plugin. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.antigravity.global;
     syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Antigravity global GEMINI.md');
@@ -76,10 +137,11 @@ export const antigravityAdapter: ClientAdapter = {
     }
   },
 
+  /** Syncs workspace `.agents/hooks.json`, plus the workspace plugin (`agents/` and `mcp_config.json`) when needed. */
   syncWorkspace(ctx: SyncContext): void {
     const p = ctx.paths.antigravity.workspace;
     const owned = ctx.owned('antigravity');
-    // Antigravity runs workspace hooks from the folder that holds hooks.json (.agents/).
+    // Antigravity runs workspace hooks with `.agents/` (where hooks.json lives) as the working directory.
     const command = (script: string): string => (/\s/.test(script) ? `node "./${script}"` : `node ./${script}`);
     syncHooks(ctx, p.hooks, command, 'Antigravity workspace .agents/hooks.json');
 
@@ -98,10 +160,12 @@ export const antigravityAdapter: ClientAdapter = {
     }
   },
 
+  /** Returns global `GEMINI.md` for `init --import`; in a repo Antigravity already reads `AGENTS.md`. */
   rulesFiles(paths, scope) {
     return scope === 'global' ? [paths.antigravity.global.rules] : [];
   },
 
+  /** Collects existing global Antigravity skills and `mcpServers` entries for `onesetup init --import`. */
   importExisting({ paths, ignoredDirs }) {
     const p = paths.antigravity.global;
     return {

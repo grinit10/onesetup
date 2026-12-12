@@ -1,12 +1,37 @@
+/**
+ * Shared Tailwind class presets and small UI building blocks (`PageHeader`, `EmptyState`, `Switch`,
+ * `More`) used across all desktop pages so spacing, buttons, and accessible controls look and behave
+ * consistently.
+ */
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+/** Shared base layout and disabled styling for action buttons. */
 const BUTTON = 'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition disabled:opacity-40';
+
+/** Tailwind class string for high-emphasis primary action buttons (for example "Save" or "Update agents"). */
 export const primaryButton = `${BUTTON} bg-primary text-primary-foreground shadow-sm hover:bg-primary-hover`;
+
+/** Tailwind class string for bordered secondary buttons (for example "Refresh" or "Edit in All projects"). */
 export const secondaryButton = `${BUTTON} border border-border bg-card text-foreground shadow-sm hover:bg-accent`;
+
+/** Tailwind class string for standard bordered content cards. */
 export const card = 'rounded-xl border border-border bg-card p-4';
 
-/** What a page is for, in plain words, with its main action on the right. */
+/**
+ * What a page is for, in plain words, with its main action on the right.
+ *
+ * @param props.title - Page heading.
+ * @param props.about - Short plain-English explanation (can include inline JSX like `<code>`).
+ * @param props.children - Optional primary/secondary action buttons aligned to the right.
+ *
+ * @example
+ * ```tsx
+ * <PageHeader title="MCP servers" about="Connect external tools to your agents.">
+ *   <button type="button" className={primaryButton}>Add server</button>
+ * </PageHeader>
+ * ```
+ */
 export function PageHeader({ title, about, children }: { title: string; about: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -19,17 +44,35 @@ export function PageHeader({ title, about, children }: { title: string; about: R
   );
 }
 
+/**
+ * Dashed placeholder box shown when a list (such as skills, hooks, or backups) has no items yet.
+ *
+ * @param props.children - Friendly explanation and optional next step.
+ */
 export function EmptyState({ children }: { children: ReactNode }) {
   return <p className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">{children}</p>;
 }
 
+/** Props accepted by {@link Switch}. */
 interface SwitchProps {
+  /** Whether the toggle is currently on. */
   checked: boolean;
+  /** Accessible name announced by screen readers (`aria-label`). */
   label: string;
+  /** Disables interaction and dims the control while an update is in progress. */
   disabled?: boolean;
+  /** Called with the negated boolean when the user clicks the switch. */
   onChange: (checked: boolean) => void;
 }
 
+/**
+ * Accessible on/off toggle button using `role="switch"` and `aria-checked`.
+ *
+ * @example
+ * ```tsx
+ * <Switch label="Enable server" checked={enabled} onChange={(next) => toggle(next)} />
+ * ```
+ */
 export function Switch({ checked, label, disabled = false, onChange }: SwitchProps) {
   return (
     <button
@@ -49,7 +92,21 @@ export function Switch({ checked, label, disabled = false, onChange }: SwitchPro
   );
 }
 
-/** Something most people do not need, closed until they ask for it. */
+/**
+ * Something most people do not need, closed until they ask for it.
+ * Wraps a native `<details>` disclosure section with a rotating chevron indicator.
+ *
+ * @param props.title - Summary title shown while collapsed.
+ * @param props.hint - Short subtitle explaining what is inside.
+ * @param props.children - Advanced options or diagnostic details revealed when expanded.
+ *
+ * @example
+ * ```tsx
+ * <More title="Advanced details" hint="Watcher log and file paths">
+ *   <pre>{logText}</pre>
+ * </More>
+ * ```
+ */
 export function More({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <details className="group rounded-xl border border-border bg-card">

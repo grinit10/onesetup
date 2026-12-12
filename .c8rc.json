@@ -1,0 +1,9 @@
+{
+  "all": true,
+  "src": [".test-build/src", "templates"],
+  "include": [".test-build/src/**/*.js", "templates/**/*.mjs"],
+  "exclude": [".test-build/src/types.js"],
+  "reporter": ["text", "html", "json-summary"],
+  "reports-dir": "coverage/unit",
+  "temp-directory": "coverage/unit/.v8"
+}

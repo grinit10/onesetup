@@ -1,3 +1,24 @@
+/**
+ * @module core/workspace-import
+ *
+ * Read-only scanner that discovers existing AI client settings inside a repository during `init --import`
+ * without changing any files on disk.
+ *
+ * How it fits into Onesetup:
+ * - Finds extra instruction files (`.claude/CLAUDE.md`, `.cursorrules`, `.windsurfrules`, and always-applied
+ *   `.cursor/rules/*.mdc` rules) that Onesetup will not overwrite and offers to fold into `AGENTS.md`.
+ * - Collects repo-level MCP server configs from adapters, skips any file ignored by git (because gitignored
+ *   configs often contain API keys), and tags servers that use client-specific variable syntax (`${...}`,
+ *   `{env:...}`, `{file:...}`) so they only target their original client.
+ * - Prints helpful notes for file-scoped `.cursor/rules/*.mdc` rules and non-symlinked client skills or
+ *   subagents so the user can decide whether to move them into `.agents/`.
+ *
+ * Safety rules:
+ * - {@link isOwnFile} resolves symlinks and checks {@link isInside} so a planted symlink inside the repo
+ *   cannot pull a private file from outside the checkout into committed `.agents/` files.
+ * - Gitignored MCP config files are never imported into committed `.agents/mcp.json`.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ClientAdapter, ClientId, ClientPathsMap, McpServerDef } from '../types.js';
@@ -6,16 +27,26 @@ import { lstatOrNull } from './fs-utils.js';
 import { isGitIgnored } from './git.js';
 import { isInside } from './names.js';
 
+/** Findings collected by {@link findWorkspaceConfig} without modifying any files on disk. */
 export interface WorkspaceFindings {
-  /** Instruction files outside the ones Onesetup generates, which stay in place after being imported. */
+  /** Extra instruction files found in the repo (such as `.cursorrules`); left untouched after importing. */
   extraRules: string[];
+  /** Importable MCP servers found in client workspace configs, tagged with their source client. */
   mcpServers: Array<{ client: ClientId; id: string; def: McpServerDef }>;
+  /** Helpful messages explaining skipped gitignored files, client-scoped servers, or manual steps for skills/agents. */
   notes: string[];
 }
 
-/** Variables are written differently in each client: `${X}`, `${env:X}`, `${input:X}`, or `{env:X}`. */
+/** Matches client-specific variable syntax such as `${VAR}`, `${env:VAR}`, `${input:VAR}`, `{env:VAR}`, or `{file:...}`. */
 const VARIABLE = /\$\{|\{env:|\{file:/;
 
+/**
+ * Recursively finds regular files matching `pattern` under `dir`, sorted by name.
+ *
+ * @param dir - Starting directory.
+ * @param pattern - Filename regex to match.
+ * @returns Sorted file paths, or `[]` if `dir` does not exist.
+ */
 function listFiles(dir: string, pattern: RegExp): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs
@@ -28,7 +59,14 @@ function listFiles(dir: string, pattern: RegExp): string[] {
     });
 }
 
-/** True for a regular file that really is in the repository, so a planted link cannot pull in a private file. */
+/**
+ * Checks that `filePath` is an existing regular file whose real path (after following symlinks) stays
+ * inside `workspace`, so a symlink cannot trick `init --import` into copying a file from outside the repo.
+ *
+ * @param workspace - Repository root folder.
+ * @param filePath - Candidate file inside the repo.
+ * @returns `true` if `filePath` is a regular file genuinely inside `workspace`.
+ */
 export function isOwnFile(workspace: string, filePath: string): boolean {
   if (!lstatOrNull(filePath)) return false;
   if (!fs.existsSync(filePath)) return false;
@@ -36,7 +74,18 @@ export function isOwnFile(workspace: string, filePath: string): boolean {
   return fs.statSync(real).isFile() && isInside(real, fs.realpathSync(workspace));
 }
 
-/** Look for configuration a repository already has, without changing anything. */
+/**
+ * Scans a repository for existing AI client instructions, MCP servers, and local skills/subagents
+ * without editing anything.
+ *
+ * @example
+ * const found = findWorkspaceConfig({ workspace: '/src/app', paths, adapters });
+ * // found.extraRules -> ['/src/app/.cursorrules']
+ * // found.mcpServers -> [{ client: 'claude-code', id: 'postgres', def: { ... } }]
+ *
+ * @param args - Repository root (`workspace`), resolved `paths`, and enabled `adapters`.
+ * @returns Discovered rules, importable MCP servers, and user-facing migration notes.
+ */
 export function findWorkspaceConfig(args: {
   workspace: string;
   paths: ClientPathsMap;
@@ -53,6 +102,7 @@ export function findWorkspaceConfig(args: {
   const scoped: string[] = [];
   for (const filePath of listFiles(path.join(workspace, '.cursor', 'rules'), /\.mdc$/)) {
     if (path.resolve(filePath) === path.resolve(paths.cursor.workspace.rules) || !isOwnFile(workspace, filePath)) continue;
+    // Only `alwaysApply: true` `.mdc` rules translate cleanly to `AGENTS.md`; glob-scoped rules stay Cursor-only.
     const always = parseFrontmatter(fs.readFileSync(filePath, 'utf8')).meta.alwaysApply === true;
     (always ? found.extraRules : scoped).push(filePath);
   }

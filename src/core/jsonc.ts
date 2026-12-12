@@ -1,14 +1,47 @@
+/**
+ * @module core/jsonc
+ *
+ * Reads and surgically edits JSON and JSONC files (JSON with `//` comments, trailing commas,
+ * and optional UTF-8 BOM headers, which editors and AI tools commonly allow in config files).
+ *
+ * Why surgical editing matters:
+ * - Users keep comments, custom key ordering, and unrelated settings in files like
+ *   `~/.claude/settings.json` or `.vscode/mcp.json`.
+ * - {@link editJsonSection} changes only the keys listed in `set` and `remove` inside a
+ *   chosen `section`, keeping every comment, blank line, indentation style, and line ending intact.
+ * - As a final safety check, {@link editJsonSection} re-parses the updated text and checks
+ *   that every unrelated setting is untouched before returning it.
+ */
+
 import fs from 'node:fs';
 import jsonc, { type ParseError } from 'jsonc-parser';
 import { deepEqual } from './fs-utils.js';
 
+/** A plain JSON object (`{ ... }`, never `null` and never an array). */
 export type JsonObject = Record<string, unknown>;
 
+/**
+ * Checks whether `v` is a plain JSON object (and not `null` or an array).
+ *
+ * @param v - Value to check.
+ * @returns `true` if `v` is a plain object.
+ */
 export function isObject(v: unknown): v is JsonObject {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Parse JSON, tolerating the comments, trailing commas, and BOM that editors allow in their config files. */
+/**
+ * Parses JSON or JSONC text (allowing comments, trailing commas, and a leading UTF-8 BOM).
+ *
+ * @example
+ * parseJsonc('{\n  // user comment\n  "theme": "dark",\n}', 'settings.json');
+ * // => { theme: 'dark' }
+ *
+ * @param text - Raw file text.
+ * @param filePath - File path shown in the error message if parsing fails.
+ * @returns Parsed value, or `undefined` if the file is empty or whitespace-only.
+ * @throws {Error} If there is a syntax error, including the 1-based line number.
+ */
 export function parseJsonc(text: string, filePath: string): unknown {
   const body = text.replace(/^\uFEFF/, '');
   if (!body.trim()) return undefined;
@@ -22,6 +55,15 @@ export function parseJsonc(text: string, filePath: string): unknown {
   return value;
 }
 
+/**
+ * Parses JSON/JSONC text and checks that the top-level value is an object `{ ... }`.
+ * Returns `{}` if `text` is `null` or empty.
+ *
+ * @param text - Raw file text, or `null` if the file does not exist yet.
+ * @param filePath - File path shown in error messages.
+ * @returns Parsed {@link JsonObject}, or `{}` when missing/empty.
+ * @throws {Error} If the syntax is invalid or the top-level value is not an object (for example, an array).
+ */
 export function parseJsonObject(text: string | null, filePath: string): JsonObject {
   const value = text === null ? undefined : parseJsonc(text, filePath);
   if (value === undefined) return {};
@@ -29,6 +71,19 @@ export function parseJsonObject(text: string | null, filePath: string): JsonObje
   return value;
 }
 
+/**
+ * Reads a JSON/JSONC object file from disk, returning `fallback` if the file does not exist
+ * or contains only whitespace/BOM.
+ *
+ * @example
+ * const cfg = readJsonFile('/repo/.agents/onesetup.config.json', { clients: ['claude-code'] });
+ *
+ * @typeParam T - Expected object shape.
+ * @param filePath - Path to the JSON/JSONC file.
+ * @param fallback - Value returned when the file is missing or blank.
+ * @returns Parsed object as `T`, or `fallback`.
+ * @throws {Error} If the file has content that is invalid JSONC or not a JSON object.
+ */
 export function readJsonFile<T extends object>(filePath: string, fallback: T): T {
   if (!fs.existsSync(filePath)) return fallback;
   const text = fs.readFileSync(filePath, 'utf8');
@@ -36,12 +91,23 @@ export function readJsonFile<T extends object>(filePath: string, fallback: T): T
   return parseJsonObject(text, filePath) as T;
 }
 
-/** Set one value, inserting text only where it is needed so neighbouring lines keep their exact layout. */
+/**
+ * Inserts or updates a single key inside JSONC text by splicing only the characters that need
+ * to change, so surrounding comments and formatting stay untouched.
+ *
+ * Creates missing parent objects automatically when `parent` does not exist yet, and keeps
+ * trailing inline comments and trailing commas on the previous property intact.
+ *
+ * @param text - Current JSONC text (without BOM).
+ * @param keys - Property path from the root object to the key (for example, `['mcpServers', 'github']`).
+ * @param value - Value to serialize at `keys`.
+ * @param style - Indentation string and line ending (`\n` or `\r\n`) detected from the file.
+ * @returns Updated JSONC text.
+ */
 function setValue(text: string, keys: string[], value: unknown, style: { indent: string; eol: string }): string {
   const { indent, eol } = style;
-  const root = jsonc.parseTree(text, [], { allowTrailingComma: true });
-  const key = keys.at(-1);
-  if (!root || key === undefined) throw new Error('Cannot edit an empty JSON document.');
+  const root = jsonc.parseTree(text, [], { allowTrailingComma: true })!;
+  const key = keys.at(-1)!;
 
   const pad = indent.repeat(keys.length);
   const render = (v: unknown): string => JSON.stringify(v, null, indent).split('\n').join(`${eol}${pad}`);
@@ -53,6 +119,7 @@ function setValue(text: string, keys: string[], value: unknown, style: { indent:
 
   const parentKeys = keys.slice(0, -1);
   const parent = parentKeys.length > 0 ? jsonc.findNodeAtLocation(root, parentKeys) : root;
+  // If an intermediate object (like `mcpServers`) is missing, create it holding `{ [key]: value }`.
   if (!parent) return setValue(text, parentKeys, { [key]: value }, style);
 
   const property = `${JSON.stringify(key)}: ${render(value)}`;
@@ -63,31 +130,56 @@ function setValue(text: string, keys: string[], value: unknown, style: { indent:
   const tail = text.slice(afterLast, parent.offset + parent.length - 1);
   const restOfLine = /^([ \t]*(,?)[ \t]*(?:\/\/[^\r\n]*)?)\r?\n/.exec(tail);
   if (!restOfLine) {
+    // Handle one-line `{ "a": 1 }` objects or multiline objects whose closing `}` shares the last line.
     const sameLine = !/\n/.test(text.slice(parent.offset, afterLast));
     return splice(afterLast, 0, sameLine ? `, ${property}` : `,${eol}${pad}${property}`);
   }
-  // Add the new line after any comment that trails the last property, reusing an existing trailing comma.
-  const line = restOfLine[1] ?? '';
+  // Insert after any trailing `// comment` on the last property's line, preserving trailing-comma style.
+  const line = restOfLine[1]!;
   const hasComma = restOfLine[2] === ',';
   return splice(afterLast, line.length, `${hasComma ? '' : ','}${line}${eol}${pad}${property}${hasComma ? ',' : ''}`);
 }
 
+/**
+ * Describes which keys to add/update and which keys to delete inside one object path of a JSON file.
+ */
 export interface JsonSectionEdit {
-  /** Path to the object being edited; `[]` is the document root. */
+  /** Path to the target object; use `[]` to edit top-level keys, or `['mcpServers']` for a nested block. */
   section: string[];
+  /** Keys and values to insert or overwrite inside `section`. */
   set: JsonObject;
+  /** Keys to remove from `section` if they exist. */
   remove: string[];
 }
 
 /**
- * Change only the named keys of one object, leaving comments, formatting, key order, and every other
- * value in the document alone. The result is re-parsed and compared before it is returned.
+ * Updates only the requested keys inside one object of a JSON/JSONC file, leaving comments,
+ * indentation, line endings, key order, and all other settings exactly as they were.
+ *
+ * Before returning, re-parses the result and compares it against an in-memory expected copy so
+ * Onesetup never accidentally alters settings it does not manage.
+ *
+ * @example
+ * const before = '{\n  // keep me\n  "theme": "dark",\n  "mcpServers": { "old": {}, "custom": {} }\n}\n';
+ * editJsonSection(before, 'settings.json', {
+ *   section: ['mcpServers'],
+ *   set: { docs: { url: 'https://example.com/mcp' } },
+ *   remove: ['old'],
+ * });
+ * // Keeps `"// keep me"`, `"theme": "dark"`, and `"custom": {}`; removes `"old"` and adds `"docs"`.
+ *
+ * @param text - Existing file text, or `null` when creating a new file from scratch.
+ * @param filePath - File path used in error messages.
+ * @param edit - Which object path (`section`) to edit, keys to `set`, and keys to `remove`.
+ * @returns Updated JSON/JSONC text with any original UTF-8 BOM preserved.
+ * @throws {Error} If `section` exists as a non-object, JSONC is invalid, or an unrelated key changed.
  */
 export function editJsonSection(text: string | null, filePath: string, edit: JsonSectionEdit): string {
   const bom = text?.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = (text ?? '').slice(bom.length);
   let body = source.trim() ? source : '{}\n';
 
+  // Build an independent expected copy in memory so we can verify afterwards that only `edit` keys changed.
   const expected = structuredClone(parseJsonObject(body, filePath));
   let target = expected;
   for (const key of edit.section) {

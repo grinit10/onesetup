@@ -1,25 +1,66 @@
+/**
+ * @fileoverview "Undo & backups" page for the Onesetup desktop app.
+ *
+ * Before Onesetup overwrites or deletes any agent configuration file, it saves
+ * a backup snapshot. This page lets the user either roll back an entire
+ * change at once (when `restorable` is true) or inspect individual backed-up
+ * files and restore a single file to any target path on disk.
+ *
+ * @example
+ * // A typical backup snapshot listed on the left might contain:
+ * // - Label: "Today, 2:15 PM" (from timestamp "2026-05-01T14-15-00Z")
+ * // - Files: [".claude/CLAUDE.md", ".codex/AGENTS.md"]
+ * // Clicking a file previews its contents on the right and pre-fills
+ * // "Put it back here" with its guessed original path.
+ */
 import { useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { card, EmptyState, PageHeader, primaryButton, secondaryButton } from '../components/ui';
 import type { ActiveScope, BackupEntry } from '../types/ipc';
 import { backupDate, backupLabel, plural } from '../words';
 
+/** Props passed to {@link BackupsPage}. */
 interface BackupsPageProps {
+  /** Whether the user is currently viewing global ("All projects") or a single project's backups. */
   scope: ActiveScope;
+  /** Absolute path to the active project folder (used when `scope` is `'workspace'`). */
   workspace: string;
+  /** List of recorded backup snapshots and their individual saved files. */
   backups: BackupEntry[];
+  /** Shows a toast banner in the desktop app when reading or restoring fails or succeeds. */
   notify: (kind: 'success' | 'error', message: string) => void;
-  /** Actions resolve to false when they failed. */
+  /** Rolls back an entire backup snapshot by ID; resolves to false when it failed. */
   onRestoreSnapshot: (id: string) => Promise<boolean>;
+  /** Copies a single backed-up file back to `targetPath`; resolves to false when it failed. */
   onRestoreBackup: (backupFilePath: string, targetPath: string) => Promise<boolean>;
 }
 
+/**
+ * Renders the "Undo & backups" page with a list of snapshots on the left
+ * and an individual file preview + restore form on the right.
+ *
+ * @param props - Component props; see {@link BackupsPageProps}.
+ * @returns The backups page view.
+ */
 export function BackupsPage({ scope, workspace, backups, notify, onRestoreSnapshot, onRestoreBackup }: BackupsPageProps) {
+  /** Currently selected individual file from a backup snapshot, shown in the right-hand pane. */
   const [selectedFile, setSelectedFile] = useState<BackupEntry['files'][number] | null>(null);
+  /** Text contents of `selectedFile` loaded asynchronously from disk. */
   const [previewText, setPreviewText] = useState('');
+  /** Destination path where the user wants to restore `selectedFile`. */
   const [restoreTarget, setRestoreTarget] = useState('');
+  /**
+   * Tracks the latest `fullPath` requested by the user so an older, slower file
+   * read cannot overwrite the preview after the user clicks a different file.
+   */
   const inspected = useRef('');
 
+  /**
+   * Selects a backed-up file, pre-fills its restore path, and reads its contents
+   * from the main process for previewing.
+   *
+   * @param f - The backed-up file entry the user clicked.
+   */
   const handleInspect = async (f: BackupEntry['files'][number]) => {
     setSelectedFile(f);
     setRestoreTarget(f.guessedTarget || '');
@@ -34,8 +75,9 @@ export function BackupsPage({ scope, workspace, backups, notify, onRestoreSnapsh
     }
   };
 
-  // Newest first, and backups that are not named after a moment at the end.
+  /** Converts a backup folder timestamp into milliseconds, placing non-date names at the end. */
   const time = (b: BackupEntry) => backupDate(b.timestamp)?.getTime() ?? 0;
+  // Sort newest first; backups that are not named after a moment get 0 and land at the end.
   const ordered = [...backups].sort((a, b) => time(b) - time(a));
 
   return (

@@ -1,8 +1,30 @@
 /**
- * `onesetup watch`: keep every agent in step while you work. It notices when an agent writes to its memory, or when
- * you change a file in `~/.agents/`, and runs a sync. In the background it starts when you log in.
+ * `onesetup watch` — keeps every AI client in step automatically while you work.
+ *
+ * How it works:
+ * - Watches `~/.agents/`, registered workspace `.agents/` folders, and client memory stores
+ *   (Hermes, OpenClaw, Gemini/Antigravity, Claude Code) using both OS filesystem events (`fs.watch`)
+ *   and a fallback polling interval (`POLL_MS`, 15 s) for network drives or missed events.
+ * - Debounces rapid bursts of edits (`SETTLE_MS`, 1.5 s) and compares a metadata fingerprint
+ *   (`watchSignature`) before running `syncEverything`.
+ * - Coordinates a single background daemon per `~/.agents/.state/watch.lock` lease file using a
+ *   process ID + UUID token + heartbeat timestamp, and installs OS login entries (VBScript on
+ *   Windows, LaunchAgent `.plist` on macOS, `.desktop` autostart on Linux) when enabled.
+ *
+ * Safety rules:
+ * - Never sends OS signals to arbitrary PIDs when stopping (`stopBackgroundWatcher` writes a
+ *   `.stop` file containing the active lease token so only the matching watcher exits cleanly).
+ * - Truncates its own log file at `MAX_LOG_BYTES` (512 KiB) and ignores `.state`, `.backups`,
+ *   `.lock`, and `.tmp` files when computing change signatures so syncing does not trigger itself.
+ *
+ * @example
+ * ```ts
+ * // Turn on background watching and login autostart
+ * const status = setWatchEnabled(true);
+ * console.log(status.running, status.workspaces);
+ * ```
  */
-import { spawn } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfigPath, isInitialized } from '../core/canonical.js';
 import { findExecutable } from '../core/exec.js';
-import { atomicWriteFile, ensureDir, isSameLocation } from '../core/fs-utils.js';
+import { atomicWriteFile, ensureDir, errorMessage, isSameLocation } from '../core/fs-utils.js';
 import { editJsonSection, isObject, readJsonFile } from '../core/jsonc.js';
 import { claudeProjectDirs } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
@@ -22,12 +44,18 @@ import { runSync } from './sync.js';
 const SETTLE_MS = 1500;
 /** Changes that the file system does not report, such as on network drives, are still found this often. */
 const POLL_MS = 15_000;
+/** How often the watcher checks its lock lease and stop-request file. */
 const CONTROL_MS = 250;
+/** How often the running watcher refreshes the mtime of `watch.lock` to prove it is still alive. */
 const HEARTBEAT_MS = 2_000;
+/** Age after which an unrefreshed `watch.lock` is considered stale (60 seconds). */
 const LEASE_MS = 60_000;
+/** Maximum size of `watch.log` (512 KiB) before the oldest half is trimmed. */
 const MAX_LOG_BYTES = 512 * 1024;
+/** Display name used in Windows Startup `.vbs` and Linux `.desktop` autostart entries. */
 const AUTOSTART_NAME = 'Onesetup watch';
 
+/** Paths under `~/.agents/.state/` used for locking, status reporting, logging, and workspace tracking. */
 interface WatchFiles {
   dir: string;
   lease: string;
@@ -37,6 +65,7 @@ interface WatchFiles {
   workspaces: string;
 }
 
+/** Build the `.state/` file paths inside the global canonical root. */
 function watchFiles(globalRoot: string): WatchFiles {
   const dir = path.join(globalRoot, '.state');
   return {
@@ -49,6 +78,7 @@ function watchFiles(globalRoot: string): WatchFiles {
   };
 }
 
+/** Normalize optional path inputs (`home`, `platform`, `env`, `workspace`) and locate `.state/` files. */
 function resolve(opts: PathResolveOptions): Required<PathResolveOptions> & { globalRoot: string; files: WatchFiles } {
   const home = opts.home ?? os.homedir();
   const platform = opts.platform ?? process.platform;
@@ -58,7 +88,7 @@ function resolve(opts: PathResolveOptions): Required<PathResolveOptions> & { glo
   return { home, platform, env, workspace, globalRoot, files: watchFiles(globalRoot) };
 }
 
-/** Whether a process is still running. Signal 0 only checks. */
+/** Whether a process is still running. Signal 0 only checks without terminating anything. */
 function isAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -69,11 +99,13 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/** Ownership record stored inside `watch.lock` and `watch.stop`. */
 interface WatchLease {
   pid: number;
   token: string;
 }
 
+/** Parse a lease JSON file, returning `null` if missing, malformed, or missing a valid `pid`/`token`. */
 function readLease(file: string): WatchLease | null {
   try {
     const value: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -84,6 +116,7 @@ function readLease(file: string): WatchLease | null {
   }
 }
 
+/** Return the active lease only if `watch.lock` is fresh (within `LEASE_MS`) and its PID is still alive. */
 function activeLease(file: string): WatchLease | null {
   const lease = readLease(file);
   const modified = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
@@ -93,14 +126,28 @@ function activeLease(file: string): WatchLease | null {
 // ---------------------------------------------------------------------------------------------------------------
 // Repositories to watch
 
-/** Repositories whose memory and setup the watcher keeps in step, besides the global setup. */
+/**
+ * Return the list of initialized workspace repositories whose memory and setup the watcher keeps in
+ * step alongside the global setup.
+ *
+ * @param opts - Optional path overrides.
+ * @returns Absolute repository paths still containing an initialized `.agents/` folder.
+ */
 export function listWatchedWorkspaces(opts: PathResolveOptions = {}): string[] {
   const { files } = resolve(opts);
   const raw = readJsonFile<{ workspaces?: unknown }>(files.workspaces, {}).workspaces;
   return Array.isArray(raw) ? raw.filter((w): w is string => typeof w === 'string' && isInitialized(path.join(w, '.agents'))) : [];
 }
 
-/** Add a repository to the watcher, or take it off. Only repositories that use Onesetup are added. */
+/**
+ * Add a repository to the watcher's list, or remove it.
+ * Only initialized repositories (never the home folder itself) are added.
+ *
+ * @param repo - Repository root path.
+ * @param watched - `true` to watch, `false` to stop watching.
+ * @param opts - Optional path overrides.
+ * @returns Updated list of watched repository paths.
+ */
 export function setWatchedWorkspace(repo: string, watched: boolean, opts: PathResolveOptions = {}): string[] {
   const { files, home } = resolve(opts);
   const root = path.resolve(repo);
@@ -115,7 +162,13 @@ export function setWatchedWorkspace(repo: string, watched: boolean, opts: PathRe
 // ---------------------------------------------------------------------------------------------------------------
 // What to watch
 
-/** Folders and files whose change means a sync is due: the canonical setup, and every store of memory. */
+/**
+ * List every directory and file whose modification means a sync should run: the global canonical
+ * setup, every client memory store, and every watched repository's `.agents/` and project memory.
+ *
+ * @param opts - Optional path overrides.
+ * @returns Deduplicated array of paths to watch and fingerprint.
+ */
 export function watchedPaths(opts: PathResolveOptions = {}): string[] {
   const { home, platform, env, globalRoot } = resolve(opts);
   const paths = getClientPaths({ home, platform, env, workspace: home });
@@ -176,14 +229,25 @@ export function watchSignature(paths: readonly string[]): string {
 // ---------------------------------------------------------------------------------------------------------------
 // Syncing
 
+/** Summary of one watcher sync pass across global and watched repository scopes. */
 export interface WatchSyncReport {
+  /** ISO-8601 timestamp when the sync pass started. */
   at: string;
+  /** Change messages produced across all synced scopes. */
   changes: string[];
+  /** Conflict messages for human-managed files left untouched. */
   conflicts: string[];
+  /** Combined error text if any scope threw during sync, or `null` when all succeeded. */
   error: string | null;
 }
 
-/** One round: the global setup, and each watched repository with its own setup and memory. */
+/**
+ * Run one sync round covering the global setup and every watched repository.
+ * Errors in one repository are recorded in `report.error` so other repositories still sync.
+ *
+ * @param opts - Optional path overrides.
+ * @returns Sync report with timestamp, changes, conflicts, and any error string.
+ */
 export function syncEverything(opts: PathResolveOptions = {}): WatchSyncReport {
   const { home, platform, env, globalRoot } = resolve(opts);
   const report: WatchSyncReport = { at: new Date().toISOString(), changes: [], conflicts: [], error: null };
@@ -194,7 +258,7 @@ export function syncEverything(opts: PathResolveOptions = {}): WatchSyncReport {
       report.changes.push(...result.changes);
       report.conflicts.push(...result.conflicts);
     } catch (err) {
-      errors.push(`${workspace === home ? 'global' : workspace}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`${workspace === home ? 'global' : workspace}: ${errorMessage(err)}`);
     }
   };
   if (isInitialized(globalRoot)) run(home, 'global');
@@ -203,12 +267,14 @@ export function syncEverything(opts: PathResolveOptions = {}): WatchSyncReport {
   return report;
 }
 
+/** Append a timestamped line to `watch.log`, keeping the file bounded to `MAX_LOG_BYTES`. */
 function appendLog(files: WatchFiles, line: string): void {
   try {
     ensureDir(files.dir);
     const size = fs.statSync(files.log, { throwIfNoEntry: false })?.size ?? 0;
     if (size > MAX_LOG_BYTES) {
       const kept = fs.readFileSync(files.log, 'utf8').slice(-MAX_LOG_BYTES / 2);
+      // Start at the next newline so the truncated log does not begin with a partial line.
       fs.writeFileSync(files.log, kept.slice(kept.indexOf('\n') + 1), { mode: 0o600 });
     }
     fs.appendFileSync(files.log, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
@@ -217,10 +283,12 @@ function appendLog(files: WatchFiles, line: string): void {
   }
 }
 
+/** Handle returned by `startWatcher` and `runWatchLoop` to force a sync or shut down cleanly. */
 export interface Watcher {
   /** Sync now, as if something had changed. */
-  trigger(): void;
-  stop(): void;
+  trigger(this: void): void;
+  /** Stop watching and clear timers/file watchers. */
+  stop(this: void): void;
 }
 
 /**
@@ -374,7 +442,13 @@ export function runWatchLoop(opts: WatchOptions = {}): Watcher {
 // ---------------------------------------------------------------------------------------------------------------
 // The background process and starting it at login
 
-/** How to run `onesetup`: this Node.js with this script, or the installed command when this is not Node.js. */
+/**
+ * Resolve the executable and arguments used to spawn `onesetup` in the background: prefers the
+ * current Node.js + `onesetup.js` script when not running inside Electron, falling back to
+ * `onesetup` on `PATH`.
+ *
+ * @throws When running outside the CLI script (e.g. Electron) and `onesetup` is not found on `PATH`.
+ */
 export function cliCommand(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): { file: string; args: string[] } {
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'onesetup.js');
   if (!process.versions.electron && fs.existsSync(script)) return { file: process.execPath, args: [script] };
@@ -383,14 +457,21 @@ export function cliCommand(env: NodeJS.ProcessEnv = process.env, home = os.homed
   return { file: installed, args: [] };
 }
 
-/** Start the watcher as a background process. Does nothing when one is already running. */
+/**
+ * Start the watcher as a detached background process. Does nothing and returns the existing PID if
+ * a watcher is already running.
+ *
+ * @param opts - Optional path overrides or custom CLI command.
+ * @returns PID of the running or newly spawned watcher process.
+ */
 export function startBackgroundWatcher(opts: WatchOptions = {}): number {
   const { files, env, home } = resolve(opts);
   const running = activeLease(files.lease);
   if (running) return running.pid;
   const { file, args } = opts.command ?? cliCommand(env, home);
   const batch = /\.(?:bat|cmd)$/i.test(file);
-  const child = spawn(batch ? `"${file}" watch --background` : file, batch ? [] : [...args, 'watch', '--background'], {
+  // Windows `.cmd`/`.bat` shims cannot be spawned directly without a shell; wrap the quoted path in `shell: true`.
+  const child = childProcess.spawn(batch ? `"${file}" watch --background` : file, batch ? [] : [...args, 'watch', '--background'], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
@@ -421,6 +502,7 @@ export function autostartPath({ home = os.homedir(), platform = process.platform
   return path.join(envDir(env.XDG_CONFIG_HOME, home) ?? path.join(home, '.config'), 'autostart', 'onesetup-watch.desktop');
 }
 
+/** Escape XML special characters before embedding paths inside a macOS LaunchAgent `.plist`. */
 const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The login entry for a command. Each system has its own way of starting a program without a window. */
@@ -458,6 +540,13 @@ function saveWatchSetting(globalRoot: string, enabled: boolean): void {
   atomicWriteFile(configPath, editJsonSection(text, configPath, { section: ['memory'], set: { watch: enabled }, remove: [] }));
 }
 
+/**
+ * Read the current state of the background watcher, login autostart entry, config setting,
+ * watched repositories, last sync report, and tail of `watch.log`.
+ *
+ * @param opts - Optional path overrides.
+ * @returns Full `WatchStatus` snapshot.
+ */
 export function getWatchStatus(opts: PathResolveOptions = {}): WatchStatus {
   const resolved = resolve(opts);
   const { files } = resolved;

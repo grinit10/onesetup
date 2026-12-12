@@ -1,12 +1,36 @@
+/**
+ * `onesetup init` — sets up Onesetup's canonical source folder (`~/.agents/` for global,
+ * `<repo>/.agents/` for a workspace), optionally imports your existing rules, profile docs,
+ * skills, and MCP servers from installed AI tools, and updates `.gitignore` for workspace local state.
+ *
+ * How it fits into Onesetup:
+ * - `init` creates the single source of truth that `onesetup sync` later projects into every client.
+ * - By default, workspace init imports existing repo rules and MCP configs (when `.agents/` is new),
+ *   whereas global init only imports existing client assets when `--import` (`importExisting: true`)
+ *   is passed.
+ *
+ * Safety rules:
+ * - Refuses to initialize a workspace inside your home directory (because `~` is the global scope).
+ * - Never overwrites existing canonical files unless `--force` (`force: true`) is passed, and always
+ *   backs up overwritten files via `Plan` before replacing them.
+ * - When updating `.gitignore`, skill directories that already contain real (non-symlink) directories
+ *   are left tracked in git so team-committed skills are not hidden.
+ *
+ * @example
+ * ```ts
+ * // Initialize global ~/.agents/ and import existing client instructions, skills, and MCP servers
+ * const res = runInit({ scope: 'global', importExisting: true });
+ * ```
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isGeneratedByOnesetup, rulesBody } from '../adapters/_helpers.js';
+import { rulesBody } from '../adapters/_helpers.js';
 import { meaningfulText, PROFILE_FILES, PROFILE_IDS, PROFILE_TEMPLATES } from '../core/profile.js';
 import { ALL_ADAPTERS, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
-import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath } from '../core/canonical.js';
+import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath, isGeneratedByOnesetup } from '../core/canonical.js';
 import { detectInstalledClients, detectWorkspaceClients } from '../core/detect.js';
-import { deepEqual, isSameLocation, normalizeEol } from '../core/fs-utils.js';
+import { deepEqual, errorMessage, isSameLocation, normalizeEol } from '../core/fs-utils.js';
 import { parseJsonObject, readJsonFile } from '../core/jsonc.js';
 import { mcpCore } from '../core/mcp.js';
 import { getClientPaths } from '../core/paths.js';
@@ -28,8 +52,17 @@ import type {
 import { createScopePlan } from './sync.js';
 import { setWatchEnabled, setWatchedWorkspace } from './watch.js';
 
+/** Pretty-print JSON with a trailing newline for newly created canonical config files. */
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 
+/**
+ * Build the starter hook entries enabled for every new canonical root:
+ * 1. `guard-dangerous-git.mjs` (blocks destructive git commands before shell tool execution)
+ * 2. `session-memory-inject.mjs` (injects active memory and handoffs when a session starts)
+ *
+ * @param prefix - ID prefix (`'onesetup'` for global, `'workspace'` for repo) to keep hook IDs unique.
+ * @returns Default hook manifest entries.
+ */
 function defaultHooks(prefix: string): HookManifestEntry[] {
   return [
     {
@@ -44,7 +77,16 @@ function defaultHooks(prefix: string): HookManifestEntry[] {
   ];
 }
 
-/** Files every new canonical root starts with, relative to `.agents/`. */
+/**
+ * Return the starter files created inside a new canonical root (paths relative to `.agents/`).
+ * Global scope adds shared memory, profile docs (`SOUL.md`, `IDENTITY.md`, `TOOLS.md`), and handoff
+ * archives; workspace scope adds `DECISIONS.md` and `memory/local/` handoff files.
+ *
+ * @param scope - `'global'` or `'workspace'`.
+ * @param clients - Client IDs written into `onesetup.config.json`.
+ * @param configName - Config filename (`onesetup.config.json`).
+ * @returns Map of relative file paths to initial file contents.
+ */
 function scaffoldFiles(scope: ActiveScope, clients: string[], configName: string): Record<string, string> {
   const shared = {
     [configName]: json({ version: 1, clients, ignoreSkillDirs: [] }),
@@ -154,6 +196,10 @@ function importServers(args: {
   return added;
 }
 
+/**
+ * Import existing skills and MCP servers from every client adapter into the global `~/.agents/` root.
+ * Duplicate skills (already planned or already on disk without `--force`) are skipped.
+ */
 function importGlobalAssets(args: {
   plan: Plan;
   root: string;
@@ -168,8 +214,7 @@ function importGlobalAssets(args: {
   const plannedSkills = new Set<string>();
 
   for (const adapter of ALL_ADAPTERS) {
-    const found = adapter.importExisting?.({ paths, ignoredDirs });
-    if (!found) continue;
+    const found = adapter.importExisting!({ paths, ignoredDirs });
 
     for (const s of found.skills) {
       const dest = path.join(root, 'skills', s.name);
@@ -220,6 +265,19 @@ function chooseWorkspaceClients(workspace: string, installed: DetectedClient[]):
   return { clients: [...DEFAULT_WORKSPACE_CLIENTS], reason: 'the defaults' };
 }
 
+/**
+ * Initialize Onesetup in global (`~/.agents/`), workspace (`<repo>/.agents/`), or both scopes.
+ *
+ * @param options - Target scope, client filter (`--clients`), import/force/watch flags, and path overrides.
+ * @returns Summary of created files, imported assets, chosen clients per scope, warnings, notes, and backup paths.
+ * @throws When `scope` is `'workspace'` (or resolves to it) while `workspace` is the user's home directory.
+ *
+ * @example
+ * ```ts
+ * // Initialize the current repository with auto-detected workspace clients
+ * const result = runInit({ scope: 'workspace', workspace: '/path/to/repo' });
+ * ```
+ */
 export function runInit({
   scope = 'global',
   clientsArg = '',
@@ -316,7 +374,7 @@ export function runInit({
       const status = setWatchEnabled(true, { home, platform, env, workspace, quiet: true });
       result.notes.push(`The watcher is ${status.running ? 'running' : 'starting'}, and starts when you log in: memory and setup changes reach every agent by themselves. Stop it with "onesetup watch disable".`);
     } catch (err) {
-      result.warnings.push(`The background watcher was not started: ${err instanceof Error ? err.message : String(err)}`);
+      result.warnings.push(`The background watcher was not started: ${errorMessage(err)}`);
     }
   }
 

@@ -1,3 +1,25 @@
+/**
+ * Electron main process entry point for the Onesetup desktop application.
+ *
+ * In plain terms, this file is the "launcher and security gatekeeper" for the desktop app:
+ * - It starts the desktop window and loads either the Vite dev server (during development)
+ *   or the built React UI (`dist-renderer/index.html`) when packaged.
+ * - It registers every `onesetup:*` IPC handler so the UI can read and update agent configs
+ *   through `service.ts` and manage the standalone CLI through `terminal-command.ts`.
+ * - It handles special non-window launch modes: running the background memory watcher
+ *   (`watch --background`), installing/removing the terminal command (`--install-terminal-command` /
+ *   `--remove-terminal-command`), and running an automated headless startup check (`--smoke-test`).
+ *
+ * Safety rules and OS quirks:
+ * - The window runs with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
+ *   Every IPC handler goes through `handle()`, which checks `isOwnPage()` so no external or
+ *   unexpected page can ever trigger file writes or launch programs.
+ * - Popups (`setWindowOpenHandler`) and navigating away from the app (`will-navigate`) are blocked.
+ * - Portable builds (Linux AppImage and Windows portable `.exe`) unpack into a temporary folder
+ *   each time they run, so `terminalOpts.app` is set to `null` for them while `watcherCommand`
+ *   points to the permanent `APPIMAGE` or `PORTABLE_EXECUTABLE_FILE` path instead.
+ */
+
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,9 +28,12 @@ import * as service from './service.js';
 import { runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 
+/** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+/** When true, runs an invisible startup verification (`--smoke-test`) and exits with code 0 or 1. */
 const isSmokeTest = process.argv.includes('--smoke-test');
 
+/** Path to the packaged React UI entry point (`desktop/dist-renderer/index.html`). */
 const indexHtml = path.resolve(__dirname, '..', 'dist-renderer', 'index.html');
 
 // Only an unpackaged build may load its UI over HTTP.
@@ -16,15 +41,34 @@ const devUrl = app.isPackaged
   ? ''
   : process.env.VITE_DEV_SERVER_URL || (process.argv.includes('--dev') ? 'http://localhost:5173' : '');
 
-// An AppImage and the Windows version without an installer run from a temporary folder.
+// An AppImage and the Windows version without an installer run from a temporary folder,
+// so the terminal launcher cannot rely on `process.execPath` staying at the same path.
 const terminalOpts = { app: process.env.APPIMAGE || process.env.PORTABLE_EXECUTABLE_FILE ? null : process.execPath };
+/**
+ * Command used by OS scheduled/background tasks to run `onesetup watch --background`.
+ * Packaged builds invoke the app binary directly; unpackaged dev builds pass the `desktop` folder to Electron.
+ */
 const watcherCommand = {
   file: process.env.APPIMAGE || process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
   args: app.isPackaged ? [] : [path.resolve(__dirname, '..')],
 };
 
-/** Agents and checks started from this window should find the command too, without restarting the app. */
+/**
+ * Adds the installed `onesetup-cli/bin` directory to this Electron process's `PATH` if it is not already there.
+ *
+ * Agents and CLI checks spawned from this desktop window inherit `process.env`, so updating `PATH`
+ * in memory lets them find `onesetup` immediately without requiring the user to restart the app.
+ *
+ * @example
+ * // On Windows, `process.env.Path` is preserved by matching key name case-insensitively:
+ * // Before: Path = "C:\\Windows\\System32"
+ * // After:  Path = "C:\\Windows\\System32;C:\\Users\\Ada\\AppData\\Local\\onesetup-cli\\bin"
+ *
+ * @param status Current terminal command status returned by `installTerminalCommand` or `getTerminalCommand`.
+ * @returns The same `status` object unchanged so calls can be chained in IPC handlers.
+ */
 function addCommandToOwnPath(status: TerminalCommandStatus): TerminalCommandStatus {
+  // Windows stores PATH under "Path" rather than "PATH"; look up the actual key so we do not create a duplicate.
   const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
   const dirs = (process.env[key] ?? '').split(path.delimiter);
   const bin = path.join(status.folder, 'bin');
@@ -32,7 +76,14 @@ function addCommandToOwnPath(status: TerminalCommandStatus): TerminalCommandStat
   return status;
 }
 
-/** Two options do the same as the buttons in the window, for scripts and the Windows uninstaller. */
+/**
+ * Handles `--install-terminal-command` and `--remove-terminal-command` CLI flags for packaged builds.
+ *
+ * Two options do the same as the buttons in the window, for scripts and the Windows uninstaller:
+ * when passed, the app performs the install or removal silently without opening a window and exits.
+ *
+ * @returns `true` if a terminal-command flag was handled (after calling `app.exit`), or `false` to continue normal startup.
+ */
 function runTerminalOption(): boolean {
   const install = process.argv.includes('--install-terminal-command');
   if (!app.isPackaged || (!install && !process.argv.includes('--remove-terminal-command'))) return false;
@@ -47,7 +98,14 @@ function runTerminalOption(): boolean {
   return true;
 }
 
-/** True only for the bundled UI, or the development server that stands in for it. */
+/**
+ * Checks whether a URL belongs to Onesetup's own UI page.
+ *
+ * True only for the bundled `index.html` file, or the development server origin that stands in for it.
+ *
+ * @param url Full URL string from a navigation event or IPC `senderFrame`.
+ * @returns `true` when the URL is Onesetup's own page; `false` for anything else or malformed URLs.
+ */
 function isOwnPage(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -58,7 +116,19 @@ function isOwnPage(url: string): boolean {
   }
 }
 
-/** The handlers write files and start programs, so they answer nothing but the app's own page. */
+/**
+ * Registers an `ipcMain.handle` listener that refuses calls from any page other than Onesetup's own UI.
+ *
+ * Because these handlers write canonical files and launch external agents, every request must
+ * come from `isOwnPage(event.senderFrame.url)`.
+ *
+ * @example
+ * handle('onesetup:getRules', (_e, opts) => service.getRules(opts));
+ *
+ * @param channel IPC channel name (for example, `'onesetup:getDashboard'`).
+ * @param listener Handler function invoked after the sender frame passes `isOwnPage`.
+ * @throws {Error} When an IPC message originates from a frame URL that is not Onesetup's own page.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the same signature as ipcMain.handle
 function handle(channel: string, listener: (event: IpcMainInvokeEvent, opts: any) => unknown): void {
   ipcMain.handle(channel, (event, opts) => {
@@ -67,6 +137,13 @@ function handle(channel: string, listener: (event: IpcMainInvokeEvent, opts: any
   });
 }
 
+/**
+ * Wires all `onesetup:*` IPC channels exposed to the renderer via `preload.cts`.
+ *
+ * Most channels forward straight to `service.ts`; the remainder handle packaged terminal-command
+ * management, native folder-picker dialogs, light/dark window theme switching, and opening paths
+ * in the OS file manager.
+ */
 function registerIpc(): void {
   handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(opts));
   handle('onesetup:syncNow', (_e, opts) => service.syncNow(opts));
@@ -124,6 +201,8 @@ function registerIpc(): void {
     nativeTheme.themeSource = theme === 'light' || theme === 'dark' ? theme : 'system';
   });
 
+  // Opens a path in Finder / Explorer: folders open directly, existing files are highlighted,
+  // and missing files fall back to opening their parent folder if it exists.
   handle('onesetup:openPathInExplorer', (_e, targetPath: string) => {
     if (!targetPath) return;
     if (fs.existsSync(targetPath)) {
@@ -140,6 +219,13 @@ function registerIpc(): void {
   });
 }
 
+/**
+ * Creates the main Onesetup desktop window, secures navigation, and loads the UI.
+ *
+ * When launched with `--smoke-test`, the window stays hidden and runs a quick in-page check
+ * verifying that `window.onesetupApi` is exposed, React mounted content into `#root`, and an
+ * IPC call succeeds within 15 seconds, then exits with code 0 (pass) or 1 (fail).
+ */
 async function createMainWindow(): Promise<void> {
   const win = new BrowserWindow({
     width: 1320,
@@ -210,6 +296,7 @@ async function createMainWindow(): Promise<void> {
   }
 }
 
+// Packaged apps pass subcommand args starting at argv[1]; unpackaged Electron passes the app path at argv[1].
 const watcherMode = process.argv.slice(app.isPackaged ? 1 : 2).join(' ') === 'watch --background';
 const onlyOption = watcherMode || runTerminalOption();
 
@@ -227,6 +314,7 @@ app.whenReady().then(async () => {
   registerIpc();
   if (app.isPackaged && !isSmokeTest) {
     try {
+      // If the user already installed the terminal command, keep its copy in sync after app updates or moves.
       refreshTerminalCommand(terminalOpts);
       addCommandToOwnPath(getTerminalCommand(terminalOpts));
     } catch (err) {
@@ -235,6 +323,7 @@ app.whenReady().then(async () => {
   }
   await createMainWindow();
 
+  // macOS keeps apps alive when all windows close; clicking the dock icon recreates the window.
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void createMainWindow();
@@ -242,6 +331,7 @@ app.whenReady().then(async () => {
   });
 });
 
+// Standard desktop behavior: quit when the last window closes on Windows/Linux, stay open on macOS.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();

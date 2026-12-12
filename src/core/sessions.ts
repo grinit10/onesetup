@@ -1,3 +1,33 @@
+/**
+ * @module core/sessions
+ *
+ * Finds and reads past AI coding sessions from 6 different clients so `handoff` and `switch` can
+ * summarize what you were working on.
+ *
+ * Supported session stores:
+ * - Claude Code (`~/.claude/projects/.../*.jsonl`)
+ * - Codex (`~/.codex/sessions/YYYY/MM/DD/*.jsonl` and compressed `.jsonl.zst`)
+ * - GitHub Copilot CLI (`~/.copilot/session-state/<id>/events.jsonl`)
+ * - Gemini CLI (`~/.gemini/tmp/<project>/chats/session-*.jsonl` or `.json`)
+ * - Cursor (`~/.cursor/projects/.../agent-transcripts/`)
+ * - Hermes Agent (`$HERMES_HOME/state.db` and `profiles/<profile>/state.db` opened read-only via SQLite)
+ *
+ * How it works:
+ * - Each client reader feeds its events into a shared {@link Collector} helper that extracts user requests,
+ *   agent replies, what the agent said right before the latest request (`repliedTo`), whether the agent
+ *   stopped mid-task (`unfinished`), todo checklists, and edited files.
+ * - {@link listSessions}, {@link findLatestSession}, and {@link findSessionsById} check both the given
+ *   workspace path and its real symlink-resolved path, remove duplicates, and sort newest-first.
+ *
+ * Safety & privacy rules:
+ * - Returned {@link SessionSummary} text is raw and NOT redacted here; callers that write handoffs or show
+ *   summaries must redact secrets first.
+ * - {@link belongsTo} skips nested `.git` repos and `.claude/worktrees` inside `root` so sessions from
+ *   submodules or worktrees do not leak into the parent repository's history.
+ * - JSONL files are streamed line by line and skip broken trailing lines, because an active agent might
+ *   still be writing to the file.
+ */
+
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,54 +36,78 @@ import zlib from 'node:zlib';
 import { isSameLocation, realLocation } from './fs-utils.js';
 import { isObject, type JsonObject } from './jsonc.js';
 import { isInside } from './names.js';
-import { resolveHermesHome } from './paths.js';
+import { resolveAgentHomes, resolveHermesHome } from './paths.js';
 import { withDb } from './sqlite.js';
 
-/** Clients whose local session files Onesetup can read. */
+/** Clients whose local conversation history Onesetup knows how to read. */
 export const SESSION_CLIENTS = ['claude-code', 'codex', 'copilot', 'gemini-cli', 'cursor', 'hermes'] as const;
+/** Any client ID supported by session discovery and parsing. */
 export type SessionClient = (typeof SESSION_CLIENTS)[number];
 
-/** What a handoff needs to know about a session. Text is verbatim and not yet redacted. */
+/** Summary of one past conversation, used to build cross-agent handoffs. Text is raw and not yet redacted. */
 export interface SessionSummary {
+  /** Which AI client created this session. */
   client: SessionClient;
+  /** Client-native session ID (for example, a UUID, filename stem, or Hermes database session ID). */
   id: string;
+  /** ISO timestamp of the last recorded message, or the file's modified time when messages have no timestamp. */
   updatedAt: string;
+  /** Session title set by the client or user, or `null` if none. */
   title: string | null;
-  /** What the user asked for, oldest first. */
+  /** Cleaned user prompts in chronological order (oldest first). */
   requests: string[];
-  /** The last thing the agent said about each of these requests. */
+  /** Final reply for each corresponding entry in `requests` (or `null` if the agent has not answered it yet). */
   answers: Array<string | null>;
-  /** What the agent had said when the latest request arrived, which that request often refers to. */
+  /** What the agent had just said before the latest user request arrived (often what "fix that" refers to). */
   repliedTo: string | null;
-  /** What the agent said since the latest request, oldest first. */
+  /** Everything the agent said after the latest user request, oldest first. */
   replies: string[];
-  /** The agent was still working, or never answered, when the session stopped. */
+  /** `true` if the agent ran tools after its last reply, stopped on commentary, or never answered the last request. */
   unfinished: boolean;
+  /** Most recent todo/plan items reported by the agent (cancelled items omitted). */
   todos: Array<{ text: string; done: boolean }>;
-  /** Files the agent edited, most recent last, as absolute paths. */
+  /** Absolute paths of files edited during the session, ordered so the most recently touched file is last. */
   files: string[];
 }
 
+/** Inputs needed to find local session files for a project folder. */
 export interface SessionLookup {
+  /** Repository root folder to match sessions against. */
   root: string;
+  /** User home directory where client session folders live. */
   home: string;
+  /** Environment variables (checked for `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`, `HERMES_HOME`). */
   env: NodeJS.ProcessEnv;
 }
 
+/** Read 1 MiB at a time when scanning JSONL transcripts so huge sessions do not load into RAM all at once. */
 const CHUNK = 1 << 20;
 
-/** Whether work done in this folder belongs to this checkout, and not to a worktree or other repository inside it. */
+/**
+ * Checks whether a session's working directory (`cwd`) belongs to `root` directly, rather than to a nested
+ * git repository or a `.claude/worktrees` checkout inside `root`.
+ *
+ * @param cwd - Working directory recorded in the session.
+ * @param root - Target repository root folder.
+ * @returns `true` if `cwd` is inside `root` without crossing an intermediate `.git` or `.claude/worktrees` folder.
+ */
 function belongsTo(cwd: string, root: string): boolean {
   if (!isInside(cwd, root)) return false;
   for (let dir = path.resolve(cwd); !isSameLocation(dir, root); dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, '.git'))) return false;
     // Claude Code keeps its worktrees here, and removes them when they are done.
     if (path.basename(dir) === 'worktrees' && path.basename(path.dirname(dir)) === '.claude') return false;
-    if (dir === path.dirname(dir)) return false;
   }
   return true;
 }
 
+/**
+ * Yields lines from a UTF-8 file in 1 MiB chunks using `StringDecoder` so multi-byte characters split across
+ * chunk boundaries are decoded cleanly.
+ *
+ * @param filePath - Path to a plain-text `.jsonl` file.
+ * @yields Individual lines split on `\n`.
+ */
 function* plainLines(filePath: string): Generator<string> {
   const fd = fs.openSync(filePath, 'r');
   try {
@@ -62,7 +116,7 @@ function* plainLines(filePath: string): Generator<string> {
     let rest: string[] = [];
     for (let size = fs.readSync(fd, buffer); size > 0; size = fs.readSync(fd, buffer)) {
       const parts = decoder.write(buffer.subarray(0, size)).split('\n');
-      const last = parts.pop() ?? '';
+      const last = parts.pop()!;
       for (const part of parts) {
         yield rest.join('') + part;
         rest = [];
@@ -75,7 +129,13 @@ function* plainLines(filePath: string): Generator<string> {
   }
 }
 
-/** Records of a JSONL session. Lines that do not parse are skipped: the last one may still be being written. */
+/**
+ * Streams parsed JSON objects from a `.jsonl` or zstd-compressed `.jsonl.zst` session file.
+ * Blank or unparseable lines are skipped (the final line may be half-written if the agent is still running).
+ *
+ * @param filePath - Path to the `.jsonl` or `.jsonl.zst` file.
+ * @yields Parsed JSON objects from valid lines.
+ */
 function* records(filePath: string): Generator<JsonObject> {
   const lines = filePath.endsWith('.zst') ? zlib.zstdDecompressSync(fs.readFileSync(filePath)).toString('utf8').split('\n') : plainLines(filePath);
   for (const line of lines) {
@@ -90,6 +150,7 @@ function* records(filePath: string): Generator<JsonObject> {
   }
 }
 
+/** Sorts file paths from newest to oldest `mtimeMs` (missing files sort to the end). */
 function newestFirst(files: string[]): string[] {
   return files
     .map((file) => ({ file, time: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
@@ -97,43 +158,70 @@ function newestFirst(files: string[]): string[] {
     .map((f) => f.file);
 }
 
+/** Returns names of immediate subdirectories inside `dir`, or `[]` if `dir` does not exist. */
 function subdirs(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
 }
 
-/** Text the user typed, without the context blocks that clients and editors add around it. */
+/**
+ * Extracts what the user actually typed by stripping injected editor/client wrappers such as
+ * `<system-reminder>`, `<environment_context>`, `<heartbeat>`, `<instructions>`, `<pasted_content>` tags,
+ * and boilerplate `AGENTS.md` / interruption / caveat banners.
+ *
+ * @example
+ * userText('<system-reminder>Secret rules</system-reminder>\nFix the login test');
+ * // Returns: 'Fix the login test'
+ *
+ * @param raw - Raw user message string from a session transcript.
+ * @returns Cleaned user prompt, or `''` if nothing real remains.
+ */
 export function userText(raw: string): string {
   const text = raw
     .replace(/<\/?pasted_content\b[^>]*>/g, '')
+    // Strip multi-word/hyphenated/underscored XML context blocks (e.g., <environment_context>, <ide_opened_file>, <heartbeat>, <instructions>).
     .replace(/<([a-z]+(?:[-_][a-z0-9]+)+|heartbeat|instructions)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .trim();
   return /^(?:# AGENTS\.md instructions|\[Request interrupted|Caveat: The messages below)/.test(text) ? '' : text;
 }
 
+/** Returns `value` if it is a string, otherwise `''`. */
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
 
+/** Turns a message `content` field (either a plain string or an array of block objects) into an array of objects. */
 function textBlocks(content: unknown): JsonObject[] {
   if (typeof content === 'string') return [{ type: 'text', text: content }];
   return Array.isArray(content) ? content.filter(isObject) : [];
 }
 
+/** Joins all non-empty `text` fields from a string or block-array `content` value. */
 const textOf = (content: unknown): string => textBlocks(content).map((b) => asText(b.text)).filter(Boolean).join('\n');
 
-/** Collects the parts of a session that all formats share. */
+/**
+ * Shared builder that collects requests, per-request answers, the latest reply trail,
+ * whether work is unfinished, todo items, and edited files across any client's transcript format.
+ */
 class Collector {
   private readonly requests: string[] = [];
   private readonly answers: Array<string | null> = [];
+  /** Map used as a move-to-back set so re-editing a file places it at the end (most recent). */
   private readonly files = new Map<string, true>();
   private repliedTo: string | null = null;
   private replies: string[] = [];
   private unfinished = false;
+  /** Latest checklist reported by the agent. */
   todos: SessionSummary['todos'] = [];
+  /** Session title if provided by the client. */
   title: string | null = null;
+  /** Latest ISO timestamp seen in the transcript. */
   updatedAt = '';
 
   constructor(private readonly cwd: string) {}
 
+  /**
+   * Records a user prompt after stripping injected scaffolding with {@link userText}.
+   * Saves the previous turn's final reply into `answers` and marks the session `unfinished` until the agent replies.
+   */
   request(raw: string): void {
     const text = userText(raw);
     if (!text) return;
@@ -145,17 +233,19 @@ class Collector {
     this.unfinished = true;
   }
 
+  /** Records a non-empty assistant message and marks the turn answered (`unfinished = false`). */
   reply(raw: string): void {
     if (!raw.trim()) return;
     this.replies.push(raw.trim());
     this.unfinished = false;
   }
 
-  /** The agent started more work after its last message. */
+  /** Marks that the agent started tool calls or interim commentary after its last reply. */
   working(): void {
     this.unfinished = true;
   }
 
+  /** Records an edited file path (resolved relative to `cwd`) and moves it to the end if already seen. */
   file(name: string): void {
     if (!name) return;
     const full = path.resolve(this.cwd, name);
@@ -163,6 +253,7 @@ class Collector {
     this.files.set(full, true);
   }
 
+  /** Replaces the current checklist from a client's todo tool array, skipping cancelled items. */
   setTodos(items: unknown, textKey: string): void {
     if (!Array.isArray(items)) return;
     this.todos = items
@@ -172,6 +263,9 @@ class Collector {
       .filter((t) => t.text);
   }
 
+  /**
+   * Builds the final {@link SessionSummary}, or returns `null` if the session never had a real user prompt.
+   */
   finish(client: SessionClient, id: string): SessionSummary | null {
     // Sessions without a request from a person are automations or were never used.
     if (this.requests.length === 0) return null;
@@ -180,6 +274,10 @@ class Collector {
   }
 }
 
+/**
+ * Reads a Claude Code `.jsonl` transcript if its `cwd` belongs to `root`.
+ * Ignores sidechain branches, compacted summaries, automated prompts, and synthetic/API-error turns.
+ */
 function readClaudeSession(filePath: string, root: string): SessionSummary | null {
   let out: Collector | null = null;
   let title: string | null = null;
@@ -217,8 +315,9 @@ function readClaudeSession(filePath: string, root: string): SessionSummary | nul
   return out.finish('claude-code', path.basename(filePath, '.jsonl'));
 }
 
+/** Finds candidate Claude Code `.jsonl` files whose folder name starts with the slugified `root` prefix. */
 function claudeFiles({ root, home, env }: SessionLookup): string[] {
-  const projects = path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'projects');
+  const projects = path.join(resolveAgentHomes({ home, env }).claudeHome, 'projects');
   // Long names are shortened and get a suffix, so compare only the start.
   const prefix = path.resolve(root).replace(/[^a-zA-Z0-9]/g, '-').slice(0, 200).toLowerCase();
   return subdirs(projects)
@@ -229,9 +328,13 @@ function claudeFiles({ root, home, env }: SessionLookup): string[] {
     });
 }
 
+/** Matches file paths in `apply_patch` headers (`*** Update File: ...`, `*** Add File: ...`, `*** Delete File: ...`). */
 const PATCH_FILE = /\*\*\* (?:Update|Add|Delete) File: (.+?)(?=\\n|\\r|\r|\n|$)/g;
 
-/** Codex labels each part of a user message; only parts labelled as the user's own count. */
+/**
+ * Extracts only actual human-typed pieces of a Codex user message using `content_item_kinds`,
+ * dropping heartbeat or system-injected items.
+ */
 function codexUserText(payload: JsonObject): string {
   const kinds = Object.values(payload).find((v): v is JsonObject => isObject(v) && Array.isArray(v.content_item_kinds))?.content_item_kinds;
   return textBlocks(payload.content)
@@ -244,6 +347,9 @@ function codexUserText(payload: JsonObject): string {
     .join('\n');
 }
 
+/**
+ * Reads a Codex `.jsonl` or `.jsonl.zst` session file, skipping subagent sessions (`isObject(p.source)`).
+ */
 function readCodexSession(filePath: string, root: string): SessionSummary | null {
   let out: Collector | null = null;
   let id = '';
@@ -270,7 +376,7 @@ function readCodexSession(filePath: string, root: string): SessionSummary | null
       out.updatedAt = asText(r.timestamp) || out.updatedAt;
       out.working();
       const input = asText(p.input) || asText(p.arguments);
-      for (const m of input.matchAll(PATCH_FILE)) out.file((m[1] ?? '').replace(/\\\\/g, '\\'));
+      for (const m of input.matchAll(PATCH_FILE)) out.file(m[1]!.replace(/\\\\/g, '\\'));
       if (p.name === 'update_plan') {
         try {
           const args: unknown = JSON.parse(input);
@@ -289,8 +395,12 @@ function readCodexSession(filePath: string, root: string): SessionSummary | null
 /** Compressed sessions have to be unpacked to see where they belong, so only look at recent ones. */
 const MAX_COMPRESSED = 200;
 
+/**
+ * Lists Codex session files under `~/.codex/sessions/YYYY/MM/DD/` from newest to oldest,
+ * capping compressed `.jsonl.zst` archives at {@link MAX_COMPRESSED} when Node supports zstd decompression.
+ */
 function codexFiles({ home, env }: SessionLookup): string[] {
-  const base = path.join(env.CODEX_HOME || path.join(home, '.codex'), 'sessions');
+  const base = path.join(resolveAgentHomes({ home, env }).codexHome, 'sessions');
   const files = subdirs(base).flatMap((y) =>
     subdirs(path.join(base, y)).flatMap((m) =>
       subdirs(path.join(base, y, m)).flatMap((d) => {
@@ -311,14 +421,19 @@ function codexFiles({ home, env }: SessionLookup): string[] {
  * https://github.com/github/copilot-sdk (nodejs/src/generated/session-events.ts).
  */
 function copilotFiles({ home, env }: SessionLookup): string[] {
-  const base = path.join(env.COPILOT_HOME || path.join(home, '.copilot'), 'session-state');
+  const base = path.join(resolveAgentHomes({ home, env }).copilotHome, 'session-state');
   return newestFirst(subdirs(base).map((id) => path.join(base, id, 'events.jsonl')).filter((file) => fs.existsSync(file)));
 }
 
+/** Subset of Copilot event types needed to rebuild the conversation summary. */
 const COPILOT_EVENTS = new Set(['session.start', 'session.title_changed', 'user.message', 'assistant.message', 'tool.execution_start', 'abort']);
-/** Messages that Copilot adds in the user's name, such as the text of a skill. */
+/** Source prefixes for messages Copilot sends as if they came from the user (such as skill text or autopilot nudges). */
 const COPILOT_INJECTED = /^(?:skill|agent|system|autopilot)\b/;
 
+/**
+ * Reads a GitHub Copilot CLI `events.jsonl` file, rolling back rewound snapshots (`session.snapshot_rewind`)
+ * and ignoring subagent events, checkpoints, and agent-injected user messages.
+ */
 function readCopilotSession(filePath: string, root: string): SessionSummary | null {
   let cwd = '';
   let events: Array<{ id: string; event: JsonObject | null }> = [];
@@ -365,7 +480,7 @@ function readCopilotSession(filePath: string, root: string): SessionSummary | nu
       const args = isObject(data.arguments) ? data.arguments : {};
       if (tool === 'apply_patch') {
         const patch = asText(data.arguments) || asText(args.input) || asText(args.patch);
-        for (const m of patch.matchAll(PATCH_FILE)) out.file(m[1] ?? '');
+        for (const m of patch.matchAll(PATCH_FILE)) out.file(m[1]!);
       } else if (['edit', 'create'].includes(tool) || (tool === 'str_replace_editor' && args.command !== 'view')) {
         out.file(asText(args.path));
       } else if (tool === 'update_todo') {
@@ -382,7 +497,7 @@ function readCopilotSession(filePath: string, root: string): SessionSummary | nu
  * `chatRecordingService.ts` in https://github.com/google-gemini/gemini-cli for the records.
  */
 function geminiFiles({ root, home, env }: SessionLookup): string[] {
-  const base = path.join(env.GEMINI_CLI_HOME || home, '.gemini', 'tmp');
+  const base = path.join(resolveAgentHomes({ home, env }).geminiHome, '.gemini', 'tmp');
   const files = subdirs(base).flatMap((project) => {
     if (!geminiProjectRoot(path.join(base, project), root)) return [];
     const chats = path.join(base, project, 'chats');
@@ -392,7 +507,7 @@ function geminiFiles({ root, home, env }: SessionLookup): string[] {
   return newestFirst(files);
 }
 
-/** The folder a Gemini CLI project belongs to, when that is in this checkout. */
+/** The folder a Gemini CLI project belongs to, when that is in this checkout (via `.project_root` or SHA-256 dir name). */
 function geminiProjectRoot(dir: string, root: string): string | null {
   // Older versions named the project after a hash of its location.
   if (path.basename(dir) === crypto.createHash('sha256').update(root).digest('hex')) return root;
@@ -401,7 +516,7 @@ function geminiProjectRoot(dir: string, root: string): string | null {
   return owner && belongsTo(owner, root) ? owner : null;
 }
 
-/** Replay a Gemini CLI recording: later records can change, remove, or replace earlier messages. */
+/** Replay a Gemini CLI recording (`.jsonl` event stream or legacy `.json`): later records can change, remove, or replace earlier messages. */
 function geminiMessages(filePath: string): { meta: JsonObject; messages: JsonObject[] } {
   const meta: JsonObject = {};
   const messages = new Map<string, JsonObject>();
@@ -449,6 +564,7 @@ function geminiMessages(filePath: string): { meta: JsonObject; messages: JsonObj
   return { meta, messages: [...messages.values()] };
 }
 
+/** Parse a Gemini CLI session recording, ignoring subagent transcripts and client slash commands. */
 function readGeminiSession(filePath: string, root: string): SessionSummary | null {
   const owner = geminiProjectRoot(path.dirname(path.dirname(filePath)), root);
   const { meta, messages } = geminiMessages(filePath);
@@ -507,13 +623,20 @@ function cursorFiles({ root, home }: SessionLookup): string[] {
   return newestFirst(files);
 }
 
+/** Extract the Cursor session ID from either `<id>.jsonl` or `<id>/transcript.jsonl`. */
 function cursorId(filePath: string): string {
   const name = path.basename(filePath, '.jsonl');
   return name === 'transcript' ? path.basename(path.dirname(filePath)) : name;
 }
 
+/** Cursor tool names (lowercased with underscores removed) that create, edit, or delete files. */
 const CURSOR_EDITS = new Set(['write', 'edit', 'multiedit', 'strreplace', 'editfile', 'searchreplace', 'editnotebook', 'delete', 'deletefile']);
 
+/**
+ * Reads a Cursor agent transcript `.jsonl` file.
+ * Pulls user prompts out of `<user_query>` tags when present, merges incremental `todowrite` updates,
+ * and uses the file's modified timestamp (`mtime`) since Cursor lines do not store timestamps.
+ */
 function readCursorSession(filePath: string, root: string): SessionSummary | null {
   const out = new Collector(root);
   const todos = new Map<string, JsonObject>();
@@ -522,7 +645,7 @@ function readCursorSession(filePath: string, root: string): SessionSummary | nul
     if (r.role === 'user') {
       const text = blocks.filter((b) => b.type === 'text').map((b) => asText(b.text)).join('\n');
       // What was typed is marked, and everything around it is context.
-      const typed = [...text.matchAll(/<user_query>([\s\S]*?)<\/user_query>/g)].map((m) => m[1] ?? '');
+      const typed = [...text.matchAll(/<user_query>([\s\S]*?)<\/user_query>/g)].map((m) => m[1]!);
       out.request(typed.length > 0 ? typed.join('\n') : text);
       continue;
     }
@@ -534,7 +657,7 @@ function readCursorSession(filePath: string, root: string): SessionSummary | nul
       const tool = asText(b.name).replace(/_/g, '').toLowerCase();
       const input = isObject(b.input) ? b.input : {};
       if (CURSOR_EDITS.has(tool)) out.file(asText(input.path) || asText(input.file_path) || asText(input.target_file) || asText(input.target_notebook));
-      if (tool === 'applypatch') for (const m of (asText(b.input) || asText(input.patch) || asText(input.input)).matchAll(PATCH_FILE)) out.file(m[1] ?? '');
+      if (tool === 'applypatch') for (const m of (asText(b.input) || asText(input.patch) || asText(input.input)).matchAll(PATCH_FILE)) out.file(m[1]!);
       if (tool === 'todowrite' && Array.isArray(input.todos)) {
         // An update can name only the items that changed.
         if (input.merge !== true) todos.clear();
@@ -564,6 +687,7 @@ function hermesDatabases({ home, env }: SessionLookup): string[] {
 /** Sessions run by a schedule or by another agent have nobody's request in them. */
 const HERMES_AUTOMATED = /^(?:cron|subagent|delegat|batch|webhook)/i;
 
+/** Queries all Hermes `state.db` files for active, human-started sessions in `lookup.root`, newest first. */
 function hermesFiles(lookup: SessionLookup): string[] {
   const found: Array<{ file: string; time: number }> = [];
   for (const db of hermesDatabases(lookup)) {
@@ -581,9 +705,10 @@ function hermesFiles(lookup: SessionLookup): string[] {
   return found.sort((a, b) => b.time - a.time).map((f) => f.file);
 }
 
-/** Hermes stores times as seconds. */
+/** Converts Hermes's Unix timestamps (stored in seconds) into ISO strings. */
 const hermesTime = (value: unknown): string => (typeof value === 'number' && value > 0 ? new Date(value * 1000).toISOString() : '');
 
+/** Parses tool call arguments from either OpenAI-style `call.function.arguments` or flat `call.arguments`. */
 function hermesArgs(call: JsonObject): JsonObject {
   const fn = isObject(call.function) ? call.function : call;
   const raw = fn.arguments;
@@ -596,13 +721,14 @@ function hermesArgs(call: JsonObject): JsonObject {
   }
 }
 
-function readHermesSession(file: string, root: string): SessionSummary | null {
+/** Reads one Hermes session identified by `<dbPath>#<sessionId>` from its SQLite `state.db`. */
+function readHermesSession(file: string): SessionSummary | null {
   const at = file.lastIndexOf('#');
   const db = file.slice(0, at);
   const id = file.slice(at + 1);
   return withDb(db, null, (d) => {
     const session = d.prepare('select id, cwd, title from sessions where id = ?').get(id);
-    if (!isObject(session) || !belongsTo(asText(session.cwd), root)) return null;
+    if (!isObject(session)) return null;
     const out = new Collector(asText(session.cwd));
     out.title = asText(session.title) || null;
     // Compressed history stays in the table with `compacted` set; rows that are neither active nor compacted were undone.
@@ -641,16 +767,20 @@ function readHermesSession(file: string, root: string): SessionSummary | null {
   });
 }
 
+/** Interface each client reader implements to find, pre-filter by ID, and parse sessions. */
 interface SessionReader {
-  /** Files that may hold a session of this checkout, newest first. */
+  /** Candidate files (or `<db>#<id>` tokens) for this repo, newest first. */
   files(lookup: SessionLookup): string[];
+  /** Parse one candidate into a {@link SessionSummary}, or return `null` if empty or from another repo. */
   read(file: string, root: string): SessionSummary | null;
-  /** Whether the session in this file can have an id that starts with this text, judged by its name alone. */
+  /** Quick filename check used by {@link findSessionsById} before reading a whole transcript. */
   mayStartWith(file: string, prefix: string): boolean;
 }
 
+/** Case-insensitive check for whether `file`'s basename contains `text` (used when filenames include the session ID). */
 const nameIncludes = (file: string, text: string): boolean => path.basename(file).toLowerCase().includes(text);
 
+/** Reader implementation for each supported {@link SessionClient}. */
 const READERS: Record<SessionClient, SessionReader> = {
   'claude-code': { files: (l) => newestFirst(claudeFiles(l)), read: readClaudeSession, mayStartWith: nameIncludes },
   codex: { files: codexFiles, read: readCodexSession, mayStartWith: nameIncludes },
@@ -661,7 +791,9 @@ const READERS: Record<SessionClient, SessionReader> = {
   hermes: { files: hermesFiles, read: readHermesSession, mayStartWith: (file, prefix) => file.slice(file.lastIndexOf('#') + 1).toLowerCase().startsWith(prefix) },
 };
 
-/** Sessions of this checkout, newest first. They are read one at a time, because long ones take a while. */
+/**
+ * Sessions of this checkout, newest first. They are read one at a time, because long ones take a while.
+ */
 function* sessionsOf(client: SessionClient, lookup: SessionLookup, filter: (file: string) => boolean = () => true): Generator<SessionSummary> {
   const reader = READERS[client];
   for (const file of reader.files(lookup).filter(filter)) {
@@ -675,11 +807,23 @@ function lookups(lookup: SessionLookup): SessionLookup[] {
   return [...new Set([path.resolve(lookup.root), realLocation(lookup.root)])].map((root) => ({ ...lookup, root }));
 }
 
+/** Removes duplicate `(client, id)` entries and sorts remaining sessions from newest to oldest. */
 function newestUnique(sessions: SessionSummary[]): SessionSummary[] {
   return [...new Map(sessions.map((s) => [`${s.client} ${s.id}`, s])).values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/** The most recent sessions of each of these clients in a checkout. */
+/**
+ * Lists the most recent sessions across `clients` for a repository checkout, newest first.
+ * Checks both the given `lookup.root` and its symlink-resolved real path.
+ *
+ * @example
+ * const recent = listSessions(['claude-code', 'codex'], { root: '/src/app', home: os.homedir(), env: process.env }, 5);
+ *
+ * @param clients - Which AI clients to search.
+ * @param lookup - Repository root, home folder, and environment variables.
+ * @param limit - Maximum number of sessions to return.
+ * @returns Deduplicated {@link SessionSummary} list sorted newest-first, capped at `limit`.
+ */
 export function listSessions(clients: readonly SessionClient[], lookup: SessionLookup, limit: number): SessionSummary[] {
   const found: SessionSummary[] = [];
   for (const l of lookups(lookup)) {
@@ -695,12 +839,29 @@ export function listSessions(clients: readonly SessionClient[], lookup: SessionL
   return newestUnique(found).slice(0, limit);
 }
 
-/** The most recent session in a checkout, from whichever of these clients was used last. */
+/**
+ * Returns the single most recently updated session in a checkout across all given `clients`, or `null` if none exist.
+ *
+ * @param clients - Which AI clients to search.
+ * @param lookup - Repository root, home folder, and environment variables.
+ * @returns Latest {@link SessionSummary}, or `null`.
+ */
 export function findLatestSession(clients: readonly SessionClient[], lookup: SessionLookup): SessionSummary | null {
   return listSessions(clients, lookup, 1)[0] ?? null;
 }
 
-/** The sessions of a checkout whose id starts with this text. */
+/**
+ * Finds all sessions in a checkout whose ID starts with `id` (case-insensitive prefix match).
+ *
+ * @example
+ * // Match by full UUID or just the first few characters:
+ * findSessionsById('a1b2c3', ['claude-code', 'codex'], { root: '/src/app', home: os.homedir(), env: process.env });
+ *
+ * @param id - Full session ID or prefix to look up.
+ * @param clients - Which AI clients to search.
+ * @param lookup - Repository root, home folder, and environment variables.
+ * @returns Matching {@link SessionSummary} list, newest first.
+ */
 export function findSessionsById(id: string, clients: readonly SessionClient[], lookup: SessionLookup): SessionSummary[] {
   const prefix = id.toLowerCase();
   const found = lookups(lookup).flatMap((l) =>
