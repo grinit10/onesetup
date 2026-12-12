@@ -6,6 +6,7 @@ import { BackupsPage } from './pages/BackupsPage';
 import { HandoffPage } from './pages/HandoffPage';
 import { HooksAgentsPage } from './pages/HooksAgentsPage';
 import { McpPage } from './pages/McpPage';
+import { MemoryPage } from './pages/MemoryPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { RulesPage } from './pages/RulesPage';
@@ -348,6 +349,8 @@ export function App() {
             }
           />
         );
+      case 'memory':
+        return <MemoryPage key={key} workspace={data.workspace} notify={notify} onDirtyChange={setDirty} onChanged={refresh} />;
       case 'security':
         return <SecurityPage key={key} workspace={data.workspace} notify={notify} />;
       case 'backups':

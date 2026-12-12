@@ -7,6 +7,7 @@ const check = { inSync: true, changes: [], conflicts: [], warnings: [], notes: [
 const pending = { ...check, inSync: false, changes: ['updated CLAUDE.md'] };
 
 let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
+let watcher = { running: false, pid: null, enabled: false, atLogin: false, lastSync: null, workspaces: [], logTail: [] };
 
 const api = {
   setTheme: () => undefined,
@@ -45,6 +46,21 @@ const api = {
     subagents: [{ name: 'code-reviewer', description: 'Reviews code', readonly: true, body: 'Review.', filePath: '/f' }],
   }),
   getHandoffAndMemory: () => ({ handoff: 'Saved note', decisions: '', globalMemory: '', globalActive: '', sessionLog: '', archives: [] }),
+  getMemoryPage: () => ({
+    initialized: true,
+    docs: [],
+    settings: { sync: true, instructions: [], targets: {} },
+    partLabels: {},
+    targetLabels: {},
+    inventory: { locations: [], problem: null },
+    watcher,
+    workspaceWatched: false,
+  }),
+  setWatcher: ({ action }) => {
+    const running = action === 'start' && calls.filter((c) => c.name === 'setWatcher').length > 1;
+    watcher = { ...watcher, running, pid: running ? 123 : null };
+    return watcher;
+  },
   listBackups: () => [
     { timestamp: '20260101-000000', path: '/b', restorable: true, files: [{ name: 'a.md', relPath: 'a.md', fullPath: '/b/a.md', size: 1, mtime: '2026-01-01T00:00:00Z', guessedTarget: '/a.md' }] },
   ],

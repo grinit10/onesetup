@@ -8,6 +8,7 @@ import { runDoctor } from '../../src/commands/doctor.js';
 import { runHandoff } from '../../src/commands/handoff.js';
 import { runInit } from '../../src/commands/init.js';
 import { runSync } from '../../src/commands/sync.js';
+import { withoutAgentHomes } from '../helpers.js';
 
 test('init and sync stop when git left a link behind as a text file', () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-links-'));
@@ -62,7 +63,7 @@ test('two clients that share one file through a link both get their servers', (t
 test('workspace init, all-client sync, hook CWD correctness, handoff archive, and check', () => {
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-ws-home-'));
   const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-ws-repo-'));
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+  const env: NodeJS.ProcessEnv = { ...withoutAgentHomes(process.env), HOME: fakeHome, USERPROFILE: fakeHome };
 
   try {
     fs.writeFileSync(path.join(fakeRepo, '.gitignore'), 'node_modules/\n');

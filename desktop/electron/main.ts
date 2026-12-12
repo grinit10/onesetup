@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
+import { runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,10 @@ const devUrl = app.isPackaged
 
 // An AppImage and the Windows version without an installer run from a temporary folder.
 const terminalOpts = { app: process.env.APPIMAGE || process.env.PORTABLE_EXECUTABLE_FILE ? null : process.execPath };
+const watcherCommand = {
+  file: process.env.APPIMAGE || process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
+  args: app.isPackaged ? [] : [path.resolve(__dirname, '..')],
+};
 
 /** Agents and checks started from this window should find the command too, without restarting the app. */
 function addCommandToOwnPath(status: TerminalCommandStatus): TerminalCommandStatus {
@@ -94,6 +99,12 @@ function registerIpc(): void {
   handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(opts));
   handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(opts));
   handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(opts));
+  handle('onesetup:getMemoryPage', (_e, opts) => service.getMemoryPage(opts));
+  handle('onesetup:saveMemorySettings', (_e, opts) => service.saveMemorySettings(opts));
+  handle('onesetup:saveProfileDoc', (_e, opts) => service.saveProfileDoc(opts));
+  handle('onesetup:syncMemoryNow', (_e, opts) => service.syncMemoryNow(opts));
+  handle('onesetup:setWatcher', (_e, opts) => service.setWatcher(opts, watcherCommand));
+  handle('onesetup:setWorkspaceWatched', (_e, opts) => service.setWorkspaceWatched(opts));
 
   // A development build has no lasting location, so it does not offer the command.
   handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
@@ -199,9 +210,19 @@ async function createMainWindow(): Promise<void> {
   }
 }
 
-const onlyOption = runTerminalOption();
+const watcherMode = process.argv.slice(app.isPackaged ? 1 : 2).join(' ') === 'watch --background';
+const onlyOption = watcherMode || runTerminalOption();
 
 app.whenReady().then(async () => {
+  if (watcherMode) {
+    try {
+      runWatchLoop({ quiet: true });
+    } catch (err) {
+      console.error('The Onesetup watcher could not start:', err);
+      app.exit(1);
+    }
+    return;
+  }
   if (onlyOption) return;
   registerIpc();
   if (app.isPackaged && !isSmokeTest) {

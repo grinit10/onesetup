@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, FileText, GitBranch, History, Home, Layers, Plug, ShieldAlert, Zap } from 'lucide-react';
+import { BookOpen, Brain, FileText, GitBranch, History, Home, Layers, Plug, ShieldAlert, Zap } from 'lucide-react';
 import { version } from '../../package.json';
 import { applyTheme, savedTheme, type Theme } from '../theme';
 import type { NavTab, SetupCounts } from '../types/ipc';
@@ -34,6 +34,7 @@ const GROUPS: Array<{ title: string | null; items: NavItem[] }> = [
     title: 'Your setup',
     items: [
       { id: 'rules', label: 'Instructions', what: 'What all agents should know', icon: FileText },
+      { id: 'memory', label: 'Memory & soul', what: 'One soul and memory for all', icon: Brain },
       { id: 'skills', label: 'Skills', what: 'How-to guides for tasks', icon: BookOpen, count: (c) => c.skills },
       { id: 'mcp', label: 'MCP servers', what: 'Connections to other tools', icon: Plug, count: (c) => c.mcpServers },
       { id: 'hooks', label: 'Hooks & subagents', what: 'Automatic scripts, helpers', icon: Zap, count: (c) => c.hooks + c.subagents },

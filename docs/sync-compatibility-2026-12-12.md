@@ -1,0 +1,28 @@
+# OneSetup sync compatibility, 12 December 2026
+
+Tested the current OneSetup source on Windows 11 and Ubuntu 26.04 under WSL using disposable homes and repositories. The integration test exercises all 12 adapters together. It compares the filesystem before and after a dry run, checks generated paths and representative MCP entries, and runs a second check for drift. The Linux run also writes a fixture with the macOS path layout. A native Mac was unavailable.
+
+| Client | What the sync test checked | Vendor reference |
+| --- | --- | --- |
+| Antigravity | Personal MCP, skills and hooks under `~/.gemini/config/`, a personal custom agent, and workspace MCP inside the generated plugin. Workspace plugin discovery depends on the plugin being enabled in the client. | [Customization discovery](https://antigravity.google/docs/customization-discovery/) |
+| Claude Code | Personal and repository MCP destinations, personal and workspace skills, and personal settings and subagent files. The Windows CLI connected to a local MCP server from the generated custom-home configuration. | [Settings](https://code.claude.com/docs/en/settings), [MCP](https://code.claude.com/docs/en/mcp) |
+| Claude Desktop | Local MCP JSON on Windows, Linux, and macOS path fixtures. A Windows fixture also exercises the existing MSIX location and preserves preferences in that file. | [Local MCP server setup](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
+| Codex | Personal and repository MCP TOML plus personal rules, skills, hooks and subagents. The Windows CLI read the generated MCP entry from `CODEX_HOME`. | [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [Skills](https://learn.chatgpt.com/docs/build-skills) |
+| Cursor | Personal and repository MCP JSON plus personal skill, hook and subagent destinations. Cursor's documentation now redirects to Grok Build. The reviewed IDE docs still describe the `.cursor` layout. | [Rules](https://cursor.com/docs/context/rules), [MCP](https://cursor.com/docs/context/mcp), [Hooks](https://docs.grok.com/build/agents-window/hooks) |
+| Windsurf | Legacy Cascade MCP path and the generated `.windsurf/rules/agents.md` activation setting. The old documentation now redirects to Devin. | [Legacy Cascade MCP path](https://eslint.org/docs/latest/use/mcp), [Devin customizations](https://docs.devin.ai/desktop/devin-local/customizations) |
+| Devin | The per-user destination under Windows AppData or `~/.config`, and repository MCP under `.devin/`. | [Devin Local customizations](https://docs.devin.ai/desktop/devin-local/customizations) |
+| GitHub Copilot | Personal CLI skill, repository skill, and VS Code's `.vscode/mcp.json` format. Copilot CLI has separate MCP configuration and the VS Code file does not configure it. | [Agent skills](https://docs.github.com/en/copilot/reference/customization-cheat-sheet), [VS Code MCP](https://code.visualstudio.com/docs/agent-customization/mcp-servers), [Copilot CLI config](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference) |
+| Gemini CLI | Personal `.gemini/settings.json`, the `GEMINI_CLI_HOME` override, and propagation from a separate Gemini memory file into Antigravity and canonical memory. Gemini CLI 0.73.0 on Windows connected to the local server after trusting the disposable repository. Node 26.5.0 printed a libuv assertion during shutdown after the connection succeeded. | [Settings locations](https://geminicli.com/docs/reference/configuration/), [Workspace trust](https://geminicli.com/docs/cli/trusted-folders/) |
+| OpenCode | Personal and repository MCP JSON and the personal skill destination. OpenCode 1.19.6 on Windows connected to the local server from generated configuration. | [Config locations](https://opencode.ai/docs/config/), [MCP servers](https://opencode.ai/docs/mcp-servers/) |
+| Hermes Agent | Platform-specific Hermes home, existing YAML MCP section, and skills. The installed Windows CLI listed the generated HTTP entry under a disposable `HERMES_HOME`. | [Configuration](https://hermesagent.com/docs/user-guide/configuration), [MCP](https://hermesagent.com/docs/user-guide/features/mcp) |
+| OpenClaw | MCP under `mcp.servers`, profile files in the configured workspace, and custom workspace lookup in JSON5. OpenClaw 2026.12.10 on Windows accepted the generated config with `openclaw config validate`. OneSetup reads JSON5-only syntax to resolve the workspace. Its MCP writer leaves such a config intact and reports a warning. | [Workspace](https://docs.openclaw.ai/concepts/agent-workspace), [MCP configuration](https://docs.openclaw.ai/gateway/config-extensions) |
+
+## Corrections
+
+- Codex and Claude Code sync and detection now use `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. A live Claude Code probe confirmed that with `CLAUDE_CONFIG_DIR` set, its personal `.claude.json` goes inside that directory.
+- Copilot CLI skill sync and detection now honor `COPILOT_HOME`.
+- Gemini CLI settings and instructions now respect `GEMINI_CLI_HOME`. When Gemini CLI and Antigravity use different files, the watcher and memory merge track both.
+- OpenClaw now reads `agents.defaults.workspace` from valid JSON5, so profile documents reach that workspace even when the config contains unquoted keys or single-quoted values.
+- Generated legacy Windsurf workspace rules now declare `trigger: always_on`.
+
+The fixture checks file placement and format for every adapter. Live discovery checks cover the clients called out above. Native macOS, IDE and desktop UI loading, packaged installers, proprietary agent sessions, and end-to-end hook execution in each client remain outside this pass.

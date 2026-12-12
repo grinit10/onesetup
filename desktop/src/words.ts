@@ -13,6 +13,8 @@ export const AGENT_NAMES: Record<ClientId, string> = {
   copilot: 'GitHub Copilot',
   'gemini-cli': 'Gemini CLI',
   opencode: 'OpenCode',
+  hermes: 'Hermes',
+  openclaw: 'OpenClaw',
 };
 
 export const ALL_AGENTS = Object.keys(AGENT_NAMES) as ClientId[];
@@ -42,6 +44,8 @@ export const AGENT_READS: Record<ActiveScope, Record<ClientId, readonly SetupPar
     copilot: ['skills'],
     'gemini-cli': ['rules', 'mcp'],
     opencode: ['skills', 'mcp'],
+    hermes: ['rules', 'skills', 'mcp'],
+    openclaw: ['rules', 'skills', 'mcp'],
   },
   workspace: {
     antigravity: ALL_PARTS,
@@ -54,6 +58,8 @@ export const AGENT_READS: Record<ActiveScope, Record<ClientId, readonly SetupPar
     copilot: ['rules', 'skills', 'mcp'],
     'gemini-cli': ['rules'],
     opencode: ['rules', 'mcp'],
+    hermes: ['rules'],
+    openclaw: [],
   },
 };
 

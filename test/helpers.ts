@@ -14,6 +14,13 @@ export interface Sandbox {
   exists(file: string): boolean;
 }
 
+/** This user's environment without the variables that point an agent at its real folders, such as HERMES_HOME. */
+export function withoutAgentHomes(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !/^(?:HERMES_HOME|OPENCLAW_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME|COPILOT_HOME|GEMINI_CLI_HOME)$/i.test(name))
+  );
+}
+
 /** A throwaway home directory with a repository inside it. Paths are relative to the home directory. */
 export function createSandbox(t: TestContext): Sandbox {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-test-')));
@@ -21,7 +28,13 @@ export function createSandbox(t: TestContext): Sandbox {
   t.after(() => fs.promises.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const repo = path.join(home, 'code', 'repo');
   fs.mkdirSync(repo, { recursive: true });
-  const at = (file: string): string => path.join(home, file);
+  // Every path a test touches stays in the sandbox: a path that resolves anywhere else fails the test instead.
+  const at = (file: string): string => {
+    const full = path.resolve(home, file);
+    const rel = path.relative(home, full);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`Refused: ${file} is outside the test sandbox ${home}.`);
+    return full;
+  };
   return {
     home,
     repo,
@@ -30,7 +43,7 @@ export function createSandbox(t: TestContext): Sandbox {
       workspace: repo,
       quiet: true,
       env: {
-        ...process.env,
+        ...withoutAgentHomes(process.env),
         HOME: home,
         USERPROFILE: home,
         APPDATA: at('AppData/Roaming'),

@@ -6,9 +6,11 @@ import zlib from 'node:zlib';
 import { isSameLocation, realLocation } from './fs-utils.js';
 import { isObject, type JsonObject } from './jsonc.js';
 import { isInside } from './names.js';
+import { resolveHermesHome } from './paths.js';
+import { withDb } from './sqlite.js';
 
 /** Clients whose local session files Onesetup can read. */
-export const SESSION_CLIENTS = ['claude-code', 'codex', 'copilot', 'gemini-cli', 'cursor'] as const;
+export const SESSION_CLIENTS = ['claude-code', 'codex', 'copilot', 'gemini-cli', 'cursor', 'hermes'] as const;
 export type SessionClient = (typeof SESSION_CLIENTS)[number];
 
 /** What a handoff needs to know about a session. Text is verbatim and not yet redacted. */
@@ -549,6 +551,96 @@ function readCursorSession(filePath: string, root: string): SessionSummary | nul
   return out.finish('cursor', cursorId(filePath));
 }
 
+/**
+ * Hermes Agent, in the terminal and in Hermes Desktop: every session is a row of `sessions` in `state.db`, with the
+ * folder it worked in, and its messages are rows of `messages`. A session is named `<database>#<id>` here.
+ */
+function hermesDatabases({ home, env }: SessionLookup): string[] {
+  const base = resolveHermesHome({ home, env });
+  const profiles = path.join(base, 'profiles');
+  return [path.join(base, 'state.db'), ...subdirs(profiles).map((p) => path.join(profiles, p, 'state.db'))].filter((f) => fs.existsSync(f));
+}
+
+/** Sessions run by a schedule or by another agent have nobody's request in them. */
+const HERMES_AUTOMATED = /^(?:cron|subagent|delegat|batch|webhook)/i;
+
+function hermesFiles(lookup: SessionLookup): string[] {
+  const found: Array<{ file: string; time: number }> = [];
+  for (const db of hermesDatabases(lookup)) {
+    const rows = withDb(db, [] as unknown[], (d) =>
+      d.prepare(`select s.id as id, s.cwd as cwd, s.source as source,
+        coalesce((select max(m.timestamp) from messages m where m.session_id = s.id), s.started_at) as updated
+        from sessions s where s.cwd is not null and coalesce(s.archived, 0) = 0`).all()
+    );
+    for (const row of rows.filter(isObject)) {
+      const cwd = asText(row.cwd);
+      if (!cwd || HERMES_AUTOMATED.test(asText(row.source)) || !belongsTo(cwd, lookup.root)) continue;
+      found.push({ file: `${db}#${asText(row.id)}`, time: typeof row.updated === 'number' ? row.updated : 0 });
+    }
+  }
+  return found.sort((a, b) => b.time - a.time).map((f) => f.file);
+}
+
+/** Hermes stores times as seconds. */
+const hermesTime = (value: unknown): string => (typeof value === 'number' && value > 0 ? new Date(value * 1000).toISOString() : '');
+
+function hermesArgs(call: JsonObject): JsonObject {
+  const fn = isObject(call.function) ? call.function : call;
+  const raw = fn.arguments;
+  if (isObject(raw)) return raw;
+  try {
+    const parsed: unknown = JSON.parse(asText(raw));
+    return isObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readHermesSession(file: string, root: string): SessionSummary | null {
+  const at = file.lastIndexOf('#');
+  const db = file.slice(0, at);
+  const id = file.slice(at + 1);
+  return withDb(db, null, (d) => {
+    const session = d.prepare('select id, cwd, title from sessions where id = ?').get(id);
+    if (!isObject(session) || !belongsTo(asText(session.cwd), root)) return null;
+    const out = new Collector(asText(session.cwd));
+    out.title = asText(session.title) || null;
+    // Compressed history stays in the table with `compacted` set; rows that are neither active nor compacted were undone.
+    const messages = d
+      .prepare(`select role, content, tool_calls, timestamp, display_kind from messages
+        where session_id = ? and (coalesce(active, 1) = 1 or coalesce(compacted, 0) = 1) order by id`)
+      .all(id)
+      .filter(isObject);
+    for (const m of messages) {
+      const content = asText(m.content);
+      out.updatedAt = hermesTime(m.timestamp) || out.updatedAt;
+      // Hermes adds messages in the user's name: summaries of compressed history, model switches, and continuations.
+      if (m.role === 'user') {
+        if (m.display_kind || content.startsWith('[CONTEXT COMPACTION')) continue;
+        out.request(content);
+        continue;
+      }
+      if (m.role !== 'assistant' || m.display_kind === 'hidden') continue;
+      out.reply(content);
+      let calls: unknown;
+      try {
+        calls = JSON.parse(asText(m.tool_calls) || '[]');
+      } catch {
+        calls = [];
+      }
+      for (const call of Array.isArray(calls) ? calls.filter(isObject) : []) {
+        out.working();
+        const fn = isObject(call.function) ? call.function : call;
+        const name = asText(fn.name);
+        const args = hermesArgs(call);
+        if (['write_file', 'patch', 'edit_file', 'create_file'].includes(name)) out.file(asText(args.path) || asText(args.file_path));
+        if (name === 'todo') out.setTodos(args.todos, 'content');
+      }
+    }
+    return out.finish('hermes', id);
+  });
+}
+
 interface SessionReader {
   /** Files that may hold a session of this checkout, newest first. */
   files(lookup: SessionLookup): string[];
@@ -566,6 +658,7 @@ const READERS: Record<SessionClient, SessionReader> = {
   // Only the first 8 characters of the id are in the name.
   'gemini-cli': { files: geminiFiles, read: readGeminiSession, mayStartWith: (file, prefix) => nameIncludes(file, prefix.slice(0, 8)) },
   cursor: { files: cursorFiles, read: readCursorSession, mayStartWith: (file, prefix) => cursorId(file).toLowerCase().startsWith(prefix) },
+  hermes: { files: hermesFiles, read: readHermesSession, mayStartWith: (file, prefix) => file.slice(file.lastIndexOf('#') + 1).toLowerCase().startsWith(prefix) },
 };
 
 /** Sessions of this checkout, newest first. They are read one at a time, because long ones take a while. */

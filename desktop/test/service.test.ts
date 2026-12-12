@@ -104,8 +104,9 @@ test('an archived handoff alone is not a global setup', (t) => {
 test('desktop service supports full CRUD, sync, handoff, and safe backup restore', () => {
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-desk-home-'));
   const fakeWs = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-desk-ws-'));
+  // Without the variables that point agents at their real folders, such as HERMES_HOME.
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:HERMES_HOME|OPENCLAW_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME|COPILOT_HOME|GEMINI_CLI_HOME)$/i.test(k))),
     HOME: fakeHome,
     USERPROFILE: fakeHome,
     APPDATA: path.join(fakeHome, 'AppData', 'Roaming'),

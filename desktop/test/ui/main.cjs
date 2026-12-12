@@ -124,6 +124,34 @@ const TESTS = {
       return { cancelled, kept, closed, fresh, started: testCalls.of('switchAgent').filter((c) => !c.dryRun).length };`);
     assert.deepEqual(result, { cancelled: true, kept: 'Edited', closed: true, fresh: 'Note to review', started: 0 });
   },
+  'a save-only handoff previews a save and submits without opening an agent': async (run) => {
+    const result = await run(`
+      await click('Continue work');
+      const launch = await element('select:has(option[value="none"])');
+      launch.value = 'none';
+      launch.dispatchEvent(new Event('change', { bubbles: true }));
+      await click('Preview');
+      await element('#review-note');
+      const description = document.body.textContent;
+      await click('Save the note');
+      return {
+        describesSave: description.includes('saves the note for you to use'),
+        describesLaunch: /It starts on the task|It only opens/.test(description),
+        calls: testCalls.of('switchAgent').map(({ dryRun, open }) => [dryRun ?? false, open]),
+      };`);
+    assert.deepEqual(result, { describesSave: true, describesLaunch: false, calls: [[true, false], [false, false]] });
+  },
+  'the watcher reports success only when it is running': async (run) => {
+    const result = await run(`
+      const text = () => document.body.textContent;
+      await click('Memory & soul'); await click('Start now');
+      const stopped = text().includes('Not running');
+      const error = (await element('[role=alert]')).textContent;
+      await click('Start now');
+      await button('Stop for now');
+      return { stopped, error, running: text().includes('Running (process 123)'), started: text().includes('Started.') };`);
+    assert.deepEqual(result, { stopped: true, error: 'The watcher did not start.', running: true, started: true });
+  },
   'a long skill scrolls inside its own box': async (run) => {
     const result = await run(`
       await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the skill');

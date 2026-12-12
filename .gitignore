@@ -39,3 +39,4 @@ coverage/
 .DS_Store
 Thumbs.db
 Desktop.ini
+docs/manual-testing-*.md

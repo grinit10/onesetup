@@ -8,9 +8,8 @@ import {
   activeHooks,
   editJson,
   globalHookCommand,
-  GLOBAL_RULES_HEADER,
   importMcpJson,
-  renderRules,
+  renderGeminiRules,
   syncAgents,
   syncMcpJson,
   syncRules,
@@ -68,7 +67,7 @@ export const antigravityAdapter: ClientAdapter = {
 
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.antigravity.global;
-    syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, ctx.canonical.rulesContent), 'Antigravity global GEMINI.md');
+    syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Antigravity global GEMINI.md');
     syncSkillsDirectory(ctx, 'antigravity', p.skills);
     syncMcpJson(ctx, 'antigravity', p.mcp, 'mcpServers', 'Antigravity global mcp_config.json');
     syncHooks(ctx, p.hooks, (script) => globalHookCommand(ctx, script), 'Antigravity global hooks.json');

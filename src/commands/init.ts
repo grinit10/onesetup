@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isGeneratedByOnesetup, rulesBody } from '../adapters/_helpers.js';
+import { meaningfulText, PROFILE_FILES, PROFILE_IDS, PROFILE_TEMPLATES } from '../core/profile.js';
 import { ALL_ADAPTERS, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath } from '../core/canonical.js';
 import { detectInstalledClients, detectWorkspaceClients } from '../core/detect.js';
@@ -25,6 +26,7 @@ import type {
   McpServerDef,
 } from '../types.js';
 import { createScopePlan } from './sync.js';
+import { setWatchEnabled, setWatchedWorkspace } from './watch.js';
 
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 
@@ -57,7 +59,9 @@ function scaffoldFiles(scope: ActiveScope, clients: string[], configName: string
     return {
       ...shared,
       'subagents/architecture-auditor.md': readTemplate('subagent-architect.md'),
-      'memory/MEMORY.md': '# Global Agent Memory\n\nDurable machine-wide preferences and context.\n',
+      'memory/MEMORY.md':
+        '# Global Agent Memory\n\n<!-- What agents should remember everywhere. Onesetup keeps this in step with the memory of Hermes, OpenClaw, and Gemini, and agents with session hooks get it when they start. -->\n',
+      ...Object.fromEntries(PROFILE_IDS.map((id) => [PROFILE_FILES[id], PROFILE_TEMPLATES[id]])),
       'memory/active-context.md':
         '# Active Cross-Project Context\n\n<!-- Populate when working across repos. Clear when finished. -->\n',
       'memory/handoffs/.gitkeep': '',
@@ -87,6 +91,30 @@ function importRules(args: { plan: Plan; rulesPath: string; files: Iterable<stri
     const section = rules || !body.startsWith('# ') ? `## Imported from ${name}\n\n${body}` : body;
     plan.writeText(rulesPath, `${rules ? `${rules}\n\n` : ''}${section}\n`, 'AGENTS.md');
     imported.push(name);
+  }
+  return imported;
+}
+
+/**
+ * Bring in the SOUL.md, IDENTITY.md, and TOOLS.md that agents already have. A document that is still the template
+ * takes the first one found, and each other one that differs is added below it, so nothing is lost.
+ */
+function importProfile(plan: Plan, root: string, paths: ClientPathsMap, home: string): string[] {
+  const imported: string[] = [];
+  for (const id of PROFILE_IDS) {
+    const target = path.join(root, PROFILE_FILES[id]);
+    for (const adapter of ALL_ADAPTERS) {
+      const file = adapter.profileFiles?.(paths)[id];
+      const text = file ? plan.read(file) : null;
+      if (!file || text === null || isGeneratedByOnesetup(text)) continue;
+      const body = meaningfulText(text);
+      const current = meaningfulText(plan.read(target));
+      if (!body || current.includes(rulesBody(body))) continue;
+      const name = path.relative(home, file).split(path.sep).join('/');
+      const next = current ? `${current}\n\n## Imported from ~/${name}\n\n${body.replace(/^#\s+.*\n+/, '')}\n` : `${body}\n`;
+      plan.writeText(target, next, PROFILE_FILES[id]);
+      imported.push(`${adapter.id}:${PROFILE_FILES[id]}`);
+    }
   }
   return imported;
 }
@@ -197,6 +225,7 @@ export function runInit({
   clientsArg = '',
   importExisting,
   force = false,
+  watch = false,
   home = os.homedir(),
   platform = process.platform,
   env = process.env,
@@ -257,6 +286,7 @@ export function runInit({
       const files = new Set(adapters.flatMap((a) => a.rulesFiles?.(paths, s) ?? []));
       if (s === 'global') {
         result.importedRules.push(...importRules({ plan, rulesPath, files, displayRoot: home }));
+        result.importedRules.push(...importProfile(plan, root, paths, home));
         const assets = importGlobalAssets({ plan, root, paths, force, warnings: result.warnings });
         result.importedSkills.push(...assets.skills);
         result.importedMcps.push(...assets.mcps);
@@ -280,6 +310,15 @@ export function runInit({
   }
 
   result.backups = applyPlans(plans);
+  if (scopes.includes('workspace')) setWatchedWorkspace(workspace, true, { home, platform, env, workspace });
+  if (watch && scopes.includes('global')) {
+    try {
+      const status = setWatchEnabled(true, { home, platform, env, workspace, quiet: true });
+      result.notes.push(`The watcher is ${status.running ? 'running' : 'starting'}, and starts when you log in: memory and setup changes reach every agent by themselves. Stop it with "onesetup watch disable".`);
+    } catch (err) {
+      result.warnings.push(`The background watcher was not started: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   if (!quiet) {
     console.log(`Initialized Onesetup (${scope}): ${result.created.length} file(s) created.`);
@@ -287,7 +326,7 @@ export function runInit({
     const report = (what: string, items: string[]): void => {
       if (items.length > 0) console.log(`Imported ${what} (${items.length}): ${items.join(', ')}`);
     };
-    report('instructions', result.importedRules);
+    report('instructions and profile', result.importedRules);
     report('skills', result.importedSkills);
     report('MCP servers', result.importedMcps);
     for (const w of result.warnings) console.warn(`WARN: ${w}`);

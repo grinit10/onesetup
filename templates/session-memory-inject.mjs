@@ -11,6 +11,7 @@ import path from 'node:path';
 
 const MAX_HANDOFF_CHARS = 5000;
 const MAX_GLOBAL_CHARS = 600;
+const MAX_MEMORY_CHARS = 2500;
 const AUTO_NOTE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const CAPTURE_MARK = /\n<!-- onesetup:capture (\{.*\}) -->\s*$/;
 
@@ -57,9 +58,7 @@ function isUsefulTo(note, payload) {
     const mark = JSON.parse(match[1]);
     const sha = crypto.createHash('sha256').update(text.slice(0, match.index).trimEnd()).digest('hex');
     if (mark.auto !== true || mark.sha !== sha) return true;
-    const transcript = typeof payload.transcript_path === 'string' ? path.basename(payload.transcript_path) : '';
-    const client = transcript.startsWith('rollout-') ? 'codex' : transcript.endsWith('.jsonl') ? 'claude-code' : '';
-    return mark.client !== client && Date.now() - Date.parse(mark.at) < AUTO_NOTE_MAX_AGE_MS;
+    return mark.client !== clientOf(payload) && Date.now() - Date.parse(mark.at) < AUTO_NOTE_MAX_AGE_MS;
   } catch {
     return true;
   }
@@ -80,6 +79,47 @@ function readMeaningful(filePath, maxChars, payload) {
       .trim();
     if (!stripped || stripped.length < 12) return '';
     return raw.length > maxChars ? `${raw.slice(0, maxChars)}\n... [truncated]` : raw;
+  } catch {
+    return '';
+  }
+}
+
+/** The client that started this session, when it can be told from what it sent. */
+function clientOf(payload) {
+  const transcript = typeof payload.transcript_path === 'string' ? path.basename(payload.transcript_path) : '';
+  return transcript.startsWith('rollout-') ? 'codex' : transcript.endsWith('.jsonl') ? 'claude-code' : '';
+}
+
+function readConfig() {
+  for (const name of ['onesetup.config.json', 'braid.config.json']) {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.agents', name), 'utf8')) || {};
+    } catch {
+      // Try the next name.
+    }
+  }
+  return {};
+}
+
+/**
+ * Whether the agent has shared memory already: in its instructions when the config adds it there, and for Antigravity
+ * in GEMINI.md, where Onesetup keeps it in step with Gemini's own memory.
+ */
+function hasSharedMemory(isAntigravity) {
+  const config = readConfig();
+  const parts = config.profile && config.profile.instructions;
+  if (Array.isArray(parts) && parts.includes('memory')) return true;
+  const memory = config.memory || {};
+  return isAntigravity && memory.sync !== false && !(memory.targets && memory.targets.gemini === false);
+}
+
+/** Memory files, which are lists of entries rather than notes, so only their headings and comments are left out. */
+function readMemory(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8').replace(/<!--[\s\S]*?-->/g, '').trim();
+    const substance = raw.split(/\r?\n/).filter((l) => l.trim() && !/^\s{0,3}#/.test(l));
+    if (substance.length === 0) return '';
+    return raw.length > MAX_MEMORY_CHARS ? `${raw.slice(0, MAX_MEMORY_CHARS)}\n... [truncated]` : raw;
   } catch {
     return '';
   }
@@ -117,6 +157,11 @@ function main() {
 
   const handoffText = readMeaningful(handoffPath, MAX_HANDOFF_CHARS, payload);
   const globalText = readMeaningful(globalActivePath, MAX_GLOBAL_CHARS, payload);
+  // Claude Code keeps the repository's memory itself, and Onesetup merges it into this file.
+  const projectMemoryPath = path.join(repoRoot, '.agents', 'memory', 'local', 'MEMORY.md');
+  const projectMemory = clientOf(payload) === 'claude-code' ? '' : readMemory(projectMemoryPath);
+  const globalMemoryPath = path.join(os.homedir(), '.agents', 'memory', 'MEMORY.md');
+  const globalMemory = hasSharedMemory(isAntigravity) ? '' : readMemory(globalMemoryPath);
 
   const sections = [];
   if (handoffText) {
@@ -124,6 +169,12 @@ function main() {
   }
   if (globalText) {
     sections.push(`[Global Active Context: ${globalActivePath}]\n${globalText}`);
+  }
+  if (projectMemory) {
+    sections.push(`[Project Memory: ${projectMemoryPath}]\n${projectMemory}`);
+  }
+  if (globalMemory) {
+    sections.push(`[Shared Memory: ${globalMemoryPath}]\n${globalMemory}`);
   }
 
   if (sections.length === 0) {

@@ -32,7 +32,7 @@ export function detectInstalledClients({
       id: 'claude-code',
       label: 'Claude Code',
       scopeSupport: ['global', 'workspace'],
-      markers: [path.join(home, '.claude'), path.join(home, '.claude.json')],
+      markers: [path.dirname(paths['claude-code'].global.settings), paths['claude-code'].global.mcp],
       primaryPath: paths['claude-code'].global.mcp,
     },
     {
@@ -49,7 +49,7 @@ export function detectInstalledClients({
       id: 'codex',
       label: 'Codex CLI & Desktop',
       scopeSupport: ['global', 'workspace'],
-      markers: [path.join(home, '.codex')],
+      markers: [path.dirname(paths.codex.global.configToml)],
       primaryPath: paths.codex.global.configToml,
     },
     {
@@ -77,14 +77,14 @@ export function detectInstalledClients({
       id: 'copilot',
       label: 'GitHub Copilot',
       scopeSupport: ['global', 'workspace'],
-      markers: [path.join(home, '.copilot')],
+      markers: [path.dirname(paths.copilot.global.skills)],
       primaryPath: paths.copilot.global.skills,
     },
     {
       id: 'gemini-cli',
       label: 'Gemini CLI',
       scopeSupport: ['global', 'workspace'],
-      markers: [path.join(home, '.gemini', 'settings.json')],
+      markers: [paths['gemini-cli'].global.settings],
       primaryPath: paths['gemini-cli'].global.settings,
     },
     {
@@ -93,6 +93,20 @@ export function detectInstalledClients({
       scopeSupport: ['global', 'workspace'],
       markers: [path.dirname(paths.opencode.global.config)],
       primaryPath: paths.opencode.global.config,
+    },
+    {
+      id: 'hermes',
+      label: 'Hermes Agent',
+      scopeSupport: ['global', 'workspace'],
+      markers: [paths.hermes.global.config, paths.hermes.global.soul, path.dirname(paths.hermes.global.memory)],
+      primaryPath: paths.hermes.global.config,
+    },
+    {
+      id: 'openclaw',
+      label: 'OpenClaw',
+      scopeSupport: ['global'],
+      markers: [paths.openclaw.global.config, paths.openclaw.global.workspace],
+      primaryPath: paths.openclaw.global.config,
     },
   ];
 
@@ -120,6 +134,7 @@ const WORKSPACE_MARKERS: Partial<Record<ClientId, string[]>> = {
   copilot: ['.github/copilot-instructions.md', '.github/instructions', '.github/skills', '.vscode/mcp.json'],
   'gemini-cli': ['GEMINI.md', '.gemini'],
   opencode: ['opencode.json', 'opencode.jsonc', '.opencode'],
+  hermes: ['.hermes.md', 'HERMES.md', '.hermes'],
 };
 
 export function detectWorkspaceClients(workspace: string): ClientId[] {

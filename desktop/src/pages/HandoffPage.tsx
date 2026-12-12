@@ -152,6 +152,7 @@ export function HandoffPage({
                     <option value="copilot">my latest Copilot session</option>
                     <option value="gemini-cli">my latest Gemini CLI session</option>
                     <option value="cursor">my latest Cursor session</option>
+                    <option value="hermes">my latest Hermes session</option>
                   </select>
                 </label>
                 <button type="button" disabled={capturing} onClick={() => void handleCapture()} className={secondaryButton}>

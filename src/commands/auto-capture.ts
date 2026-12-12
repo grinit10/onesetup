@@ -6,15 +6,13 @@ import { findExecutable } from '../core/exec.js';
 import { deepEqual, normalizeEol, sha256 } from '../core/fs-utils.js';
 import { editJsonSection, readJsonFile } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
-import { readTemplate } from '../templates/index.js';
+import { readTemplate, SHIPPED_SESSION_SCRIPTS } from '../templates/index.js';
 import type { AutoCaptureOptions, AutoCaptureResult, HookManifestEntry, HooksManifest } from '../types.js';
 import { createScopePlan, planScope } from './sync.js';
 
 const SCRIPT = 'hooks/auto-capture.mjs';
 const SESSION_SCRIPT = 'hooks/session-memory-inject.mjs';
 
-/** Earlier versions of the session hook that Onesetup shipped, which are safe to replace because nobody edited them. */
-const OLD_SESSION_SCRIPTS = new Set(['e1be0d852c62646d4fba8c70637a10fcd31f1261eb0bec18d1cd65b007d7f4ec']);
 
 const ENTRY: HookManifestEntry = {
   id: 'onesetup-auto-capture',
@@ -61,7 +59,7 @@ export function runAutoCapture({
     if (enable) {
       plan.writeText(path.join(root, SCRIPT), readTemplate('auto-capture.mjs'), 'auto-capture.mjs');
       const current = plan.read(sessionScript);
-      if (current === null || force || OLD_SESSION_SCRIPTS.has(sha256(normalizeEol(current)))) {
+      if (current === null || force || SHIPPED_SESSION_SCRIPTS.has(sha256(normalizeEol(current)))) {
         plan.writeText(sessionScript, readTemplate('session-memory-inject.mjs'), 'session-memory-inject.mjs');
       }
     }

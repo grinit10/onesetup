@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   ActiveScope,
+  InstructionPart,
+  MemoryTargetId,
+  ProfileDocId,
   OnesetupConfig,
   CanonicalRootData,
   ClientId,
@@ -14,6 +17,7 @@ import { normalizeEol } from './fs-utils.js';
 import { isObject, readJsonFile } from './jsonc.js';
 import { isRemoteServer } from './mcp.js';
 import { assertSafeFileName, normalizeHookScript } from './names.js';
+import { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGETS, meaningfulText, PROFILE_IDS, profilePath } from './profile.js';
 
 export const DEFAULT_IGNORED_SKILL_DIRS: readonly string[] = ['.system', 'hatch-pet', '.trash', 'synced', '.DS_Store'];
 
@@ -75,6 +79,31 @@ export function getConfigPath(canonicalRoot: string): string {
   return !fs.existsSync(current) && fs.existsSync(old) ? old : current;
 }
 
+const INSTRUCTION_PARTS = new Set<string>([...PROFILE_IDS, 'memory']);
+
+/** The profile and memory settings, with every default filled in. */
+export function resolveSettings(config: OnesetupConfig): Pick<CanonicalRootData['config'], 'profile' | 'memory'> {
+  const parts = config.profile?.instructions;
+  const instructions = Array.isArray(parts)
+    ? parts.filter((p): p is InstructionPart => typeof p === 'string' && INSTRUCTION_PARTS.has(p))
+    : [...DEFAULT_INSTRUCTION_PARTS];
+  const targets = Object.fromEntries(MEMORY_TARGETS.map((t) => [t, config.memory?.targets?.[t] !== false])) as Record<MemoryTargetId, boolean>;
+  return {
+    profile: { instructions },
+    memory: { sync: config.memory?.sync !== false, targets, watch: config.memory?.watch === true },
+  };
+}
+
+/** The central profile documents of the global scope. A document that only holds the template counts as empty. */
+export function loadProfile(globalRoot: string): Record<ProfileDocId, string> {
+  return Object.fromEntries(
+    PROFILE_IDS.map((id) => {
+      const file = profilePath(globalRoot, id);
+      return [id, meaningfulText(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')];
+    })
+  ) as Record<ProfileDocId, string>;
+}
+
 /** A handoff note alone also creates `.agents/`, which does not make it a setup to sync. */
 export function isInitialized(canonicalRoot: string): boolean {
   if (!fs.existsSync(canonicalRoot)) return false;
@@ -103,15 +132,21 @@ export function loadCanonicalRoot(
     }
   }
 
+  const settings = resolveSettings(config);
+  const emptyProfile = Object.fromEntries(PROFILE_IDS.map((id) => [id, ''])) as Record<ProfileDocId, string>;
   return {
     root: canonicalRoot,
     config: {
       clients: Array.isArray(config.clients) ? config.clients : defaultClients,
       ignoreSkillDirs: Array.from(ignoredDirs),
+      ...settings,
     },
     ignoredDirs,
     rulesPath,
+    // The profile is added once memory has been merged, because memory can be part of it.
     rulesContent,
+    agentsMdContent: rulesContent,
+    profile: scope === 'global' ? loadProfile(canonicalRoot) : emptyProfile,
     skillsDir,
     skills,
     mcpRegistry: loadMcpRegistry(canonicalRoot),

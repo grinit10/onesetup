@@ -13,7 +13,7 @@ interface Dialect {
   env: string;
   /** Field that names the transport. */
   typeField: 'type' | 'transport';
-  /** Values for that field, when the client uses one. Without `stdio`, local servers omit it. */
+  /** Values for that field, when the client uses one. Without `stdio` (or with an empty value), the field is left out. */
   types?: { stdio?: string; http: string; sse: string };
   /** The client stores `command` and `args` as one array. */
   commandArray?: boolean;
@@ -41,6 +41,10 @@ const DIALECTS: Record<ClientId, Dialect> = {
     commandArray: true,
     always: { enabled: true },
   },
+  // Hermes: `mcp_servers` in config.yaml. A bare `url` is Streamable HTTP, and `transport: sse` the legacy one.
+  hermes: { ...BASE, typeField: 'transport', types: { http: '', sse: 'sse' } },
+  // OpenClaw: `mcp.servers` in openclaw.json. Without a transport it assumes SSE.
+  openclaw: { ...BASE, typeField: 'transport', types: { http: 'streamable-http', sse: 'sse' } },
 };
 
 /** Fields that hold the shared part of an entry in some dialect. Anything else is client-specific. */
@@ -91,7 +95,7 @@ export function renderMcpEntry(clientId: ClientId, def: McpServerDef): { entry: 
     if (!urlField) return { unsupported: 'this client does not support the legacy SSE transport' };
     return {
       entry: {
-        ...(d.types ? { [d.typeField]: d.types[def.transport] } : {}),
+        ...(d.types?.[def.transport] ? { [d.typeField]: d.types[def.transport] } : {}),
         [urlField]: def.url,
         ...(def.headers && Object.keys(def.headers).length > 0 ? { [d.headers]: def.headers } : {}),
         ...d.always,

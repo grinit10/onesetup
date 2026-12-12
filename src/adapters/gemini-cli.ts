@@ -1,7 +1,7 @@
 import type { ClientAdapter, SyncContext } from '../types.js';
 import {
-  GLOBAL_RULES_HEADER,
   importMcpJson,
+  renderGeminiRules,
   renderRules,
   syncMcpJson,
   syncRules,
@@ -15,7 +15,7 @@ export const geminiCliAdapter: ClientAdapter = {
 
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths['gemini-cli'].global;
-    syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, ctx.canonical.rulesContent), 'Gemini CLI global GEMINI.md');
+    syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Gemini CLI global GEMINI.md');
     syncMcpJson(ctx, 'gemini-cli', p.settings, 'mcpServers', 'Gemini CLI ~/.gemini/settings.json mcpServers');
   },
 

@@ -7,6 +7,8 @@ import { copilotAdapter } from './copilot.js';
 import { cursorAdapter } from './cursor.js';
 import { devinAdapter } from './devin.js';
 import { geminiCliAdapter } from './gemini-cli.js';
+import { hermesAdapter } from './hermes.js';
+import { openclawAdapter } from './openclaw.js';
 import { opencodeAdapter } from './opencode.js';
 import { windsurfAdapter } from './windsurf.js';
 
@@ -21,6 +23,8 @@ export const ALL_ADAPTERS: readonly ClientAdapter[] = [
   copilotAdapter,
   geminiCliAdapter,
   opencodeAdapter,
+  hermesAdapter,
+  openclawAdapter,
 ];
 
 export const ADAPTER_MAP = new Map<ClientId, ClientAdapter>(ALL_ADAPTERS.map((a) => [a.id, a]));

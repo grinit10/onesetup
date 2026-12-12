@@ -15,7 +15,10 @@ interface SwitchPanelProps {
 }
 
 const TARGET_STORAGE_KEY = 'onesetup.desktop.switchTarget';
-const SOURCE_LABELS: Partial<Record<ClientId, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', 'gemini-cli': 'Gemini CLI', cursor: 'Cursor' };
+const SOURCE_LABELS: Partial<Record<ClientId, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', 'gemini-cli': 'Gemini CLI', cursor: 'Cursor', hermes: 'Hermes' };
+
+/** Where the next agent opens: its terminal command, its desktop app, or nowhere (only the note is saved). */
+type OpenIn = 'terminal' | 'app' | 'none';
 const PARTS: Array<[keyof ClientCapabilities, string]> = [
   ['rules', 'Instructions'],
   ['skills', 'Skills'],
@@ -52,7 +55,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
   const [to, setTo] = useState<ClientId>('codex');
   const [session, setSession] = useState('');
   const [sync, setSync] = useState(true);
-  const [open, setOpen] = useState(true);
+  const [openIn, setOpenIn] = useState<OpenIn>('terminal');
   const [busy, setBusy] = useState<'review' | 'switch' | null>(null);
   const [reviewedPreview, setPreview] = useState<{ key: string; result: SwitchResult } | null>(null);
   const [sessionRefresh, setSessionRefresh] = useState(0);
@@ -79,7 +82,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
         if (!current) return;
         setTargets(list);
         const saved = localStorage.getItem(TARGET_STORAGE_KEY);
-        const usable = list.filter((t) => t.available);
+        const usable = list.filter((t) => t.available || t.app !== null);
         const first = usable.find((t) => t.id === saved) ?? usable.find((t) => t.id === 'codex') ?? usable[0];
         if (first) setTo(first.id);
       })
@@ -93,7 +96,11 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
     setSessions([]);
   }, [workspace]);
 
-  const selection = { workspace, to, session, sync, open };
+  const target = targets.find((t) => t.id === to);
+  // A desktop app is only offered for agents that have one installed.
+  const where: OpenIn = openIn === 'app' && !target?.app ? 'terminal' : openIn;
+  const open = where !== 'none';
+  const selection = { workspace, to, session, sync, open, app: where === 'app' };
   const selectionKey = JSON.stringify(selection);
   const preview = reviewedPreview?.key === selectionKey ? reviewedPreview.result : null;
   useEffect(() => {
@@ -101,7 +108,6 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
     return () => { reviewGeneration.current += 1; };
   }, [selectionKey]);
 
-  const target = targets.find((t) => t.id === to);
   const label = AGENT_NAMES[to];
   const note = edited ?? (preview ? withoutMark(preview.content) : '');
 
@@ -133,8 +139,12 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
       const res = await window.onesetupApi.switchAgent({ ...selection, reviewed });
       localStorage.setItem(TARGET_STORAGE_KEY, to);
       const failed = res.setup.filter((s) => s.status === 'failed').map((s) => `The setup for ${s.scope === 'global' ? 'all projects' : 'this project'} ${describe(s)}.`);
-      const done = res.opened ? `Opened ${label}.` : 'The note is ready.';
-      notify(res.exitCode === 0 ? 'success' : 'error', [done, res.nextStep, ...failed, ...res.warnings].filter(Boolean).join(' '));
+      // An app, or an agent that cannot be started with a request, has to be asked by hand: put the request on the clipboard.
+      const askByHand = selection.app || !target?.takesPrompt;
+      const copied = askByHand && res.prompt ? await navigator.clipboard.writeText(res.prompt).then(() => true, () => false) : false;
+      const done = res.opened ? `Opened ${selection.app ? (target?.app ?? label) : label}.` : 'The note is ready.';
+      const paste = copied ? 'The request is copied: paste it there and send it.' : '';
+      notify(res.exitCode === 0 ? 'success' : 'error', [done, paste, res.nextStep, ...failed, ...res.warnings].filter(Boolean).join(' '));
       setPreview(null);
       setEdited(null);
       setSessionRefresh((value) => value + 1);
@@ -185,7 +195,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
             {targets.map((t) => (
               <option key={t.id} value={t.id}>
                 {AGENT_NAMES[t.id]}
-                {t.available ? '' : ' (not found)'}
+                {t.available ? '' : t.app ? ' (app only)' : ' (not found)'}
               </option>
             ))}
           </select>
@@ -196,8 +206,12 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
             Give it my latest setup first
           </label>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} />
-            Open it for me in a terminal
+            Then
+            <select value={where} onChange={(e) => setOpenIn(e.target.value as OpenIn)} className={select}>
+              <option value="terminal">open it in a terminal</option>
+              {target?.app && <option value="app">open the {target.app} app</option>}
+              <option value="none">only save the note</option>
+            </select>
           </label>
         </div>
         <button
@@ -272,8 +286,16 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
                   })}
                 </ul>
                 <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-                  <li>{target?.takesPrompt ? 'It starts on the task by itself.' : 'It only opens. Onesetup then tells you what to ask it.'}</li>
-                  <li>{target?.readable ? 'You can move the task on from it later.' : 'Before you move the task on from it later, ask it to update the handoff note.'}</li>
+                  <li>
+                    {where === 'none'
+                      ? 'Onesetup saves the note for you to use when you open the agent.'
+                      : where === 'app'
+                        ? `The ${target?.app ?? label} app opens. Onesetup copies what to ask it, so you only paste it into a new chat in this project.`
+                        : target?.takesPrompt
+                          ? 'It starts on the task by itself.'
+                          : 'It only opens. Onesetup copies what to ask it, so you only paste it.'}
+                  </li>
+                  {open && <li>{target?.readable ? 'You can move the task on from it later.' : 'Before you move the task on from it later, ask it to update the handoff note.'}</li>}
                 </ul>
               </div>
 
@@ -305,9 +327,9 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3">
-            {open && target?.available === false && (
+            {where === 'terminal' && target?.available === false && (
               <p className="text-xs text-warning">
-                Its command is not on your PATH. Install it, or turn off &ldquo;Open it for me in a terminal&rdquo; and open it yourself.
+                Its command is not on your PATH. Install it{target.app ? `, open the ${target.app} app instead,` : ''} or choose &ldquo;only save the note&rdquo; and open it yourself.
               </p>
             )}
             <button
@@ -320,11 +342,11 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
             </button>
             <button
               type="button"
-              disabled={busy !== null || !note.trim() || (open && target?.available === false)}
+              disabled={busy !== null || !note.trim() || (where === 'terminal' && target?.available === false)}
               onClick={() => void launch()}
               className="rounded-lg bg-primary shadow-sm px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-40"
             >
-              {busy === 'switch' ? 'Switching...' : open ? `Continue in ${label}` : 'Save the note'}
+              {busy === 'switch' ? 'Switching...' : where === 'app' ? `Continue in the ${target?.app ?? label} app` : open ? `Continue in ${label}` : 'Save the note'}
             </button>
           </div>
         </div>

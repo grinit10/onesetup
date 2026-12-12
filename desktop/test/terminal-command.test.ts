@@ -43,7 +43,7 @@ test('the installed command runs on its own, and reports failures', (t) => {
   const { installed, folder } = installTerminalCommand(opts);
   const version = run(folder, ['--version'], [nodeDir], opts.home);
   assert.equal(version.stdout.trim(), installed, version.stderr);
-  assert.equal(run(folder, ['init', '--scope', 'global', '--clients', 'codex'], [nodeDir], opts.home).status, 0);
+  assert.equal(run(folder, ['init', '--scope', 'global', '--clients', 'codex', '--no-watch'], [nodeDir], opts.home).status, 0);
   assert.ok(fs.existsSync(path.join(opts.home, '.agents', 'AGENTS.md')));
   assert.notEqual(run(folder, ['nonsense'], [nodeDir], opts.home).status, 0);
 });

@@ -3,7 +3,10 @@ import path from 'node:path';
 import { DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
 import { detectInstalledClients } from '../core/detect.js';
-import { isSameLocation } from '../core/fs-utils.js';
+import { isSameLocation, normalizeEol, sha256 } from '../core/fs-utils.js';
+import { planGlobalMemory } from '../core/memory-sync.js';
+import { composeInstructions, meaningfulText, profilePath } from '../core/profile.js';
+import { readTemplate, SHIPPED_SESSION_SCRIPTS } from '../templates/index.js';
 import { assertLinksAreLinks } from '../core/git.js';
 import { getClientPaths } from '../core/paths.js';
 import { applyPlans, Plan } from '../core/plan.js';
@@ -80,7 +83,17 @@ export function planScope(
     conflicts: [],
     warnings: [],
     notes: [],
+    memory: { gemini: null },
   };
+  if (scope === 'global') {
+    // Memory first: what agents learned can be part of the instructions every adapter writes.
+    ctx.notes.push(...planGlobalMemory(ctx, adapters.map((a) => a.id), { root: workspace, isHome: isSameLocation(workspace, home) }));
+    canonical.profile.user = meaningfulText(plan.read(profilePath(canonicalRoot, 'user')));
+    canonical.rulesContent = composeInstructions(canonical.agentsMdContent, canonical.config.profile.instructions, (part) =>
+      part === 'memory' ? (plan.read(path.join(canonicalRoot, 'memory', 'MEMORY.md')) ?? '') : (canonical.profile[part] ?? '')
+    );
+  }
+  upgradeSessionHook(plan, canonicalRoot);
   for (const adapter of adapters) {
     if (scope === 'global') adapter.syncGlobal(ctx);
     else adapter.syncWorkspace(ctx);
@@ -97,6 +110,14 @@ export function planScope(
     warnings: ctx.warnings,
     notes: ctx.notes,
   };
+}
+
+/** Replace a session hook that Onesetup shipped and nobody edited with the current one, which also passes on memory. */
+function upgradeSessionHook(plan: Plan, canonicalRoot: string): void {
+  const script = path.join(canonicalRoot, 'hooks', 'session-memory-inject.mjs');
+  const current = plan.read(script);
+  if (current === null || !SHIPPED_SESSION_SCRIPTS.has(sha256(normalizeEol(current)))) return;
+  plan.writeText(script, readTemplate('session-memory-inject.mjs'), 'session hook session-memory-inject.mjs');
 }
 
 /** Resolve which scopes exist. Syncing from the home directory must not treat it as a repository. */

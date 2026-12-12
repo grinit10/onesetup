@@ -8,14 +8,16 @@ export type ClientId =
   | 'devin'
   | 'copilot'
   | 'gemini-cli'
-  | 'opencode';
+  | 'opencode'
+  | 'hermes'
+  | 'openclaw';
 
 export type ActiveScope = 'global' | 'workspace';
 
 /** Which tool's latest session to capture. `auto` picks the most recent one. */
-export type CaptureSource = 'auto' | 'claude-code' | 'codex' | 'copilot' | 'gemini-cli' | 'cursor';
+export type CaptureSource = 'auto' | 'claude-code' | 'codex' | 'copilot' | 'gemini-cli' | 'cursor' | 'hermes';
 
-export type NavTab = 'overview' | 'mcp' | 'rules' | 'skills' | 'hooks' | 'handoff' | 'security' | 'backups';
+export type NavTab = 'overview' | 'mcp' | 'rules' | 'skills' | 'hooks' | 'memory' | 'handoff' | 'security' | 'backups';
 
 export interface SwitchTarget {
   id: ClientId;
@@ -24,6 +26,8 @@ export interface SwitchTarget {
   takesPrompt: boolean;
   readable: boolean;
   capabilities: ClientCapabilities;
+  /** Its desktop app, when one is installed and Onesetup can open it. */
+  app: string | null;
 }
 
 export interface SessionInfo {
@@ -56,6 +60,8 @@ export interface SwitchResult {
   warnings: string[];
   opened: boolean;
   nextStep: string;
+  /** What to ask the agent when it could not be started with the request. */
+  prompt: string;
   exitCode: number;
 }
 
@@ -210,6 +216,55 @@ export interface BaseOpts {
   workspace?: string;
 }
 
+export type ProfileDocId = 'soul' | 'identity' | 'user' | 'tools';
+export type InstructionPart = ProfileDocId | 'memory';
+export type MemoryTargetId = 'hermes' | 'openclaw' | 'gemini' | 'claude-code';
+export type ProfileDocKind = ProfileDocId | 'memory';
+
+export interface MemorySettings {
+  instructions: InstructionPart[];
+  sync: boolean;
+  targets: Record<MemoryTargetId, boolean>;
+  watch: boolean;
+}
+
+export interface MemoryLocation {
+  agent: string;
+  label: string;
+  path: string;
+  mode: 'canonical' | 'synced' | 'off' | 'agent-only' | 'per-repository' | 'cloud';
+  exists: boolean;
+  entries: number | null;
+  inSync: boolean | null;
+  note?: string;
+}
+
+export interface WatchStatus {
+  running: boolean;
+  pid: number | null;
+  atLogin: boolean;
+  enabled: boolean;
+  loginEntry: string;
+  lastSync: { at: string; changes: string[]; conflicts: string[]; error: string | null } | null;
+  workspaces: string[];
+  log: string;
+  logTail: string[];
+}
+
+/** Mirrors MemoryPageData in electron/service.ts. */
+export interface MemoryPageData {
+  initialized: boolean;
+  globalRoot: string;
+  configPath: string;
+  settings: MemorySettings;
+  partLabels: Record<InstructionPart, string>;
+  targetLabels: Record<MemoryTargetId, string>;
+  docs: Array<{ id: ProfileDocKind; label: string; path: string; content: string }>;
+  inventory: { locations: MemoryLocation[]; initialized: boolean; problem: string | null; exitCode: number };
+  watcher: WatchStatus;
+  workspaceWatched: boolean;
+}
+
 /** Mirrors TerminalCommandStatus in electron/terminal-command.ts. */
 export interface TerminalCommandStatus {
   installed: string | null;
@@ -268,6 +323,7 @@ export interface OnesetupApi {
     session?: string;
     sync?: boolean;
     open?: boolean;
+    app?: boolean;
     dryRun?: boolean;
     reviewed?: { note: string; diff: string };
   }): Promise<SwitchResult>;
@@ -279,6 +335,12 @@ export interface OnesetupApi {
   readBackupFile(opts: BaseOpts & { filePath: string }): Promise<string>;
   restoreSnapshot(opts: BaseOpts & { id: string }): Promise<{ id: string; changes: string[]; conflicts: string[] }>;
   restoreBackupFile(opts: BaseOpts & { backupFilePath: string; targetPath: string }): Promise<{ restoredTo: string }>;
+  getMemoryPage(opts: { workspace?: string }): Promise<MemoryPageData>;
+  saveMemorySettings(opts: { workspace?: string; settings: Partial<Omit<MemorySettings, 'watch'>> }): Promise<SyncResult>;
+  saveProfileDoc(opts: { workspace?: string; id: ProfileDocKind; content: string }): Promise<SyncResult>;
+  syncMemoryNow(opts: { workspace?: string }): Promise<{ changes: string[]; conflicts: string[]; error: string | null }>;
+  setWatcher(opts: { workspace?: string; action: 'enable' | 'disable' | 'start' | 'stop' }): Promise<WatchStatus>;
+  setWorkspaceWatched(opts: { workspace?: string; watched: boolean }): Promise<WatchStatus>;
   /** Null in a development build, which cannot install the command. */
   getTerminalCommand(): Promise<TerminalCommandStatus | null>;
   installTerminalCommand(): Promise<TerminalCommandStatus>;

@@ -19,6 +19,7 @@ export const SESSION_LABELS: Record<SessionClient, string> = {
   copilot: 'Copilot',
   'gemini-cli': 'Gemini CLI',
   cursor: 'Cursor',
+  hermes: 'Hermes',
 };
 
 /** For example "Claude Code, Codex, or Copilot". */

@@ -96,7 +96,7 @@ test('capture reads Codex sessions that were compressed', { skip: typeof (zlib a
 test('capture ignores sessions from other folders, and fails clearly when there is nothing to read', (t) => {
   const s = createSandbox(t);
   claudeSession(s, [user('someone else'), agent('x')], { cwd: `${s.repo}-old` });
-  assert.throws(() => capture(s), /No Claude Code, Codex, Copilot, Gemini CLI, or Cursor session found/);
+  assert.throws(() => capture(s), /No Claude Code, Codex, Copilot, Gemini CLI, Cursor, or Hermes session found/);
   assert.throws(() => capture(s, { from: 'windsurf' }), /Cannot capture from "windsurf"/);
   assert.equal(s.exists(ACTIVE), false);
 });

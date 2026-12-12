@@ -7,11 +7,12 @@ import { runDoctor } from '../../src/commands/doctor.js';
 import { runInit } from '../../src/commands/init.js';
 import { runSync } from '../../src/commands/sync.js';
 import { getClientPaths } from '../../src/core/paths.js';
+import { withoutAgentHomes } from '../helpers.js';
 
 test('global init --import, sync, idempotent check, MCP removal, and doctor preserve unmanaged native keys', () => {
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-global-'));
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withoutAgentHomes(process.env),
     HOME: fakeHome,
     USERPROFILE: fakeHome,
     APPDATA: path.join(fakeHome, 'AppData', 'Roaming'),

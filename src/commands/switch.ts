@@ -1,4 +1,7 @@
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { ADAPTER_MAP, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { getConfigPath, isInitialized, loadCanonicalRoot } from '../core/canonical.js';
 import { detectInstalledClients } from '../core/detect.js';
@@ -19,25 +22,73 @@ interface Launcher {
   /** Arguments for a session that starts with a prompt, or null when the client has no documented way to do that. */
   withPrompt: ((prompt: string) => string[]) | null;
   args?: string[];
+  /** The agent does not work in the repository's folder, so what to ask it names the note by its full path. */
+  elsewhere?: boolean;
+  /** The client's desktop app, which opens through the link scheme it registers. */
+  app?: DesktopApp;
 }
 
-/** Clients that can be opened on a repository from the command line. */
+export interface DesktopApp {
+  label: string;
+  /** Link scheme the app registers, such as `claude` for claude://. */
+  scheme: string;
+  /** Name of the app in /Applications on macOS. */
+  macName: string;
+}
+
+/** Clients that can be opened on a repository from the command line, and the desktop apps that come with them. */
 const LAUNCHERS: Partial<Record<ClientId, Launcher>> = {
-  'claude-code': { command: 'claude', withPrompt: (p) => [p] },
-  codex: { command: 'codex', withPrompt: (p) => [p] },
+  'claude-code': { command: 'claude', withPrompt: (p) => [p], app: { label: 'Claude', scheme: 'claude', macName: 'Claude' } },
+  codex: { command: 'codex', withPrompt: (p) => [p], app: { label: 'Codex', scheme: 'codex', macName: 'Codex' } },
   cursor: { command: 'cursor', withPrompt: null, args: ['.'] },
-  antigravity: { command: 'agy', withPrompt: null },
+  antigravity: { command: 'agy', withPrompt: null, app: { label: 'Antigravity', scheme: 'antigravity', macName: 'Antigravity' } },
   copilot: { command: 'copilot', withPrompt: (p) => ['-i', p] },
   opencode: { command: 'opencode', withPrompt: null },
   devin: { command: 'devin', withPrompt: (p) => [p] },
   'gemini-cli': { command: 'gemini', withPrompt: (p) => ['-i', p] },
+  // `chat -q` starts an interactive session with the first message already sent, when it runs in a terminal.
+  hermes: { command: 'hermes', withPrompt: (p) => ['chat', '-q', p], app: { label: 'Hermes Desktop', scheme: 'hermes', macName: 'Hermes' } },
+  // OpenClaw works in its own workspace, whatever folder it is started in.
+  openclaw: { command: 'openclaw', withPrompt: null, args: ['tui'], elsewhere: true },
 };
+
+/** Whether a desktop app is installed: its link scheme is registered, or the app is where macOS keeps apps. */
+export function hasDesktopApp(app: DesktopApp, { home = os.homedir(), platform = process.platform }: PathResolveOptions = {}): boolean {
+  if (platform === 'win32') {
+    const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+    return ['HKCU\\Software\\Classes', 'HKLM\\Software\\Classes'].some(
+      (base) => spawnSync(reg, ['query', `${base}\\${app.scheme}`, '/v', 'URL Protocol'], { stdio: 'ignore', windowsHide: true }).status === 0
+    );
+  }
+  if (platform === 'darwin') return ['/Applications', path.join(home, 'Applications')].some((dir) => fs.existsSync(path.join(dir, `${app.macName}.app`)));
+  const xdg = findExecutable('xdg-mime');
+  return xdg !== null && spawnSync(xdg, ['query', 'default', `x-scheme-handler/${app.scheme}`], { encoding: 'utf8' }).stdout.trim() !== '';
+}
+
+/** Open a desktop app without waiting for it. Only the fixed link scheme is passed, never text from a session. */
+export function openDesktopApp(app: DesktopApp, platform: NodeJS.Platform = process.platform): void {
+  const url = `${app.scheme}://`;
+  const [file, args, verbatim]: [string, string[], boolean] =
+    platform === 'win32'
+      ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), [`/d /s /c "start "" "${url}""`], true]
+      : platform === 'darwin'
+        ? ['/usr/bin/open', ['-a', app.macName], false]
+        : [findExecutable('xdg-open') ?? 'xdg-open', [url], false];
+  const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: verbatim });
+  child.on('error', () => undefined);
+  child.unref();
+}
+
+/** What to ask an agent that does not start in the repository: the same request, with the full paths. */
+function promptFor(repoRoot: string): string {
+  return `Continue the work in ${repoRoot}, described in ${path.join(repoRoot, '.agents', 'memory', 'local', 'HANDOFF.md')}. Read that file first, then check git status in that folder before you change anything.`;
+}
 
 const NO_CAPABILITIES: ClientCapabilities = { rules: false, skills: false, mcp: false, hooks: false, subagents: false, global: false, workspace: false };
 
-const ALIASES: Record<string, ClientId> = { claude: 'claude-code', gemini: 'gemini-cli', agy: 'antigravity' };
+const ALIASES: Record<string, ClientId> = { claude: 'claude-code', gemini: 'gemini-cli', agy: 'antigravity', claw: 'openclaw' };
 
-export function listSwitchTargets({ home = os.homedir(), env = process.env }: PathResolveOptions = {}): SwitchTarget[] {
+export function listSwitchTargets({ home = os.homedir(), env = process.env, platform = process.platform }: PathResolveOptions = {}): SwitchTarget[] {
   return (Object.entries(LAUNCHERS) as Array<[ClientId, Launcher]>).map(([id, l]) => ({
     id,
     label: ADAPTER_MAP.get(id)?.label ?? id,
@@ -45,6 +96,7 @@ export function listSwitchTargets({ home = os.homedir(), env = process.env }: Pa
     takesPrompt: l.withPrompt !== null,
     readable: SESSION_CLIENTS.some((c) => c === id),
     capabilities: ADAPTER_MAP.get(id)?.capabilities ?? NO_CAPABILITIES,
+    app: l.app && hasDesktopApp(l.app, { home, platform }) ? l.app.label : null,
   }));
 }
 
@@ -101,6 +153,7 @@ export function runSwitch({
   session: sessionId = '',
   sync = true,
   open = 'here',
+  app = false,
   dryRun = false,
   diff = false,
   reviewed,
@@ -116,6 +169,8 @@ export function runSwitch({
   if (!launcher || !label) {
     throw new Error(`Cannot switch to "${to}". Expected one of: ${Object.keys(LAUNCHERS).join(', ')}.`);
   }
+  const desktop = app ? launcher.app : undefined;
+  if (app && !desktop) throw new Error(`${label} has no desktop app that Onesetup can open. Leave out --app to open it in a terminal.`);
   const repoRoot = resolveRepoRoot(workspace, home);
   if (isSameLocation(repoRoot, home)) throw new Error('Run this inside the repository you are working in, or pass --workspace <repo>.');
   const log = (message: string): void => {
@@ -175,14 +230,35 @@ export function runSwitch({
   for (const w of warnings) log(`WARN: ${w}`);
   if (diff && diffText) log(`\n${diffText}\n`);
 
-  // 3. The next agent.
+  // 3. The next agent: its desktop app, when asked for. An app cannot be given the request, so it is shown to copy.
+  if (desktop) {
+    const ask = promptFor(repoRoot);
+    let opened = false;
+    let exitCode = setup.some((r) => r.status === 'failed') ? 1 : 0;
+    if (open !== 'no' && !dryRun) {
+      if (hasDesktopApp(desktop, { home, platform })) {
+        openDesktopApp(desktop, platform);
+        opened = true;
+        log(`Agent: opened ${desktop.label}`);
+      } else {
+        warnings.push(`${desktop.label} was not found, so it was not opened.`);
+        log(`Agent: ${desktop.label} was not found.`);
+        exitCode = 1;
+      }
+    }
+    const nextStep = `In ${desktop.label}, open ${repoRoot} and send: ${ask}`;
+    log(`Next: ${nextStep}`);
+    if (dryRun) log('\nNothing was written or started.');
+    return { to: id, handoffPath, outcome, ...(session ? { session } : {}), content, setup, changes, conflicts, ...(diff ? { diff: diffText } : {}), warnings, opened, nextStep, prompt: ask, exitCode };
+  }
   const file = findExecutable(launcher.command, env, home);
   const command: AgentCommand = {
     file: file ?? launcher.command,
     args: launcher.withPrompt ? launcher.withPrompt(PROMPT) : (launcher.args ?? []),
     cwd: repoRoot,
   };
-  const ask = `Ask ${label} to: ${PROMPT}`;
+  const request = launcher.elsewhere ? promptFor(repoRoot) : PROMPT;
+  const ask = `Ask ${label} to: ${request}`;
   let nextStep = launcher.withPrompt ? `Run: ${displayCommand(command)}` : ask;
   let opened = false;
   // When the agent is not opened here, this is the only way for a script to notice.
@@ -191,7 +267,7 @@ export function runSwitch({
     if (!file) {
       const problem = `"${launcher.command}" was not found, so ${label} was not opened.`;
       warnings.push(problem);
-      nextStep = `The note is ready. Open ${label} in ${repoRoot} and ask it to: ${PROMPT}`;
+      nextStep = `The note is ready. Open ${label} in ${repoRoot} and ask it to: ${request}`;
       log(`Agent: ${problem}`);
       exitCode = 1;
     } else {
@@ -205,5 +281,5 @@ export function runSwitch({
   }
   if (nextStep && !(opened && !launcher.withPrompt)) log(`Next: ${nextStep}`);
   if (dryRun) log('\nNothing was written or started.');
-  return { to: id, handoffPath, outcome, ...(session ? { session } : {}), content, setup, changes, conflicts, ...(diff ? { diff: diffText } : {}), warnings, opened, nextStep, exitCode };
+  return { to: id, handoffPath, outcome, ...(session ? { session } : {}), content, setup, changes, conflicts, ...(diff ? { diff: diffText } : {}), warnings, opened, nextStep, prompt: request, exitCode };
 }

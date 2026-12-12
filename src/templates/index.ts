@@ -29,3 +29,12 @@ export function readTemplate(filename: string): string {
 export function getTemplatePath(filename: string): string {
   return path.join(TEMPLATES_DIR, filename);
 }
+
+/**
+ * Versions of the session hook that Onesetup shipped. A copy that matches one was never edited, so a sync may replace
+ * it with the current template.
+ */
+export const SHIPPED_SESSION_SCRIPTS: ReadonlySet<string> = new Set([
+  'e1be0d852c62646d4fba8c70637a10fcd31f1261eb0bec18d1cd65b007d7f4ec',
+  '5215903214f7a708fadb79a3b6812176a68f86786f1558fbe5ecfe5068311e58',
+]);

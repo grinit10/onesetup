@@ -23,12 +23,13 @@
     "dist:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
-    "onesetup": "file:..",
     "jsonc-parser": "^3.3.1",
     "lucide-react": "^1.89.0",
+    "onesetup": "file:..",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "smol-toml": "^1.9.1"
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",

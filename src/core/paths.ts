@@ -1,7 +1,23 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import JSON5 from 'json5';
+import { isObject } from './jsonc.js';
 import type { ClientPathsMap, PathResolveOptions } from '../types.js';
+
+/**
+ * A per-user folder named by the environment, such as %APPDATA%, or undefined to use the default under `home`. When a
+ * caller points Onesetup at another home (a test, or a tool working for another profile) but keeps this user's
+ * environment, a folder of this user's own home would lead outside that home, so it is not used.
+ */
+export function envDir(value: string | undefined, home: string, p: typeof path.posix = path): string | undefined {
+  if (!value) return undefined;
+  const within = (child: string, parent: string): boolean => {
+    const rel = p.relative(parent, child);
+    return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
+  };
+  return within(value, os.homedir()) && !within(value, home) ? undefined : value;
+}
 
 /**
  * Resolve Claude Desktop config file path across macOS, Linux, and Windows (MSIX + classic).
@@ -16,7 +32,7 @@ export function resolveClaudeDesktopConfig({
     return p.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
   }
   if (platform === 'win32') {
-    const localAppData = env.LOCALAPPDATA || p.join(home, 'AppData', 'Local');
+    const localAppData = envDir(env.LOCALAPPDATA, home, p) ?? p.join(home, 'AppData', 'Local');
     const claudeDataDir = p.join(localAppData, 'Claude-Data');
     const candidates: Array<{ path: string; mtimeMs: number }> = [];
     if (fs.existsSync(claudeDataDir)) {
@@ -34,10 +50,10 @@ export function resolveClaudeDesktopConfig({
       const newest = candidates[0];
       if (newest) return newest.path;
     }
-    const appData = env.APPDATA || p.join(home, 'AppData', 'Roaming');
+    const appData = envDir(env.APPDATA, home, p) ?? p.join(home, 'AppData', 'Roaming');
     return p.join(appData, 'Claude', 'claude_desktop_config.json');
   }
-  const xdgConfig = env.XDG_CONFIG_HOME || p.join(home, '.config');
+  const xdgConfig = envDir(env.XDG_CONFIG_HOME, home, p) ?? p.join(home, '.config');
   return p.join(xdgConfig, 'Claude', 'claude_desktop_config.json');
 }
 
@@ -55,6 +71,54 @@ function resolveOpenCodeConfig(dir: string, p: typeof path.posix): string {
   return !fs.existsSync(json) && fs.existsSync(jsonc) ? jsonc : json;
 }
 
+/**
+ * Hermes Agent keeps everything in one home: `$HERMES_HOME`, else `%LOCALAPPDATA%\\hermes` for the native Windows
+ * install, else `~/.hermes`. On Windows an existing `~/.hermes` that holds a config (from WSL-style setups) still counts.
+ */
+export function resolveHermesHome({
+  home = os.homedir(),
+  platform = process.platform,
+  env = process.env,
+}: Omit<PathResolveOptions, 'workspace'> = {}): string {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const hermesHome = envDir(env.HERMES_HOME && p.resolve(expandHome(env.HERMES_HOME, home, p)), home, p);
+  if (hermesHome) return hermesHome;
+  const dotHermes = p.join(home, '.hermes');
+  if (platform !== 'win32') return dotHermes;
+  const native = p.join(envDir(env.LOCALAPPDATA, home, p) ?? p.join(home, 'AppData', 'Local'), 'hermes');
+  return !fs.existsSync(p.join(native, 'config.yaml')) && fs.existsSync(p.join(dotHermes, 'config.yaml')) ? dotHermes : native;
+}
+
+function expandHome(value: string, home: string, p: typeof path.posix): string {
+  return value === '~' ? home : /^~[\\/]/.test(value) ? p.join(home, value.slice(2)) : value;
+}
+
+/** OpenClaw's state folder and the workspace its agent works in, following its documented overrides. */
+export function resolveOpenClaw({
+  home = os.homedir(),
+  platform = process.platform,
+  env = process.env,
+}: Omit<PathResolveOptions, 'workspace'> = {}): { stateDir: string; config: string; workspace: string } {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const profile = env.OPENCLAW_PROFILE && env.OPENCLAW_PROFILE !== 'default' ? env.OPENCLAW_PROFILE : '';
+  const fromEnv = (value: string | undefined): string | undefined => envDir(value && p.resolve(expandHome(value, home, p)), home, p);
+  const stateDir = fromEnv(env.OPENCLAW_STATE_DIR) ?? p.join(home, profile ? `.openclaw-${profile}` : '.openclaw');
+  const config = fromEnv(env.OPENCLAW_CONFIG_PATH) ?? p.join(stateDir, 'openclaw.json');
+  let workspace = fromEnv(env.OPENCLAW_WORKSPACE_DIR) ?? '';
+  if (!workspace) {
+    try {
+      const parsed: unknown = JSON5.parse(fs.readFileSync(config, 'utf8'));
+      const agents = isObject(parsed) ? parsed.agents : undefined;
+      const defaults = isObject(agents) ? agents.defaults : undefined;
+      const value = isObject(defaults) ? defaults.workspace : undefined;
+      if (typeof value === 'string' && value.trim()) workspace = expandHome(value.trim(), home, p);
+    } catch {
+      // No config yet, or one that does not parse: the default applies.
+    }
+  }
+  return { stateDir, config, workspace: p.resolve(workspace || p.join(stateDir, 'workspace')) };
+}
+
 /** Resolve canonical roots and every supported client's configuration paths. */
 export function getClientPaths({
   home = os.homedir(),
@@ -64,9 +128,16 @@ export function getClientPaths({
 }: PathResolveOptions = {}): ClientPathsMap {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const ws = p.resolve(workspace);
-  const xdgConfig = env.XDG_CONFIG_HOME || p.join(home, '.config');
+  const xdgConfig = envDir(env.XDG_CONFIG_HOME, home, p) ?? p.join(home, '.config');
+  const codexHome = envDir(env.CODEX_HOME && p.resolve(expandHome(env.CODEX_HOME, home, p)), home, p) ?? p.join(home, '.codex');
+  const claudeConfigDir = envDir(env.CLAUDE_CONFIG_DIR && p.resolve(expandHome(env.CLAUDE_CONFIG_DIR, home, p)), home, p);
+  const claudeHome = claudeConfigDir ?? p.join(home, '.claude');
+  const geminiHome = envDir(env.GEMINI_CLI_HOME && p.resolve(expandHome(env.GEMINI_CLI_HOME, home, p)), home, p) ?? home;
+  const copilotHome = envDir(env.COPILOT_HOME && p.resolve(expandHome(env.COPILOT_HOME, home, p)), home, p) ?? p.join(home, '.copilot');
+  const hermesHome = resolveHermesHome({ home, platform, env });
+  const openclaw = resolveOpenClaw({ home, platform, env });
   const devinDir =
-    platform === 'win32' ? p.join(env.APPDATA || p.join(home, 'AppData', 'Roaming'), 'devin') : p.join(home, '.config', 'devin');
+    platform === 'win32' ? p.join(envDir(env.APPDATA, home, p) ?? p.join(home, 'AppData', 'Roaming'), 'devin') : p.join(home, '.config', 'devin');
 
   return {
     canonical: {
@@ -93,11 +164,11 @@ export function getClientPaths({
     },
     'claude-code': {
       global: {
-        rules: p.join(home, '.claude', 'CLAUDE.md'),
-        skills: p.join(home, '.claude', 'skills'),
-        mcp: p.join(home, '.claude.json'),
-        settings: p.join(home, '.claude', 'settings.json'),
-        agents: p.join(home, '.claude', 'agents'),
+        rules: p.join(claudeHome, 'CLAUDE.md'),
+        skills: p.join(claudeHome, 'skills'),
+        mcp: p.join(claudeConfigDir ?? home, '.claude.json'),
+        settings: p.join(claudeHome, 'settings.json'),
+        agents: p.join(claudeHome, 'agents'),
       },
       workspace: {
         rules: p.join(ws, 'CLAUDE.md'),
@@ -115,11 +186,11 @@ export function getClientPaths({
     },
     codex: {
       global: {
-        rules: p.join(home, '.codex', 'AGENTS.md'),
-        skills: p.join(home, '.codex', 'skills'),
-        configToml: p.join(home, '.codex', 'config.toml'),
-        hooks: p.join(home, '.codex', 'hooks.json'),
-        agents: p.join(home, '.codex', 'agents'),
+        rules: p.join(codexHome, 'AGENTS.md'),
+        skills: p.join(codexHome, 'skills'),
+        configToml: p.join(codexHome, 'config.toml'),
+        hooks: p.join(codexHome, 'hooks.json'),
+        agents: p.join(codexHome, 'agents'),
       },
       workspace: {
         rules: p.join(ws, 'AGENTS.md'),
@@ -163,7 +234,7 @@ export function getClientPaths({
     },
     copilot: {
       global: {
-        skills: p.join(home, '.copilot', 'skills'),
+        skills: p.join(copilotHome, 'skills'),
       },
       workspace: {
         rules: p.join(ws, '.github', 'copilot-instructions.md'),
@@ -173,8 +244,8 @@ export function getClientPaths({
     },
     'gemini-cli': {
       global: {
-        rules: p.join(home, '.gemini', 'GEMINI.md'),
-        settings: p.join(home, '.gemini', 'settings.json'),
+        rules: p.join(geminiHome, '.gemini', 'GEMINI.md'),
+        settings: p.join(geminiHome, '.gemini', 'settings.json'),
       },
       workspace: {
         rules: p.join(ws, 'GEMINI.md'),
@@ -189,6 +260,39 @@ export function getClientPaths({
         rules: p.join(ws, 'AGENTS.md'),
         config: resolveOpenCodeConfig(ws, p),
       },
+    },
+    hermes: {
+      global: {
+        home: hermesHome,
+        config: p.join(hermesHome, 'config.yaml'),
+        soul: p.join(hermesHome, 'SOUL.md'),
+        memory: p.join(hermesHome, 'memories', 'MEMORY.md'),
+        user: p.join(hermesHome, 'memories', 'USER.md'),
+        skills: p.join(hermesHome, 'skills'),
+        stateDb: p.join(hermesHome, 'state.db'),
+        profiles: p.join(hermesHome, 'profiles'),
+      },
+      workspace: {
+        // Hermes reads AGENTS.md from the folder it works in, so nothing else is written for a repository.
+        rules: p.join(ws, 'AGENTS.md'),
+      },
+    },
+    openclaw: {
+      global: {
+        stateDir: openclaw.stateDir,
+        config: openclaw.config,
+        workspace: openclaw.workspace,
+        agentsMd: p.join(openclaw.workspace, 'AGENTS.md'),
+        soul: p.join(openclaw.workspace, 'SOUL.md'),
+        identity: p.join(openclaw.workspace, 'IDENTITY.md'),
+        user: p.join(openclaw.workspace, 'USER.md'),
+        tools: p.join(openclaw.workspace, 'TOOLS.md'),
+        memory: p.join(openclaw.workspace, 'MEMORY.md'),
+        daily: p.join(openclaw.workspace, 'memory'),
+        skills: p.join(openclaw.stateDir, 'skills'),
+        agents: p.join(openclaw.stateDir, 'agents'),
+      },
+      workspace: null,
     },
   };
 }

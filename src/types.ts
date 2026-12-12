@@ -1,3 +1,4 @@
+import type { MemoryEntry } from './core/memory.js';
 import type { Plan } from './core/plan.js';
 
 export type ClientId =
@@ -10,7 +11,9 @@ export type ClientId =
   | 'devin'
   | 'copilot'
   | 'gemini-cli'
-  | 'opencode';
+  | 'opencode'
+  | 'hermes'
+  | 'openclaw';
 
 export type Scope = 'global' | 'workspace' | 'all';
 
@@ -76,10 +79,38 @@ export interface SubagentDef {
   body: string;
 }
 
+/** Central profile documents in `~/.agents/`, which describe who the agent is and who it works for. */
+export type ProfileDocId = 'soul' | 'identity' | 'user' | 'tools';
+
+/** What can be added to the instructions Onesetup writes for every agent. */
+export type InstructionPart = ProfileDocId | 'memory';
+
+/** Agents and stores whose memory Onesetup keeps in step with `~/.agents/memory/`. */
+export type MemoryTargetId = 'hermes' | 'openclaw' | 'gemini' | 'claude-code';
+
+export interface ProfileSettings {
+  /**
+   * Profile documents (and memory) added to the instructions of agents that have no file of their own for them.
+   * Hermes and OpenClaw always get their own SOUL.md, USER.md, and the rest.
+   */
+  instructions?: InstructionPart[];
+}
+
+export interface MemorySettings {
+  /** Keep memory in step across agents. Defaults to true. */
+  sync?: boolean;
+  /** Turn single stores off. Every store is on by default. */
+  targets?: Partial<Record<MemoryTargetId, boolean>>;
+  /** Run `onesetup watch` in the background, and start it when you log in. */
+  watch?: boolean;
+}
+
 export interface OnesetupConfig {
   version?: number;
   clients?: ClientId[] | null;
   ignoreSkillDirs?: string[];
+  profile?: ProfileSettings;
+  memory?: MemorySettings;
 }
 
 export interface CanonicalRootData {
@@ -87,10 +118,17 @@ export interface CanonicalRootData {
   config: {
     clients: ClientId[] | null;
     ignoreSkillDirs: string[];
+    profile: Required<ProfileSettings>;
+    memory: { sync: boolean; targets: Record<MemoryTargetId, boolean>; watch: boolean };
   };
   ignoredDirs: Set<string>;
   rulesPath: string;
+  /** What every agent is told: AGENTS.md, and in the global scope the profile parts chosen in the config. */
   rulesContent: string;
+  /** AGENTS.md alone. */
+  agentsMdContent: string;
+  /** Central profile documents. Empty in a workspace, and for documents that only hold the template. */
+  profile: Record<ProfileDocId, string>;
   skillsDir: string;
   skills: Map<string, string>;
   mcpRegistry: McpRegistry;
@@ -246,6 +284,40 @@ export interface ClientPathsMap {
       config: string;
     };
   };
+  /** Hermes Agent (Nous Research): `~/.hermes`, `%LOCALAPPDATA%\\hermes` on Windows, or `$HERMES_HOME`. */
+  hermes: {
+    global: {
+      home: string;
+      config: string;
+      soul: string;
+      memory: string;
+      user: string;
+      skills: string;
+      stateDb: string;
+      profiles: string;
+    };
+    workspace: {
+      rules: string;
+    };
+  };
+  /** OpenClaw: state in `~/.openclaw` (or `$OPENCLAW_STATE_DIR`), and the agent's own files in its workspace. */
+  openclaw: {
+    global: {
+      stateDir: string;
+      config: string;
+      workspace: string;
+      agentsMd: string;
+      soul: string;
+      identity: string;
+      user: string;
+      tools: string;
+      memory: string;
+      daily: string;
+      skills: string;
+      agents: string;
+    };
+    workspace: null;
+  };
 }
 
 export interface DetectedClient {
@@ -276,6 +348,8 @@ export interface SyncContext {
   warnings: string[];
   /** Local-only differences that do not count as drift. */
   notes: string[];
+  /** Memory after this run's merge, for clients that keep it inside a file Onesetup generates. Null leaves it out. */
+  memory: { gemini: MemoryEntry[] | null };
 }
 
 export interface ImportResult {
@@ -292,6 +366,8 @@ export interface ClientAdapter {
   /** Files that hold hand-written instructions before Onesetup takes over, for `init --import`. */
   rulesFiles?(paths: ClientPathsMap, scope: ActiveScope): string[];
   importExisting?(args: { paths: ClientPathsMap; ignoredDirs: Set<string> }): ImportResult;
+  /** Profile documents (SOUL.md and the like) the client already has, for `init --import`. */
+  profileFiles?(paths: ClientPathsMap): Partial<Record<ProfileDocId, string>>;
   /** MCP servers a repository already defines for this client. */
   importWorkspaceMcp?(paths: ClientPathsMap): { filePath: string; servers: () => Record<string, McpServerDef> };
 }
@@ -308,6 +384,8 @@ export interface InitOptions extends PathResolveOptions {
   clientsArg?: string;
   /** Bring in existing configuration. Defaults to true the first time a repository is initialized. */
   importExisting?: boolean;
+  /** Global scope: start the background watcher and have it start at login. The CLI turns this on. */
+  watch?: boolean;
   force?: boolean;
   quiet?: boolean;
 }
@@ -431,6 +509,8 @@ export interface SwitchOptions extends PathResolveOptions {
   sync?: boolean;
   /** Start the client in this terminal, in a new terminal window, or not at all. */
   open?: 'here' | 'window' | 'no';
+  /** Open the client's desktop app (Claude, Codex, Hermes Desktop, Antigravity) instead of its terminal command. */
+  app?: boolean;
   dryRun?: boolean;
   /** Include a diff of the setup changes in the result. */
   diff?: boolean;
@@ -493,6 +573,8 @@ export interface SwitchResult {
   opened: boolean;
   /** What to type or run when the client was not opened with a prompt. */
   nextStep: string;
+  /** The request that continues the work, for pasting into a client that could not be given it. */
+  prompt: string;
   exitCode: number;
 }
 
@@ -507,6 +589,8 @@ export interface SwitchTarget {
   readable: boolean;
   /** The parts of a setup that Onesetup can write for it. */
   capabilities: ClientCapabilities;
+  /** Its desktop app, when one is installed and Onesetup can open it. */
+  app: string | null;
 }
 
 export interface AutoCaptureOptions extends PathResolveOptions {
@@ -522,6 +606,58 @@ export interface AutoCaptureResult {
   changes: string[];
   /** Reasons why it will not work, or not fully. */
   problems: string[];
+}
+
+export interface WatchOptions extends PathResolveOptions {
+  quiet?: boolean;
+  /** How often to look for changes that the file system did not report, in milliseconds. */
+  pollMs?: number;
+  /** The command that runs Onesetup, for the background process. Defaults to this one. */
+  command?: { file: string; args: string[] };
+  /** For `setWatchEnabled`: also start it right away. Defaults to true. */
+  startNow?: boolean;
+}
+
+export interface WatchStatus {
+  running: boolean;
+  pid: number | null;
+  /** It starts when you log in. */
+  atLogin: boolean;
+  /** The setting in ~/.agents/onesetup.config.json. */
+  enabled: boolean;
+  loginEntry: string;
+  lastSync: { at: string; changes: string[]; conflicts: string[]; error: string | null } | null;
+  workspaces: string[];
+  log: string;
+  logTail: string[];
+}
+
+export interface MemoryOptions extends PathResolveOptions {
+  quiet?: boolean;
+}
+
+export interface MemoryLocation {
+  agent: string;
+  label: string;
+  path: string;
+  /**
+   * `canonical`: the copy in ~/.agents/ that you edit. `synced`: kept in step with it. `off`: could be, but is turned
+   * off. `agent-only`: only the agent can write it. `per-repository`: synced from inside each repository. `cloud`: online.
+   */
+  mode: 'canonical' | 'synced' | 'off' | 'agent-only' | 'per-repository' | 'cloud';
+  exists: boolean;
+  entries: number | null;
+  /** For synced stores: whether a sync would leave it as it is. */
+  inSync: boolean | null;
+  note?: string;
+}
+
+export interface MemoryResult {
+  locations: MemoryLocation[];
+  initialized: boolean;
+  /** Why the check could not run, such as a config file that does not parse. */
+  problem: string | null;
+  exitCode: number;
 }
 
 export type Severity = 'high' | 'medium' | 'low';
@@ -571,4 +707,10 @@ export interface CliOptions {
   slug: string;
   from: string;
   session: string;
+  /** watch: this is the background process. */
+  background: boolean;
+  /** init: do not start the background watcher. */
+  watch: boolean;
+  /** switch: open the desktop app instead of the terminal agent. */
+  app: boolean;
 }

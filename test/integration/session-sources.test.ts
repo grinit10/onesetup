@@ -155,5 +155,5 @@ test('switch takes the newest session of any other agent, and automatic capture 
   assert.equal(runSwitch({ ...options(s), to: 'codex', open: 'no' }).session?.client, 'copilot');
   assert.equal(runSwitch({ ...options(s), to: 'copilot', open: 'no' }).session?.client, 'claude-code');
   assert.equal(runSwitch({ ...options(s), to: 'codex', from: 'claude', open: 'no' }).session?.client, 'claude-code');
-  assert.throws(() => capture(s, { from: 'windsurf' }), /Expected auto, claude-code, codex, copilot, gemini-cli, or cursor/);
+  assert.throws(() => capture(s, { from: 'windsurf' }), /Expected auto, claude-code, codex, copilot, gemini-cli, cursor, or hermes/);
 });

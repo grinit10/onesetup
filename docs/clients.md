@@ -27,6 +27,9 @@ Clients change their formats. If one no longer matches this page, please open a 
 | | Workspace | `GEMINI.md` | — | — | — |
 | **`opencode`** | Global | — | `~/.config/opencode/skills/` | `~/.config/opencode/opencode.json` (`mcp`) | — |
 | | Workspace | `AGENTS.md` (native) | — | `opencode.json` (`mcp`) | — |
+| **`hermes`** | Global | `SOUL.md` under the Hermes home | `skills/` under the Hermes home | Existing `config.yaml` (`mcp_servers`) | — |
+| | Workspace | `AGENTS.md` (native) | `.agents/skills/` (native) | — | — |
+| **`openclaw`** | Global | `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, and `TOOLS.md` in the OpenClaw workspace | `~/.agents/skills/` (native with the default state directory), otherwise `skills/` under the state directory | `openclaw.json` (`mcp.servers`) | — |
 
 Clients marked legacy still work for existing setups, but their vendors have moved most users to another product.
 
@@ -34,7 +37,13 @@ Clients marked legacy still work for existing setups, but their vendors have mov
 
 On Linux, `$XDG_CONFIG_HOME` is used instead of `~/.config` when it is set. OpenCode's `opencode.jsonc` is used when it exists and `opencode.json` does not.
 
-`gemini-cli` and `antigravity` share `~/.gemini/GEMINI.md` and write the same content to it.
+`CODEX_HOME` overrides the global Codex paths. `CLAUDE_CONFIG_DIR` overrides the Claude Code directory, including the location of `.claude.json` when set. Repository paths stay relative to the repository.
+
+`COPILOT_HOME` overrides the personal Copilot CLI skill directory. The adapter's MCP output targets VS Code.
+
+`gemini-cli` and `antigravity` share `~/.gemini/GEMINI.md` by default. With `GEMINI_CLI_HOME` set, Gemini CLI uses the `.gemini/` folder inside that directory. Antigravity continues to use its default location.
+
+The Hermes home defaults to `~/.hermes` on macOS and Linux and `%LOCALAPPDATA%\hermes` for the native Windows install. `HERMES_HOME` overrides it. OpenClaw normally uses `~/.openclaw` and its `workspace/` subdirectory. OpenClaw profiles and path overrides can change these locations.
 
 ## How a repository's clients are chosen
 

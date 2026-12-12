@@ -11,6 +11,8 @@ import { listBackupSummaries, runRestore } from './commands/restore.js';
 import { runSessions } from './commands/sessions.js';
 import { runSwitch } from './commands/switch.js';
 import { runSync } from './commands/sync.js';
+import { runMemory } from './commands/memory.js';
+import { getWatchStatus, runWatchLoop, setWatchedWorkspace, setWatchEnabled, startBackgroundWatcher, stopBackgroundWatcher } from './commands/watch.js';
 import type { ActiveScope, CliOptions, Scope } from './types.js';
 
 function findPackageJson(): string {
@@ -42,8 +44,14 @@ Usage:
 
 Continue somewhere else:
   switch <client>   Capture this session, sync the setup, and continue in claude-code, codex, copilot, devin,
-                    or gemini-cli. cursor, antigravity, and opencode are opened, and you ask them to continue.
+                    gemini-cli, or hermes. cursor, antigravity, opencode, and openclaw are opened, and you ask
+                    them to continue. --app opens a desktop app instead: Claude, Codex, Hermes, or Antigravity.
   handoff           The note behind it: status | sessions | capture | auto on | auto off | init | archive
+
+Keep agents in step:
+  watch      Sync whenever an agent's memory or your setup changes. On its own it runs here until Ctrl+C;
+             start | stop | status | enable (also at login) | disable | add | remove (a repository)
+  memory     Show every agent's memory and whether it is in step with ~/.agents/memory/
 
 One setup for every agent:
   init       Create ~/.agents/ or a repository's .agents/, bringing in what the repository already has
@@ -57,7 +65,8 @@ One setup for every agent:
 Options:
   --scope <global|workspace|all>   Target scope (init defaults to global; sync defaults to all)
   --clients <auto|all|id1,id2>     Comma-separated client IDs (antigravity, claude-code, claude-desktop,
-                                   codex, cursor, windsurf, devin, copilot, gemini-cli, opencode)
+                                   codex, cursor, windsurf, devin, copilot, gemini-cli, opencode, hermes,
+                                   openclaw)
   --workspace <path>               Workspace repository path (defaults to current directory)
   --import, --no-import            init: bring in existing instructions, skills and MCP servers, or do not
                                    (on by default the first time a repository is initialized)
@@ -75,6 +84,8 @@ Options:
   --session <id>                   Use this session instead; "onesetup handoff sessions" lists them for this checkout
   --no-sync                        switch: leave the configuration alone
   --no-open                        switch: prepare everything, but do not start the client
+  --app                            switch: open the client's desktop app, and copy what to ask it
+  --no-watch                       init: do not start the background watcher
   --auto                           handoff capture: only refresh a captured note, never one written by hand
   --slug <name>                    Slug name for "onesetup handoff archive"
   -h, --help                       Show this help message
@@ -110,12 +121,17 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     slug: 'session',
     from: 'auto',
     session: '',
+    background: false,
+    watch: true,
+    app: false,
   };
   if (args.includes('-h') || args.includes('--help')) return { ...opts, command: 'help' };
   if (args.includes('-v') || args.includes('--version')) return { ...opts, command: 'version' };
 
   if (args[0] && !args[0].startsWith('-')) opts.command = args.shift() ?? 'sync';
   if (opts.command === 'handoff' && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift() ?? 'status';
+  // On its own, `watch` runs here.
+  if (opts.command === 'watch') opts.subcommand = args[0] && !args[0].startsWith('-') ? (args.shift() ?? 'run') : 'run';
   if (opts.subcommand === 'auto' && args[0] && !args[0].startsWith('-')) opts.value = args.shift() ?? '';
   if (opts.command === 'switch') {
     if (!args[0] || args[0].startsWith('-')) throw new Error('Say where to continue, for example "onesetup switch codex".');
@@ -149,6 +165,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     else if (flag === '--auto') opts.auto = true;
     else if (flag === '--no-sync') opts.sync = false;
     else if (flag === '--no-open') opts.open = false;
+    else if (flag === '--background') opts.background = true;
+    else if (flag === '--no-watch') opts.watch = false;
+    else if (flag === '--app') opts.app = true;
     else throw new Error(`Unknown option: ${flag}`);
   }
   return opts;
@@ -176,6 +195,52 @@ function restore(opts: CliOptions): number {
   }).exitCode;
 }
 
+/** Returned by `runCli` when a command keeps running, such as the watcher, so the process must not exit. */
+export const KEEP_RUNNING = -1;
+
+function watch(opts: CliOptions): number {
+  const { workspace } = opts;
+  const status = (): void => {
+    const s = getWatchStatus({ workspace });
+    console.log(`The watcher is ${s.running ? `running (process ${s.pid})` : 'not running'}, and ${s.atLogin ? 'starts' : 'does not start'} when you log in.`);
+    if (s.lastSync) console.log(`Last sync: ${s.lastSync.at}, ${s.lastSync.changes.length} change(s)${s.lastSync.error ? `, with an error: ${s.lastSync.error}` : ''}`);
+    console.log(`Repositories: ${s.workspaces.length > 0 ? s.workspaces.join(', ') : 'none (add one with "onesetup watch add" inside it)'}`);
+    console.log(`Log: ${s.log}`);
+  };
+  switch (opts.subcommand) {
+    case 'run':
+      runWatchLoop({ workspace, quiet: opts.background });
+      if (!opts.background) console.log('Press Ctrl+C to stop.');
+      return KEEP_RUNNING;
+    case 'start':
+      console.log(`The watcher is running in the background (process ${startBackgroundWatcher({ workspace })}).`);
+      return 0;
+    case 'stop':
+      console.log(stopBackgroundWatcher({ workspace }) ? 'Requested the watcher to stop.' : 'The watcher was not running.');
+      return 0;
+    case 'enable':
+      setWatchEnabled(true, { workspace });
+      status();
+      return 0;
+    case 'disable':
+      setWatchEnabled(false, { workspace });
+      status();
+      return 0;
+    case 'add':
+    case 'remove': {
+      const list = setWatchedWorkspace(workspace, opts.subcommand === 'add', { workspace });
+      if (opts.subcommand === 'add' && !list.some((w) => w === workspace)) throw new Error(`${workspace} does not use Onesetup yet. Run "onesetup init --scope workspace" in it first.`);
+      console.log(`Watched repositories: ${list.length > 0 ? list.join(', ') : 'none'}`);
+      return 0;
+    }
+    case 'status':
+      status();
+      return 0;
+    default:
+      throw new Error(`Unknown option "${opts.subcommand}". Use start, stop, status, enable, disable, add, or remove.`);
+  }
+}
+
 export function runCli(argv: readonly string[] = process.argv.slice(2)): number {
   const opts = parseCliArgs(argv);
   switch (opts.command) {
@@ -195,8 +260,13 @@ export function runCli(argv: readonly string[] = process.argv.slice(2)): number 
         ...(opts.importExisting === undefined ? {} : { importExisting: opts.importExisting }),
         force: opts.force,
         workspace: opts.workspace,
+        watch: opts.watch,
       });
       return 0;
+    case 'watch':
+      return watch(opts);
+    case 'memory':
+      return runMemory({ workspace: opts.workspace }).exitCode;
     case 'sync':
     case 'check':
       return runSync({
@@ -225,6 +295,7 @@ export function runCli(argv: readonly string[] = process.argv.slice(2)): number 
         session: opts.session,
         dryRun: opts.dryRun || opts.diff,
         diff: opts.diff,
+        app: opts.app,
         workspace: opts.workspace,
       }).exitCode;
     }
