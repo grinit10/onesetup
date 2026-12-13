@@ -415,7 +415,8 @@ test('hasDesktopApp, openDesktopApp, listSwitchTargets, and runSwitch cover all 
 
   // Real CLI launchers: withPrompt (copilot, devin, gemini, hermes, claude) + withoutPrompt (cursor, agy, opencode, claw/openclaw)
   const binDir = path.join(s.home, 'agent-bins');
-  for (const name of ['claude', 'codex', 'cursor', 'agy', 'copilot', 'opencode', 'devin', 'gemini', 'hermes', 'openclaw']) {
+  // `xterm` is the window program that Linux looks for; its spawn is mocked in this test, so nothing really starts.
+  for (const name of ['claude', 'codex', 'cursor', 'agy', 'copilot', 'opencode', 'devin', 'gemini', 'hermes', 'openclaw', 'xterm']) {
     if (process.platform === 'win32') s.write(`agent-bins/${name}.cmd`, '@echo off\r\nexit /b 0\r\n');
     else writeExecutable(s, `agent-bins/${name}`, '#!/bin/sh\nexit 0\n');
   }
