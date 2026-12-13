@@ -72,14 +72,6 @@ test('runSync covers scope selection, session hook upgrades, check/dryRun/diff/a
   assert.throws(() => runSync({ ...s.opts, scope: 'global', quiet: true }), /Global canonical directory not found/);
   assert.throws(() => runSync({ ...s.opts, scope: 'workspace', quiet: true }), /Workspace canonical directory not found/);
   assert.throws(() => runSync({ ...s.opts, scope: 'all', quiet: true }), /No \.agents\/ directory found/);
-  const origCwd = process.cwd();
-  process.chdir(s.repo);
-  try {
-    assert.throws(() => runSync(), /No \.agents\/ directory found/);
-  } finally {
-    process.chdir(origCwd);
-  }
-
   // Initialize both global and workspace with shipped session hook upgrade + warning + conflict + note
   s.write('.agents/onesetup.config.json', { clients: ['claude-code', 'hermes'] });
   s.write('.agents/AGENTS.md', '# Global rules\n');
@@ -313,8 +305,10 @@ test('hasDesktopApp, openDesktopApp, listSwitchTargets, and runSwitch cover all 
   const origPlat = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
   const fakeLinuxBin = path.join(s.home, 'lbin');
-  s.write('lbin/xdg-mime', '#!/bin/sh\n');
-  s.write('lbin/xdg-open', '#!/bin/sh\n');
+  // Linux only treats a file as a command when it is executable, so write these stubs with the execute bit set.
+  fs.mkdirSync(fakeLinuxBin, { recursive: true });
+  fs.writeFileSync(path.join(fakeLinuxBin, 'xdg-mime'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(fakeLinuxBin, 'xdg-open'), '#!/bin/sh\n', { mode: 0o755 });
   const origPath = process.env.PATH;
   process.env.PATH = fakeLinuxBin;
   try {

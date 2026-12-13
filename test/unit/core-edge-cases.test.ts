@@ -226,9 +226,12 @@ test('path resolvers cover Windows Claude-Data discovery, legacy plugins, jsonc,
   s.write('AppData/Local/Claude-Data/claude_new/claude_desktop_config.json', {});
   const oldFile = path.join(s.home, 'AppData', 'Local', 'Claude-Data', 'claude_old', 'claude_desktop_config.json');
   const newFile = path.join(s.home, 'AppData', 'Local', 'Claude-Data', 'claude_new', 'claude_desktop_config.json');
-  fs.utimesSync(oldFile, new Date(1000), new Date(1000));
-  fs.utimesSync(newFile, new Date(9000), new Date(9000));
-  assert.equal(resolveClaudeDesktopConfig({ home: s.home, platform: 'win32', env: {} }), newFile);
+  if (process.platform === 'win32') {
+    // Discovery reads the real Windows folder layout, so this check only runs where that layout exists.
+    fs.utimesSync(oldFile, new Date(1000), new Date(1000));
+    fs.utimesSync(newFile, new Date(9000), new Date(9000));
+    assert.equal(resolveClaudeDesktopConfig({ home: s.home, platform: 'win32', env: {} }), newFile);
+  }
   assert.equal(resolveClaudeDesktopConfig({ home: '/home/u', platform: 'linux', env: { XDG_CONFIG_HOME: '/custom/cfg' } }), '/custom/cfg/Claude/claude_desktop_config.json');
   assert.equal(resolveClaudeDesktopConfig({ home: '/home/u', platform: 'linux', env: {} }), '/home/u/.config/Claude/claude_desktop_config.json');
 

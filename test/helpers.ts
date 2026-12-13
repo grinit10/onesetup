@@ -1,7 +1,24 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
+
+/** The parts of Node's built-in `DatabaseSync` that the tests use. */
+export type DatabaseSyncCtor = new (file: string) => {
+  exec(sql: string): void;
+  prepare(sql: string): { run(...args: unknown[]): unknown; all(...args: unknown[]): unknown[] };
+  close(): void;
+};
+
+/** Loads Node's built-in SQLite module. Returns `null` on Node.js versions that do not have it (before 22.5). */
+export function loadDatabaseSync(): DatabaseSyncCtor | null {
+  try {
+    return (createRequire(import.meta.url)('node:sqlite') as { DatabaseSync: DatabaseSyncCtor }).DatabaseSync;
+  } catch {
+    return null;
+  }
+}
 
 export interface Sandbox {
   home: string;
@@ -14,6 +31,9 @@ export interface Sandbox {
   exists(file: string): boolean;
 }
 
+/** Where Hermes keeps its data on this OS, relative to the home folder. */
+export const HERMES_DIR = process.platform === 'win32' ? 'AppData/Local/hermes' : '.hermes';
+
 /** This user's environment without the variables that point an agent at its real folders, such as HERMES_HOME. */
 export function withoutAgentHomes(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
@@ -23,7 +43,8 @@ export function withoutAgentHomes(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** A throwaway home directory with a repository inside it. Paths are relative to the home directory. */
 export function createSandbox(t: TestContext): Sandbox {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-test-')));
+  // The native realpath expands Windows short names such as RUNNER~1, so the paths match what git and the OS report.
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-test-')));
   // A capture running in the background may still be using the folder for a moment.
   t.after(() => fs.promises.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const repo = path.join(home, 'code', 'repo');
@@ -100,6 +121,22 @@ export function writeCodexSession(s: Sandbox, request: string, reply: string, at
   });
   const rows = [{ type: 'session_meta', payload: { id: 'cx', cwd: s.repo, source: 'cli' } }, message('user', request), message('assistant', reply)];
   s.write('.codex/sessions/2026/02/01/rollout-x.jsonl', rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+}
+
+/** Write a file inside the sandbox with the execute bit set, so this OS will run it as a command. */
+export function writeExecutable(s: Sandbox, file: string, content = '#!/bin/sh\n'): void {
+  const full = path.join(s.home, file);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, { mode: 0o755 });
+}
+
+/** Create an empty, runnable stub for a command in the sandbox's bin folder, named the way this OS looks it up. Returns the folder. */
+export function addCommandStub(s: Sandbox, name: string): string {
+  const bin = path.join(s.home, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, `${name}.cmd`), '@echo off\r\n');
+  else fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  return bin;
 }
 
 /** Put a command on the sandbox's PATH that runs a Node.js script, the way npm installs one. Returns the environment. */

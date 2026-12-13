@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
@@ -12,11 +11,11 @@ import {
   SESSION_CLIENTS,
   userText,
 } from '../../src/core/sessions.js';
-import { createSandbox } from '../helpers.js';
+import { createSandbox, HERMES_DIR, loadDatabaseSync } from '../helpers.js';
 
-const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
-  DatabaseSync: new (p: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void };
-};
+/** Node's built-in SQLite, or null on Node.js versions before 22.5. Tests that need it are skipped there. */
+const SQLITE = loadDatabaseSync();
+const SQLITE_SKIP = SQLITE ? false : 'node:sqlite needs Node.js 22.5 or later';
 
 function jsonl(records: unknown[]): string {
   return records.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n';
@@ -29,7 +28,7 @@ test('userText strips wrapper blocks and client boilerplate', () => {
   assert.equal(userText('Caveat: The messages below were generated'), '');
 });
 
-test('Claude Code, Codex, Copilot, Gemini, Cursor, and Hermes sessions are listed, filtered, and searched', (t) => {
+test('Claude Code, Codex, Copilot, Gemini, Cursor, and Hermes sessions are listed, filtered, and searched', { skip: SQLITE_SKIP }, (t) => {
   const s = createSandbox(t);
   const env: NodeJS.ProcessEnv = {};
   const lookup = { root: s.repo, home: s.home, env };
@@ -272,8 +271,9 @@ test('Claude Code, Codex, Copilot, Gemini, Cursor, and Hermes sessions are liste
   fs.mkdirSync(path.join(s.home, '.cursor', 'projects', slugName), { recursive: true });
 
   // 6. Hermes SQLite sessions (default + profile)
-  const hermesDb = path.join(s.home, 'AppData', 'Local', 'hermes', 'state.db');
+  const hermesDb = path.join(s.home, HERMES_DIR, 'state.db');
   fs.mkdirSync(path.dirname(hermesDb), { recursive: true });
+  const DatabaseSync = SQLITE!;
   const db = new DatabaseSync(hermesDb);
   db.exec(`
     CREATE TABLE sessions (id TEXT, cwd TEXT, source TEXT, title TEXT, started_at REAL, archived INTEGER);
@@ -314,9 +314,9 @@ test('Claude Code, Codex, Copilot, Gemini, Cursor, and Hermes sessions are liste
   db.close();
 
   // Profile state.db
-  const profDb = path.join(s.home, 'AppData', 'Local', 'hermes', 'profiles', 'work', 'state.db');
+  const profDb = path.join(s.home, HERMES_DIR, 'profiles', 'work', 'state.db');
   fs.mkdirSync(path.dirname(profDb), { recursive: true });
-  const pdb = new DatabaseSync(profDb);
+  const pdb = new (SQLITE!)(profDb);
   pdb.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, source TEXT, title TEXT, started_at REAL, archived INTEGER); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT, timestamp REAL, display_kind TEXT, active INTEGER, compacted INTEGER);');
   pdb.close();
 
