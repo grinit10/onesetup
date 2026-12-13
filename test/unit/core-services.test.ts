@@ -150,7 +150,8 @@ test('exec helpers find executables, validate arguments, format display commands
   });
 
   // openTerminal with non-existent SystemRoot exercises spawn + error listener + unref without launching a real window
-  openTerminal({ file: process.execPath, args: ['-v'], cwd: s.repo }, { SystemRoot: path.join(s.home, 'no-windows') });
+  // Opening a real terminal window only makes sense on Windows, where this path is checked without launching anything.
+  if (isWin) openTerminal({ file: process.execPath, args: ['-v'], cwd: s.repo }, { SystemRoot: path.join(s.home, 'no-windows') });
 });
 
 test('sqlite helpers read a real database and fall back cleanly on missing files or query errors', { skip: loadDatabaseSync() ? false : 'node:sqlite needs Node.js 22.5 or later' }, (t) => {

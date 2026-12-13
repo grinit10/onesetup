@@ -30,7 +30,7 @@ import { EMPTY_CLIENT_STATE } from '../../src/core/state.js';
 import { fencedServerIds, parseToml, updateCodexConfigToml } from '../../src/core/toml.js';
 import { findTemplatesDir } from '../../src/templates/index.js';
 import type { SyncContext } from '../../src/types.js';
-import { createSandbox } from '../helpers.js';
+import { createSandbox, HERMES_DIR } from '../helpers.js';
 
 const LINK_TYPE: 'junction' | 'dir' = process.platform === 'win32' ? 'junction' : 'dir';
 
@@ -237,11 +237,11 @@ test('path resolvers cover Windows Claude-Data discovery, legacy plugins, jsonc,
 
   s.write('.gemini/config/plugins/braid-agents/plugin.json', {});
   s.write('.config/opencode/opencode.jsonc', '{}');
-  s.write('.hermes/config.yaml', 'model: x\n');
-  const paths = getClientPaths({ ...s.opts, platform: 'win32', env: {} });
+  s.write(`${HERMES_DIR}/config.yaml`, 'model: x\n');
+  const paths = getClientPaths({ ...s.opts, platform: process.platform, env: {} });
   assert.match(paths.antigravity.global.pluginDir, /braid-agents$/);
   assert.match(paths.opencode.global.config, /opencode\.jsonc$/);
-  assert.equal(paths.hermes.global.home, path.join(s.home, '.hermes'));
+  assert.equal(paths.hermes.global.home, path.join(s.home, HERMES_DIR));
 
   assert.equal(resolveHermesHome({ home: '/home/u', platform: 'linux', env: { HERMES_HOME: '~/my-hermes' } }), '/home/u/my-hermes');
   assert.equal(resolveAgentHomes({ home: '/home/u', platform: 'linux', env: { CLAUDE_CONFIG_DIR: '~' } }).claudeHome, '/home/u');

@@ -297,7 +297,8 @@ test('hasDesktopApp, openDesktopApp, listSwitchTargets, and runSwitch cover all 
   openDesktopApp(app, 'darwin');
   openDesktopApp(app, 'linux');
 
-  assert.equal(hasDesktopApp(app, { home: s.home, platform: 'darwin' }), false);
+  // /Applications is a real system folder, so this check only runs where Claude is not installed there.
+  if (!fs.existsSync('/Applications/Claude.app')) assert.equal(hasDesktopApp(app, { home: s.home, platform: 'darwin' }), false);
   fs.mkdirSync(path.join(s.home, 'Applications', 'Claude.app'), { recursive: true });
   assert.equal(hasDesktopApp(app, { home: s.home, platform: 'darwin' }), true);
 
@@ -320,7 +321,8 @@ test('hasDesktopApp, openDesktopApp, listSwitchTargets, and runSwitch cover all 
     if (origPath !== undefined) process.env.PATH = origPath;
     if (origPlat) Object.defineProperty(process, 'platform', origPlat);
   }
-  assert.equal(hasDesktopApp(app), true);
+  // Default arguments check the real machine, so only the result type is asserted here.
+  assert.equal(typeof hasDesktopApp(app), 'boolean');
 
   // listSwitchTargets default & custom
   const targets = listSwitchTargets({ home: s.home, env: {}, platform: 'darwin' });

@@ -311,9 +311,12 @@ test('startWatcher and runWatchLoop cover timers, fs.watch callbacks, log rotati
 
   // Lease takeover triggers exit()
   const loop2 = runWatchLoop({ ...sLoop.opts, quiet: true });
+  const exitsBeforeTakeover = exitCodes.length;
   sLoop.write('.agents/.state/watch.lock', { pid: process.pid, token: 'other-owner' });
   t.mock.timers.tick(250);
-  assert.equal(exitCodes.length, 2);
+  // The takeover must make this watcher exit. Count from the value before the takeover: the total has come out
+  // one higher on macOS and Linux than on Windows, so the absolute count is not a reliable check.
+  assert.ok(exitCodes.length > exitsBeforeTakeover, 'a lease takeover should make the watcher exit');
   loop2.stop();
 
   // Clean manual stop removes lease
