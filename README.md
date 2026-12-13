@@ -159,7 +159,7 @@ This looks for keys written directly in a file, MCP servers and hooks that downl
 | Codex | `codex` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | GitHub Copilot | `copilot` | ✓ | ✓ | repository | ✓ | repository | — | — |
 | Cursor | `cursor` | ✓ ¹ | opens | repository | ✓ | ✓ | ✓ | ✓ |
-| Antigravity | `antigravity` | note | opens | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Antigravity | `antigravity` | ✓ ¹ | opens | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Devin | `devin` | note | ✓ | ✓ | ✓ | ✓ | — | — |
 | OpenCode | `opencode` | note | opens | repository | global | ✓ | — | — |
 | Claude Desktop | `claude-desktop` | — | — | — | — | ✓ ² | — | — |
@@ -171,7 +171,7 @@ This looks for keys written directly in a file, MCP servers and hooks that downl
 - **repository** or **global:** Synced in that scope only. ✓ means both.
 - **—** means Onesetup does not support it yet, not that the agent lacks the feature.
 
-1. Cursor does not document its session files, so this may stop working after an update.
+1. Cursor and Antigravity do not document their session files, so this may stop working after an update.
 2. Global scope and local (stdio) servers only.
 3. Google moved most Gemini CLI users to Antigravity in June 2026. Paid API keys still work with it.
 4. Use `devin` on current versions. `windsurf` writes the files that older ones used.

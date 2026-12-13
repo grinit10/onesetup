@@ -1,0 +1,79 @@
+# Posts or updates the PR Auto-Review comment after PR Auto-Review completes.
+# Never checks out PR code; reads only the uploaded Markdown/JSON artifact as untrusted data.
+name: Post PR Auto-Review Comment
+
+on:
+  workflow_run:
+    workflows: ["PR Auto-Review"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-review-report
+          run-id: ${{ github.event.workflow_run.id }}
+          path: pr-review-report
+          github-token: ${{ github.token }}
+      - name: Post or update PR review comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+            if (!fs.existsSync("pr-review-report/meta.json") || !fs.existsSync("pr-review-report/report.md")) {
+              console.log("No review report artifact found; skipping comment.");
+              process.exit(0);
+            }
+            const meta = JSON.parse(fs.readFileSync("pr-review-report/meta.json", "utf8"));
+            const prNumber = Number(meta.prNumber);
+            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+              console.log("Invalid PR number in metadata; skipping comment.");
+              process.exit(0);
+            }
+            let body = fs.readFileSync("pr-review-report/report.md", "utf8");
+            if (body.length > 60000) {
+              body = body.slice(0, 60000) + "\n\n...(truncated)...";
+            }
+            const repo = process.env.GH_REPO;
+            // The artifact is fork-controlled: only comment if that PR's head is the commit this run reviewed.
+            const pr = JSON.parse(execFileSync("gh", ["api", `repos/${repo}/pulls/${prNumber}`], { encoding: "utf8" }));
+            if (!pr.head || pr.head.sha !== process.env.RUN_HEAD_SHA) {
+              console.log("PR head SHA does not match the reviewed workflow run; skipping comment.");
+              process.exit(0);
+            }
+            const listJson = execFileSync(
+              "gh",
+              ["api", `repos/${repo}/issues/${prNumber}/comments`, "--paginate"],
+              { encoding: "utf8" }
+            );
+            const comments = JSON.parse(listJson);
+            const existing = comments.find((c) => typeof c.body === "string" && c.body.includes("<!-- onesetup-pr-review -->"));
+            const payload = JSON.stringify({ body });
+            if (existing) {
+              execFileSync(
+                "gh",
+                ["api", "-X", "PATCH", `repos/${repo}/issues/comments/${existing.id}`, "--input", "-"],
+                { input: payload, stdio: ["pipe", "inherit", "inherit"] }
+              );
+            } else {
+              execFileSync(
+                "gh",
+                ["api", "-X", "POST", `repos/${repo}/issues/${prNumber}/comments`, "--input", "-"],
+                { input: payload, stdio: ["pipe", "inherit", "inherit"] }
+              );
+            }
+          '

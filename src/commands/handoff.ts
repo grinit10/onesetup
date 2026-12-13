@@ -49,6 +49,7 @@ export const SESSION_LABELS: Record<SessionClient, string> = {
   'gemini-cli': 'Gemini CLI',
   cursor: 'Cursor',
   hermes: 'Hermes',
+  antigravity: 'Antigravity',
 };
 
 /**
@@ -225,7 +226,7 @@ interface InternalOptions extends HandoffOptions {
  * @throws When `from` is not `'auto'` or a recognized client name/alias.
  */
 export function pickSessionClients(from: string, all: readonly SessionClient[] = SESSION_CLIENTS): readonly SessionClient[] {
-  const alias = { claude: 'claude-code', gemini: 'gemini-cli' }[from] ?? from;
+  const alias = { claude: 'claude-code', gemini: 'gemini-cli', agy: 'antigravity' }[from] ?? from;
   const picked = SESSION_CLIENTS.find((c) => c === alias);
   if (!picked && from !== 'auto') throw new Error(`Cannot capture from "${from}". Expected ${new Intl.ListFormat('en', { type: 'disjunction' }).format(['auto', ...SESSION_CLIENTS])}.`);
   return picked ? [picked] : all;
@@ -375,7 +376,10 @@ export function runHandoff({
       '',
     ].join('\n');
     writeActive(content);
-    if (!fs.existsSync(sessionLogPath)) atomicWriteFile(sessionLogPath, '# Session Log\n\n');
+    if (!fs.existsSync(sessionLogPath)) {
+      assertResolvesInside(sessionLogPath, repoRoot);
+      atomicWriteFile(sessionLogPath, '# Session Log\n\n', 0o600);
+    }
     log(`Initialized handoff at ${handoffPath}`);
     return { handoffPath, archivedTo };
   }

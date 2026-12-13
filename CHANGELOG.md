@@ -4,6 +4,9 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Antigravity conversations can now be continued in another agent. `switch`, `handoff capture`, and the desktop app's "Work to continue from" read them from `~/.gemini/antigravity/conversations/` (`--from antigravity`, or `agy`).
+
 ## [0.2.0] - 2026-12-11
 
 Initial release.

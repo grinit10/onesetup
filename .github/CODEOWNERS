@@ -1,0 +1,8 @@
+# Default repository code owner for pull request reviews.
+* @grinit10
+
+# Uncomment or extend per-area owners as maintainers join:
+# /src/adapters/        @grinit10
+# /src/core/            @grinit10
+# /desktop/             @grinit10
+# /.github/             @grinit10

@@ -15,15 +15,15 @@
 
 /** Matches `key: value` or `key=value` where the key name sounds like a credential (skips URL query keys). */
 const SECRET_KEY =
-  /(?<![?&\w.-])((?:["']?[\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|authorization|credential|private[_-]?key)[\w.-]*["']?)\s*[:=]\s*)\S.*$/gim;
+  /(?<![?&\w.-])((?:["']?[\w.-]*(?:token|secret|passw(?:or)?d|db_?pass|api[_-]?key|access[_-]?key|authorization|credential|private[_-]?key|(?:set-)?cookie)[\w.-]*["']?)\s*[:=]\s*)\S.*$/gim;
 /** Matches secret-like query parameters inside URLs (for example, `?token=abc` or `&api_key=xyz`). */
 const SECRET_QUERY = /([?&][\w-]*(?:token|key|secret|password)[\w-]*=)[^&"'\s]+/gi;
 /** Matches complete or cut-off PEM private key blocks. */
 const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 /** Matches the password part of `scheme://user:password@host` URLs. */
 const URL_PASSWORD = /(:\/\/[^/\s:@]*:)[^/\s@]+@/g;
-/** Matches `Bearer <token>` authorization values. */
-const BEARER = /\b(Bearer\s+)[\w.~+/=-]{8,}/gi;
+/** Matches `Bearer <token>` and `Basic <base64>` HTTP authorization values. */
+const AUTH_SCHEME = /\b((?:Bearer|Basic)\s+)[\w.~+/=-]{8,}/gi;
 /** Matches recognizable API token formats even when there is no label next to them. */
 const KNOWN_TOKEN = new RegExp(
   [
@@ -37,6 +37,10 @@ const KNOWN_TOKEN = new RegExp(
     '\\bya29\\.[\\w-]{16,}',
     '\\bnpm_\\w{20,}',
     '\\bhf_\\w{20,}',
+    '\\bSG\\.[\\w-]{16,}\\.[\\w-]{16,}',
+    '\\bdapi[a-f0-9]{24,}\\b',
+    'https://hooks\\.slack\\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+',
+    'https://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d+/[\\w-]+',
     '\\beyJ[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]*',
   ].join('|'),
   'g'
@@ -95,6 +99,6 @@ export function redactSecrets(text: string): string {
     .replace(SECRET_KEY, '$1<redacted>')
     .replace(SECRET_QUERY, '$1<redacted>')
     .replace(URL_PASSWORD, '$1<redacted>@')
-    .replace(BEARER, '$1<redacted>')
+    .replace(AUTH_SCHEME, '$1<redacted>')
     .replace(KNOWN_TOKEN, '<redacted>');
 }

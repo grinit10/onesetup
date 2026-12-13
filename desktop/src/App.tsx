@@ -346,6 +346,7 @@ export function App() {
           <SkillsPage
             key={key}
             scope={data.scope}
+            workspace={workspace}
             skills={data.skills}
             agents={
               data.dashboard.configuredClients.length > 0

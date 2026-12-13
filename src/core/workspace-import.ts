@@ -24,7 +24,7 @@ import path from 'node:path';
 import type { ClientAdapter, ClientId, ClientPathsMap, McpServerDef } from '../types.js';
 import { parseFrontmatter } from './frontmatter.js';
 import { lstatOrNull } from './fs-utils.js';
-import { isGitIgnored } from './git.js';
+import { checkGitIgnore } from './git.js';
 import { isInside } from './names.js';
 
 /** Findings collected by {@link findWorkspaceConfig} without modifying any files on disk. */
@@ -118,8 +118,13 @@ export function findWorkspaceConfig(args: {
       found.notes.push(`${rel(filePath)} points outside the repository, so it was not imported.`);
       continue;
     }
-    if (isGitIgnored(workspace, filePath)) {
+    const ignored = checkGitIgnore(workspace, filePath);
+    if (ignored === 'ignored') {
       found.notes.push(`${rel(filePath)} is ignored by git and may hold credentials, so it was not copied into .agents/mcp.json, which is committed.`);
+      continue;
+    }
+    if (ignored === 'unknown' && fs.existsSync(path.join(workspace, '.gitignore'))) {
+      found.notes.push(`Could not check gitignore for ${rel(filePath)}, so it was not copied into .agents/mcp.json in case it holds credentials.`);
       continue;
     }
     for (const [id, def] of Object.entries(source.servers())) {

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "clients": [
+    "antigravity",
+    "claude-code",
+    "codex",
+    "cursor",
+    "copilot"
+  ],
+  "ignoreSkillDirs": []
+}

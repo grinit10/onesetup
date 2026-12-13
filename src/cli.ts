@@ -136,7 +136,7 @@ Options:
   --list                           List backups for "onesetup restore"
   --id <backup>                    Backup to restore (defaults to the most recent)
   --from <client>                  Session that "switch" and "handoff capture" read: claude-code, codex, copilot,
-                                   gemini-cli, or cursor (defaults to the most recent; "switch" only considers
+                                   gemini-cli, cursor, hermes, or antigravity (defaults to the most recent; "switch" only considers
                                    other clients than the one it opens)
   --session <id>                   Use this session instead; "onesetup handoff sessions" lists them for this checkout
   --no-sync                        switch: leave the configuration alone

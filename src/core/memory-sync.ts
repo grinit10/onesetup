@@ -40,7 +40,7 @@ import {
   type MemoryDocument,
   type MemoryStore,
 } from './memory.js';
-import type { Plan } from './plan.js';
+import { assertResolvesInside, type Plan } from './plan.js';
 import { profilePath } from './profile.js';
 import { readYamlScalar } from './yaml.js';
 
@@ -255,6 +255,10 @@ function planProjectMemory(ctx: SyncContext, repo: string): string[] {
   const dirs = claudeProjectDirs(claudeHome, repo);
   if (dirs.length === 0) return [];
   const { memory, state, ignore } = projectMemoryPaths(workspaceRoot);
+  // Global plans have no workspace boundary, so enforce repo containment explicitly before reading or writing local repo memory.
+  assertResolvesInside(memory, repo);
+  assertResolvesInside(state, repo);
+  assertResolvesInside(ignore, repo);
   const stores: MemoryStore[] = [
     fileStore(ctx.io, { id: 'canonical', label: '.agents/memory/local/MEMORY.md', path: memory, canCreate: true, title: '# Project Memory' }),
     ...dirs.map((dir) => {

@@ -33,7 +33,7 @@ import { parseFrontmatter } from './frontmatter.js';
 import { normalizeEol } from './fs-utils.js';
 import { isObject, readJsonFile } from './jsonc.js';
 import { isRemoteServer } from './mcp.js';
-import { assertSafeFileName, normalizeHookScript } from './names.js';
+import { assertSafeFileName, isInside, normalizeHookScript } from './names.js';
 import { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGETS, meaningfulText, PROFILE_IDS, profilePath } from './profile.js';
 
 /**
@@ -140,7 +140,21 @@ export function loadHooksManifest(canonicalRoot: string): HooksManifest {
  * @returns Alphabetically sorted list of subagent definitions, or `[]` if `subagents/` does not exist.
  * @throws {Error} If a subagent name is unsafe or two files share the same name (ignoring case).
  */
-export function loadSubagents(canonicalRoot: string): SubagentDef[] {
+/**
+ * Ensures an existing file or folder read inside a workspace does not escape `workspace` through a symlink.
+ *
+ * @param target - Path inside `workspace` about to be read or linked.
+ * @param workspace - Trusted repository root boundary.
+ * @throws {Error} If `target` exists and its real path resolves outside `workspace`.
+ */
+function assertReadInside(target: string, workspace: string): void {
+  if (!fs.existsSync(target)) return;
+  if (!isInside(fs.realpathSync(target), fs.realpathSync(workspace))) {
+    throw new Error(`Refusing to read ${target}: it resolves outside ${workspace}.`);
+  }
+}
+
+export function loadSubagents(canonicalRoot: string, workspaceBoundary: string | null = null): SubagentDef[] {
   const dir = path.join(canonicalRoot, 'subagents');
   if (!fs.existsSync(dir)) return [];
   // Compare names in lowercase so collisions are caught even on case-sensitive Linux before syncing to Windows/macOS.
@@ -150,9 +164,11 @@ export function loadSubagents(canonicalRoot: string): SubagentDef[] {
     .filter((f) => f.endsWith('.md'))
     .sort()
     .map((file) => {
-      const parsed = parseFrontmatter(fs.readFileSync(path.join(dir, file), 'utf8'));
+      const filePath = path.join(dir, file);
+      if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
+      const parsed = parseFrontmatter(fs.readFileSync(filePath, 'utf8'));
       const name = String(parsed.meta.name || file.replace(/\.md$/, ''));
-      assertSafeFileName(name, `subagent (${path.join(dir, file)})`);
+      assertSafeFileName(name, `subagent (${filePath})`);
       const other = seen.get(name.toLowerCase());
       if (other) throw new Error(`Subagents ${other} and ${file} in ${dir} both use the name "${name}".`);
       seen.set(name.toLowerCase(), file);
@@ -290,10 +306,17 @@ export function loadCanonicalRoot(
   scope: ActiveScope,
   { defaultClients = null }: { defaultClients?: ClientId[] | null } = {}
 ): CanonicalRootData {
+  const workspaceBoundary = scope === 'workspace' ? path.resolve(canonicalRoot, '..') : null;
+  if (workspaceBoundary) {
+    assertReadInside(getConfigPath(canonicalRoot), workspaceBoundary);
+    assertReadInside(path.join(canonicalRoot, 'mcp.json'), workspaceBoundary);
+    assertReadInside(path.join(canonicalRoot, 'hooks.manifest.json'), workspaceBoundary);
+  }
   const config = readJsonFile<OnesetupConfig>(getConfigPath(canonicalRoot), {});
   const ignoredDirs = new Set([...DEFAULT_IGNORED_SKILL_DIRS, ...(config.ignoreSkillDirs ?? [])]);
 
   const rulesPath = getRulesPath(canonicalRoot, scope);
+  if (workspaceBoundary) assertReadInside(rulesPath, workspaceBoundary);
   const rulesContent = fs.existsSync(rulesPath) ? normalizeEol(fs.readFileSync(rulesPath, 'utf8')).trim() : '';
 
   const skillsDir = path.join(canonicalRoot, 'skills');
@@ -304,6 +327,7 @@ export function loadCanonicalRoot(
       // Accept symlinks to skill folders as well as normal directories.
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       const dir = path.join(skillsDir, entry.name);
+      if (workspaceBoundary) assertReadInside(dir, workspaceBoundary);
       if (fs.existsSync(path.join(dir, 'SKILL.md'))) skills.set(entry.name, dir);
     }
   }
@@ -327,6 +351,6 @@ export function loadCanonicalRoot(
     skills,
     mcpRegistry: loadMcpRegistry(canonicalRoot),
     hooksManifest: loadHooksManifest(canonicalRoot),
-    subagents: loadSubagents(canonicalRoot),
+    subagents: loadSubagents(canonicalRoot, workspaceBoundary),
   };
 }

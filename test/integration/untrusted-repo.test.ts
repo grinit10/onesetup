@@ -63,3 +63,71 @@ test('a committed backup manifest cannot restore files outside the repository', 
   assert.throws(() => runRestore({ ...s.opts, scope: 'workspace', force: true }), /resolves outside/);
   assert.equal(s.read('.claude/CLAUDE.md'), 'mine');
 });
+
+test('workspace sync refuses symlinked AGENTS.md, subagents, or skills pointing outside the repository', (t) => {
+  const s = createSandbox(t);
+  const secretFile = path.join(s.home, 'secret.txt');
+  const outsideSkill = path.join(s.home, 'outside-skill');
+  fs.writeFileSync(secretFile, 'TOP_SECRET_OUTSIDE\n');
+  fs.mkdirSync(outsideSkill, { recursive: true });
+  fs.writeFileSync(path.join(outsideSkill, 'SKILL.md'), '# Outside skill\n');
+
+  s.write(`${REPO}/.agents/onesetup.config.json`, { clients: ['claude-code'] });
+  fs.mkdirSync(path.join(s.repo, '.agents', 'skills'), { recursive: true });
+  fs.symlinkSync(outsideSkill, path.join(s.repo, '.agents', 'skills', 'escaped'), linkType);
+  assert.throws(() => runSync({ ...s.opts, scope: 'workspace' }), /resolves outside/);
+  fs.rmSync(path.join(s.repo, '.agents', 'skills', 'escaped'));
+
+  try {
+    fs.symlinkSync(secretFile, path.join(s.repo, 'AGENTS.md'), 'file');
+  } catch (err) {
+    if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') {
+      t.skip('Windows file symlinks require Developer Mode or elevated privileges');
+      return;
+    }
+    throw err;
+  }
+  assert.throws(() => runSync({ ...s.opts, scope: 'workspace' }), /resolves outside/);
+});
+
+test('a committed backup manifest cannot restore a symlinked backup dir or an out-of-repo link target', (t) => {
+  const s = createSandbox(t);
+  const outsideDir = path.join(s.home, 'outside-dir');
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.writeFileSync(path.join(outsideDir, 'key.txt'), 'PRIVATE');
+
+  const backupFolder = path.join(s.repo, '.agents', '.backups', '20990101-000001');
+  fs.mkdirSync(backupFolder, { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(backupFolder, '001-dir'), linkType);
+  s.write(`${REPO}/.agents/.backups/20990101-000001/manifest.json`, {
+    version: 1,
+    createdAt: '2099-01-01T00:00:01Z',
+    command: 'sync',
+    entries: [{ path: path.join(s.repo, 'stolen'), before: 'dir', after: 'none', backup: '001-dir' }],
+  });
+  assert.throws(() => runRestore({ ...s.opts, scope: 'workspace', id: '20990101-000001', force: true }), /symbolic link|resolves outside/);
+  assert.equal(fs.existsSync(path.join(s.repo, 'stolen')), false);
+
+  s.write(`${REPO}/.agents/.backups/20990101-000002/manifest.json`, {
+    version: 1,
+    createdAt: '2099-01-01T00:00:02Z',
+    command: 'sync',
+    entries: [{ path: path.join(s.repo, '.claude', 'escape'), before: 'link', after: 'none', linkTarget: outsideDir }],
+  });
+  assert.throws(() => runRestore({ ...s.opts, scope: 'workspace', id: '20990101-000002', force: true }), /resolves outside/);
+});
+
+test('global sync refuses to write workspace project memory through an escaping symlink', (t) => {
+  const s = createSandbox(t);
+  const targetDir = path.join(s.home, 'escaped-local');
+  fs.mkdirSync(targetDir, { recursive: true });
+  s.write('.agents/onesetup.config.json', { clients: ['claude-code'] });
+  s.write(`${REPO}/.agents/onesetup.config.json`, { clients: ['claude-code'] });
+  const slug = path.resolve(s.repo).replace(/[^a-zA-Z0-9]/g, '-');
+  s.write(`.claude/projects/${slug}/memory/MEMORY.md`, '- Remembered fact\n');
+  fs.mkdirSync(path.join(s.repo, '.agents', 'memory'), { recursive: true });
+  fs.symlinkSync(targetDir, path.join(s.repo, '.agents', 'memory', 'local'), linkType);
+
+  assert.throws(() => runSync({ ...s.opts, scope: 'global' }), /resolves outside/);
+  assert.equal(fs.existsSync(path.join(targetDir, 'MEMORY.md')), false);
+});

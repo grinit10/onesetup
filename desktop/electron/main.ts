@@ -20,12 +20,13 @@
  *   points to the permanent `APPIMAGE` or `PORTABLE_EXECUTABLE_FILE` path instead.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
-import { runWatchLoop } from 'onesetup';
+import { isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 
 /** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
@@ -137,51 +138,73 @@ function handle(channel: string, listener: (event: IpcMainInvokeEvent, opts: any
   });
 }
 
+/** Workspaces explicitly opened via the native folder picker in this session. */
+const pickedWorkspaces = new Set<string>([path.resolve(process.cwd())]);
+
+/**
+ * Strips test-only process environment overrides (`home`, `env`, `platform`) from renderer IPC
+ * payloads so a compromised renderer cannot redirect home paths, PATH lookup, or OS detection.
+ */
+function sanitizeOpts<T>(opts: T): T {
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) return opts;
+  const clean = { ...(opts as Record<string, unknown>) };
+  delete clean.home;
+  delete clean.env;
+  delete clean.platform;
+  return clean as T;
+}
+
+/** True when `targetPath` is a local path inside the user's home folder, picked workspaces, or watched workspaces. */
+function isAllowedExplorerPath(targetPath: string): boolean {
+  const roots = [os.homedir(), ...pickedWorkspaces, ...listWatchedWorkspaces()];
+  return roots.some((root) => isInside(targetPath, root));
+}
+
 /**
  * Wires all `onesetup:*` IPC channels exposed to the renderer via `preload.cts`.
  *
- * Most channels forward straight to `service.ts`; the remainder handle packaged terminal-command
- * management, native folder-picker dialogs, light/dark window theme switching, and opening paths
- * in the OS file manager.
+ * Most channels forward straight to `service.ts` after stripping test-only overrides; the
+ * remainder handle packaged terminal-command management, native folder-picker dialogs,
+ * light/dark window theme switching, and opening validated local paths in the OS file manager.
  */
 function registerIpc(): void {
-  handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(opts));
-  handle('onesetup:syncNow', (_e, opts) => service.syncNow(opts));
-  handle('onesetup:initScope', (_e, opts) => service.initScope(opts));
-  handle('onesetup:getMcpServers', (_e, opts) => service.getMcpServers(opts));
-  handle('onesetup:upsertMcpServer', (_e, opts) => service.upsertMcpServer(opts));
-  handle('onesetup:toggleMcpServer', (_e, opts) => service.toggleMcpServer(opts));
-  handle('onesetup:deleteMcpServer', (_e, opts) => service.deleteMcpServer(opts));
-  handle('onesetup:getRules', (_e, opts) => service.getRules(opts));
-  handle('onesetup:saveRules', (_e, opts) => service.saveRules(opts));
-  handle('onesetup:getSkills', (_e, opts) => service.getSkills(opts));
-  handle('onesetup:readSkill', (_e, opts) => service.readSkill(opts));
-  handle('onesetup:createSkill', (_e, opts) => service.createSkill(opts));
-  handle('onesetup:getHooksAndSubagents', (_e, opts) => service.getHooksAndSubagents(opts));
-  handle('onesetup:toggleHook', (_e, opts) => service.toggleHook(opts));
-  handle('onesetup:saveSubagent', (_e, opts) => service.saveSubagent(opts));
-  handle('onesetup:deleteSubagent', (_e, opts) => service.deleteSubagent(opts));
-  handle('onesetup:getHandoffAndMemory', (_e, opts) => service.getHandoffAndMemory(opts));
-  handle('onesetup:saveMemoryFile', (_e, opts) => service.saveMemoryFile(opts));
-  handle('onesetup:initHandoff', (_e, opts) => service.initHandoff(opts));
-  handle('onesetup:captureHandoff', (_e, opts) => service.captureHandoff(opts));
-  handle('onesetup:getSwitchTargets', (_e, opts) => service.getSwitchTargets(opts));
-  handle('onesetup:getSessions', (_e, opts) => service.getSessions(opts));
-  handle('onesetup:switchAgent', (_e, opts) => service.switchAgent(opts));
-  handle('onesetup:getAutoCapture', (_e, opts) => service.getAutoCapture(opts));
-  handle('onesetup:setAutoCapture', (_e, opts) => service.setAutoCapture(opts));
-  handle('onesetup:audit', (_e, opts) => service.audit(opts));
-  handle('onesetup:archiveHandoff', (_e, opts) => service.archiveHandoff(opts));
-  handle('onesetup:listBackups', (_e, opts) => service.listBackups(opts));
-  handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(opts));
-  handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(opts));
-  handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(opts));
-  handle('onesetup:getMemoryPage', (_e, opts) => service.getMemoryPage(opts));
-  handle('onesetup:saveMemorySettings', (_e, opts) => service.saveMemorySettings(opts));
-  handle('onesetup:saveProfileDoc', (_e, opts) => service.saveProfileDoc(opts));
-  handle('onesetup:syncMemoryNow', (_e, opts) => service.syncMemoryNow(opts));
-  handle('onesetup:setWatcher', (_e, opts) => service.setWatcher(opts, watcherCommand));
-  handle('onesetup:setWorkspaceWatched', (_e, opts) => service.setWorkspaceWatched(opts));
+  handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(sanitizeOpts(opts)));
+  handle('onesetup:syncNow', (_e, opts) => service.syncNow(sanitizeOpts(opts)));
+  handle('onesetup:initScope', (_e, opts) => service.initScope(sanitizeOpts(opts)));
+  handle('onesetup:getMcpServers', (_e, opts) => service.getMcpServers(sanitizeOpts(opts)));
+  handle('onesetup:upsertMcpServer', (_e, opts) => service.upsertMcpServer(sanitizeOpts(opts)));
+  handle('onesetup:toggleMcpServer', (_e, opts) => service.toggleMcpServer(sanitizeOpts(opts)));
+  handle('onesetup:deleteMcpServer', (_e, opts) => service.deleteMcpServer(sanitizeOpts(opts)));
+  handle('onesetup:getRules', (_e, opts) => service.getRules(sanitizeOpts(opts)));
+  handle('onesetup:saveRules', (_e, opts) => service.saveRules(sanitizeOpts(opts)));
+  handle('onesetup:getSkills', (_e, opts) => service.getSkills(sanitizeOpts(opts)));
+  handle('onesetup:readSkill', (_e, opts) => service.readSkill(sanitizeOpts(opts)));
+  handle('onesetup:createSkill', (_e, opts) => service.createSkill(sanitizeOpts(opts)));
+  handle('onesetup:getHooksAndSubagents', (_e, opts) => service.getHooksAndSubagents(sanitizeOpts(opts)));
+  handle('onesetup:toggleHook', (_e, opts) => service.toggleHook(sanitizeOpts(opts)));
+  handle('onesetup:saveSubagent', (_e, opts) => service.saveSubagent(sanitizeOpts(opts)));
+  handle('onesetup:deleteSubagent', (_e, opts) => service.deleteSubagent(sanitizeOpts(opts)));
+  handle('onesetup:getHandoffAndMemory', (_e, opts) => service.getHandoffAndMemory(sanitizeOpts(opts)));
+  handle('onesetup:saveMemoryFile', (_e, opts) => service.saveMemoryFile(sanitizeOpts(opts)));
+  handle('onesetup:initHandoff', (_e, opts) => service.initHandoff(sanitizeOpts(opts)));
+  handle('onesetup:captureHandoff', (_e, opts) => service.captureHandoff(sanitizeOpts(opts)));
+  handle('onesetup:getSwitchTargets', (_e, opts) => service.getSwitchTargets(sanitizeOpts(opts)));
+  handle('onesetup:getSessions', (_e, opts) => service.getSessions(sanitizeOpts(opts)));
+  handle('onesetup:switchAgent', (_e, opts) => service.switchAgent(sanitizeOpts(opts)));
+  handle('onesetup:getAutoCapture', (_e, opts) => service.getAutoCapture(sanitizeOpts(opts)));
+  handle('onesetup:setAutoCapture', (_e, opts) => service.setAutoCapture(sanitizeOpts(opts)));
+  handle('onesetup:audit', (_e, opts) => service.audit(sanitizeOpts(opts)));
+  handle('onesetup:archiveHandoff', (_e, opts) => service.archiveHandoff(sanitizeOpts(opts)));
+  handle('onesetup:listBackups', (_e, opts) => service.listBackups(sanitizeOpts(opts)));
+  handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(sanitizeOpts(opts)));
+  handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(sanitizeOpts(opts)));
+  handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(sanitizeOpts(opts)));
+  handle('onesetup:getMemoryPage', (_e, opts) => service.getMemoryPage(sanitizeOpts(opts)));
+  handle('onesetup:saveMemorySettings', (_e, opts) => service.saveMemorySettings(sanitizeOpts(opts)));
+  handle('onesetup:saveProfileDoc', (_e, opts) => service.saveProfileDoc(sanitizeOpts(opts)));
+  handle('onesetup:syncMemoryNow', (_e, opts) => service.syncMemoryNow(sanitizeOpts(opts)));
+  handle('onesetup:setWatcher', (_e, opts) => service.setWatcher(sanitizeOpts(opts), watcherCommand));
+  handle('onesetup:setWorkspaceWatched', (_e, opts) => service.setWorkspaceWatched(sanitizeOpts(opts)));
 
   // A development build has no lasting location, so it does not offer the command.
   handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
@@ -194,27 +217,39 @@ function registerIpc(): void {
       properties: ['openDirectory'],
     });
     if (res.canceled || res.filePaths.length === 0) return null;
-    return res.filePaths[0] ?? null;
+    const picked = res.filePaths[0] ?? null;
+    if (picked) pickedWorkspaces.add(path.resolve(picked));
+    return picked;
   });
 
   handle('onesetup:setTheme', (_e, theme: unknown) => {
     nativeTheme.themeSource = theme === 'light' || theme === 'dark' ? theme : 'system';
   });
 
-  // Opens a path in Finder / Explorer: folders open directly, existing files are highlighted,
-  // and missing files fall back to opening their parent folder if it exists.
-  handle('onesetup:openPathInExplorer', (_e, targetPath: string) => {
-    if (!targetPath) return;
-    if (fs.existsSync(targetPath)) {
-      const st = fs.statSync(targetPath);
+  // Opens a validated local path in Finder / Explorer: folders open directly, existing files are
+  // highlighted, and missing files fall back to opening their parent folder if it is a directory.
+  handle('onesetup:openPathInExplorer', (_e, targetPath: unknown) => {
+    if (typeof targetPath !== 'string' || !targetPath.trim()) return;
+    // Block UNC / network shares and Windows extended device paths to prevent SMB/NTLM leaks.
+    if (/^(?:\\\\|\/\/)/.test(targetPath.trim())) {
+      throw new Error('Refused: network paths cannot be opened from Onesetup.');
+    }
+    const resolved = path.resolve(targetPath);
+    if (!isAllowedExplorerPath(resolved)) {
+      throw new Error('Refused: path is outside the user home directory and active workspaces.');
+    }
+    if (fs.existsSync(resolved)) {
+      const st = fs.statSync(resolved);
       if (st.isDirectory()) {
-        void shell.openPath(targetPath);
+        void shell.openPath(resolved);
       } else {
-        shell.showItemInFolder(targetPath);
+        shell.showItemInFolder(resolved);
       }
     } else {
-      const parent = path.dirname(targetPath);
-      if (fs.existsSync(parent)) void shell.openPath(parent);
+      const parent = path.dirname(resolved);
+      if (isAllowedExplorerPath(parent) && fs.statSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
+        void shell.openPath(parent);
+      }
     }
   });
 }
@@ -249,6 +284,11 @@ async function createMainWindow(): Promise<void> {
   win.webContents.on('will-navigate', (event, url) => {
     if (!isOwnPage(url)) event.preventDefault();
   });
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
 
   if (isSmokeTest) {
     const timeout = setTimeout(() => {

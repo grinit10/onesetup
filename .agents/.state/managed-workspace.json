@@ -3,21 +3,61 @@
   "clients": {
     "antigravity": {
       "mcp": [],
-      "hooks": [],
-      "agents": [],
+      "hooks": [
+        "workspace-git-guardrails",
+        "workspace-session-memory"
+      ],
+      "agents": [
+        "adapter-auditor",
+        "pr-reviewer",
+        "security-reviewer"
+      ],
       "hookCommands": []
     },
     "claude-code": {
       "mcp": [],
       "hooks": [],
-      "agents": [],
-      "hookCommands": []
+      "agents": [
+        "adapter-auditor",
+        "pr-reviewer",
+        "security-reviewer"
+      ],
+      "hookCommands": [
+        "node .agents/hooks/guard-dangerous-git.mjs",
+        "node .agents/hooks/session-memory-inject.mjs"
+      ]
     },
     "codex": {
       "mcp": [],
       "hooks": [],
+      "agents": [
+        "adapter-auditor",
+        "pr-reviewer",
+        "security-reviewer"
+      ],
+      "hookCommands": [
+        "node .agents/hooks/guard-dangerous-git.mjs",
+        "node .agents/hooks/session-memory-inject.mjs"
+      ]
+    },
+    "copilot": {
+      "mcp": [],
+      "hooks": [],
       "agents": [],
       "hookCommands": []
+    },
+    "cursor": {
+      "mcp": [],
+      "hooks": [],
+      "agents": [
+        "adapter-auditor",
+        "pr-reviewer",
+        "security-reviewer"
+      ],
+      "hookCommands": [
+        "node .agents/hooks/guard-dangerous-git.mjs",
+        "node .agents/hooks/session-memory-inject.mjs"
+      ]
     }
   }
 }

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { runHandoff } from '../../src/commands/handoff.js';
 import { runSessions } from '../../src/commands/sessions.js';
 import { runSwitch } from '../../src/commands/switch.js';
@@ -144,6 +147,73 @@ test('a Cursor transcript becomes a note', (t) => {
   assert.doesNotMatch(note, /CONTEXT|SUBAGENT|ANOTHER/);
 });
 
+/** Encodes protobuf fields the way Antigravity stores its steps: numbers as varints, everything else length-delimited. */
+function pb(...entries: Array<[field: number, value: number | string | Buffer]>): Buffer {
+  const varint = (n: number): Buffer => {
+    const out: number[] = [];
+    for (; n >= 128; n = Math.floor(n / 128)) out.push((n % 128) | 128);
+    return Buffer.from([...out, n]);
+  };
+  return Buffer.concat(
+    entries.map(([field, value]) => {
+      if (typeof value === 'number') return Buffer.concat([varint(field * 8), varint(value)]);
+      const bytes = typeof value === 'string' ? Buffer.from(value) : value;
+      return Buffer.concat([varint(field * 8 + 2), varint(bytes.length), bytes]);
+    })
+  );
+}
+
+/** Writes an Antigravity conversation database with the tables and fields Onesetup reads. */
+function antigravityConversation(s: Sandbox, id: string, folder: string | null, steps: Array<[type: number, payload: Buffer]>): void {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
+    DatabaseSync: new (p: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void };
+  };
+  const dir = path.join(s.home, '.gemini', 'antigravity', 'conversations');
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(path.join(dir, `${id}.db`));
+  db.exec('CREATE TABLE trajectory_metadata_blob (id text DEFAULT "main", data blob, PRIMARY KEY (id)); CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, step_payload blob);');
+  if (folder) db.prepare('INSERT INTO trajectory_metadata_blob (data) VALUES (?)').run(pb([1, pb([1, pathToFileURL(folder).href])]));
+  steps.forEach(([type, payload], idx) => db.prepare('INSERT INTO steps VALUES (?, ?, ?)').run(idx, type, payload));
+  db.close();
+}
+
+test('an Antigravity conversation becomes a note, and one stopped by an error is unfinished', (t) => {
+  const s = createSandbox(t);
+  const time = (seconds: number): [number, Buffer] => [5, pb([1, pb([1, seconds])])];
+  const user = (text: string, seconds: number): [number, Buffer] => [14, pb([1, 14], time(seconds), [19, pb([2, text])])];
+  const call = (name: string, args: Json): [number, Buffer] => [7, pb([2, name], [3, JSON.stringify(args)])];
+  const agent = (text: string, ...calls: Array<[number, Buffer]>): [number, Buffer] => [15, pb([1, 15], [20, pb([1, text], ...calls)])];
+  antigravityConversation(s, ID, s.repo, [
+    user('Add discount codes', 1767225600),
+    agent('Codes added. Tests next?', call('edit_file', { Path: path.join(s.repo, 'src', 'codes.js'), Target: 'a', Replacement: 'b' })),
+    user('Yes, add tests', 1767225700),
+    agent(
+      'Writing the tests.',
+      call('update_steps', { steps: [{ status: 'completed', title: 'Add codes' }, { status: 'in_progress', title: 'Test expired codes' }] }),
+      call('write_file', { Path: path.join(s.repo, 'test', 'codes.test.js'), Content: 'x' }),
+      call('read_file', { Path: path.join(s.repo, 'only-read.js') })
+    ),
+    [17, pb([1, 17], [24, pb([3, pb([1, 'Your AI credits balance is too low to continue.'])])])],
+    [15, Buffer.from([0xff, 0xff])],
+  ]);
+  // A subagent's conversation has no request from a person, and other folders are not offered.
+  antigravityConversation(s, 'aaaa1111-subagent', s.repo, [agent('SUBAGENT')]);
+  antigravityConversation(s, 'bbbb2222-elsewhere', path.join(s.home, 'code', 'other'), [user('ELSEWHERE', 1767225800)]);
+  antigravityConversation(s, 'cccc3333-no-metadata', null, [user('NO FOLDER', 1767225800)]);
+
+  const note = capture(s);
+  assert.match(note, new RegExp(`Last Agent:\\*\\* Antigravity \\(session ${ID}, last active 2026-01-01T00:01:40.000Z`));
+  assert.match(note, /stopped before finishing/);
+  assert.match(note, /## Latest request\n> Yes, add tests/);
+  assert.match(note, /Codes added\. Tests next\?/);
+  assert.match(note, /Next Steps\n- Test expired codes/);
+  assert.match(note, /## Key Files\n- test\/codes\.test\.js\n- src\/codes\.js\n/);
+  assert.doesNotMatch(note, /SUBAGENT|ELSEWHERE|NO FOLDER|only-read/);
+  assert.deepEqual(runSessions(options(s)).map((x) => x.client), ['antigravity']);
+  assert.equal(capture(s, { from: 'agy', session: ID.slice(0, 8) }).includes('Antigravity'), true);
+  assert.equal(runSwitch({ ...options(s), to: 'codex', open: 'no' }).session?.client, 'antigravity');
+});
+
 test('sessions of other folders are not offered, whichever agent they are from', (t) => {
   const s = createSandbox(t);
   const other = path.join(s.home, 'code', 'other');
@@ -166,5 +236,5 @@ test('switch takes the newest session of any other agent, and automatic capture 
   assert.equal(runSwitch({ ...options(s), to: 'codex', open: 'no' }).session?.client, 'copilot');
   assert.equal(runSwitch({ ...options(s), to: 'copilot', open: 'no' }).session?.client, 'claude-code');
   assert.equal(runSwitch({ ...options(s), to: 'codex', from: 'claude', open: 'no' }).session?.client, 'claude-code');
-  assert.throws(() => capture(s, { from: 'windsurf' }), /Expected auto, claude-code, codex, copilot, gemini-cli, cursor, or hermes/);
+  assert.throws(() => capture(s, { from: 'windsurf' }), /Expected auto, claude-code, codex, copilot, gemini-cli, cursor, hermes, or antigravity/);
 });

@@ -40,3 +40,8 @@ coverage/
 Thumbs.db
 Desktop.ini
 docs/manual-testing-*.md
+
+# Onesetup (local and generated files)
+.claude/skills/
+.cursor/skills/
+.github/skills/

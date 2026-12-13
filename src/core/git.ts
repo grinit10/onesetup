@@ -12,7 +12,7 @@
  *   before Onesetup accidentally overwrites them.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findExecutable } from './exec.js';
@@ -43,6 +43,30 @@ export function git(cwd: string, ...args: string[]): string {
 }
 
 /**
+ * Checks whether `filePath` is ignored by `.gitignore` inside `cwd`, distinguishing
+ * `'ignored'` (exit 0), `'not-ignored'` (exit 1), and `'unknown'` (git missing or errored).
+ *
+ * Callers handling potential credentials can fail closed when `'unknown'` is returned.
+ *
+ * @param cwd - Directory to run `git check-ignore` in.
+ * @param filePath - Relative or absolute path to check.
+ * @returns `'ignored'`, `'not-ignored'`, or `'unknown'`.
+ */
+export function checkGitIgnore(cwd: string, filePath: string): 'ignored' | 'not-ignored' | 'unknown' {
+  gitPath ??= findExecutable('git');
+  if (!gitPath) return 'unknown';
+  const res = spawnSync(gitPath, ['check-ignore', '--', filePath], {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  if (res.status === 0) return 'ignored';
+  if (res.status === 1) return 'not-ignored';
+  return 'unknown';
+}
+
+/**
  * Checks whether `filePath` is ignored by `.gitignore` (or other git ignore rules) inside `cwd`.
  *
  * @example
@@ -53,7 +77,7 @@ export function git(cwd: string, ...args: string[]): string {
  * @returns `true` if git ignores the file; `false` if tracked/unignored or outside a git repo.
  */
 export function isGitIgnored(cwd: string, filePath: string): boolean {
-  return git(cwd, 'check-ignore', '--', filePath) !== '';
+  return checkGitIgnore(cwd, filePath) === 'ignored';
 }
 
 /**

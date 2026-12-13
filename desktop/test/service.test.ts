@@ -165,6 +165,13 @@ test('desktop service supports full CRUD, sync, handoff, and safe backup restore
 
     assert.throws(() => deleteSubagent({ ...base, name: '../AGENTS' }), /Invalid subagent name/);
     assert.throws(() => readSkill({ skillMdPath: path.join(fakeHome, '.claude.json') }), /Access denied/);
+    assert.throws(() => readSkill({ ...base, skillMdPath: path.join(fakeHome, 'SKILL.md') }), /Access denied/);
+    assert.throws(() => upsertMcpServer({ ...base, id: '__proto__', def: { transport: 'stdio', command: 'x' } }), /Invalid MCP server ID/);
+    assert.throws(() => upsertMcpServer({ ...base, id: '..', def: { transport: 'stdio', command: 'x' } }), /Invalid MCP server ID/);
+    assert.throws(
+      () => saveMemoryFile({ kind: 'toString' as 'handoff', content: 'x', home: fakeHome, workspace: fakeWs }),
+      /Unknown memory file kind/
+    );
 
     // Rules save & compiled previews
     saveRules({ scope: 'workspace', home: fakeHome, env, workspace: fakeWs, content: '# Custom Rules\n\nUse strict TS.\n' });
@@ -374,4 +381,43 @@ test('a workspace also reports what it gets from the global setup', (t) => {
   const workspace = getDashboard({ ...opts, scope: 'workspace' });
   assert.equal(workspace.counts.skills, 0);
   assert.deepEqual(workspace.inherited, global.counts);
+});
+
+test('desktop service blocks symlink escapes in readSkill, readBackupFile, and workspace writes', (t) => {
+  const opts = sandbox(t);
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const wsOpts = { ...opts, scope: 'workspace' as const };
+  initScope({ ...opts, scope: 'global', clientsArg: 'claude-code' });
+  initScope({ ...wsOpts, clientsArg: 'claude-code' });
+
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-outside-')));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(outside, 'SKILL.md'), '# Outside\n');
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'TOP_SECRET\n');
+
+  // Valid skill read works; escaping symlink skill directory is refused
+  const goodSkill = path.join(opts.root, 'skills', 'agent-handoff', 'SKILL.md');
+  assert.match(readSkill({ ...opts, skillMdPath: goodSkill }), /handoff/i);
+  fs.symlinkSync(outside, path.join(opts.workspace, '.agents', 'skills', 'escaped'), linkType);
+  assert.throws(
+    () => readSkill({ ...wsOpts, skillMdPath: path.join(opts.workspace, '.agents', 'skills', 'escaped', 'SKILL.md') }),
+    /Access denied|resolves outside/
+  );
+
+  // Escaping symlink inside .backups is refused by readBackupFile
+  const backupStamp = path.join(opts.workspace, '.agents', '.backups', '20990101-000000');
+  fs.mkdirSync(backupStamp, { recursive: true });
+  fs.symlinkSync(outside, path.join(backupStamp, 'escaped'), linkType);
+  assert.throws(
+    () => readBackupFile({ ...wsOpts, filePath: path.join(backupStamp, 'escaped', 'secret.txt') }),
+    /Access denied|resolves outside/
+  );
+
+  // Escaping symlink in workspace .agents/memory refuses saveMemoryFile
+  fs.rmSync(path.join(opts.workspace, '.agents', 'memory'), { recursive: true, force: true });
+  fs.symlinkSync(outside, path.join(opts.workspace, '.agents', 'memory'), linkType);
+  assert.throws(
+    () => saveMemoryFile({ kind: 'decisions', content: 'escaped write', home: opts.home, workspace: opts.workspace }),
+    /resolves outside/
+  );
 });

@@ -30,7 +30,7 @@ export type ClientId =
 export type ActiveScope = 'global' | 'workspace';
 
 /** Which tool's latest session to capture. `auto` picks the most recent one. */
-export type CaptureSource = 'auto' | 'claude-code' | 'codex' | 'copilot' | 'gemini-cli' | 'cursor' | 'hermes';
+export type CaptureSource = 'auto' | 'claude-code' | 'codex' | 'copilot' | 'gemini-cli' | 'cursor' | 'hermes' | 'antigravity';
 
 /** Navigation tab identifiers used by the sidebar and top-level `App` router. */
 export type NavTab = 'overview' | 'mcp' | 'rules' | 'skills' | 'hooks' | 'memory' | 'handoff' | 'security' | 'backups';
@@ -552,7 +552,7 @@ export interface OnesetupApi {
   /** Lists all skills in the given scope and whether each client links to them. */
   getSkills(opts: BaseOpts): Promise<SkillEntry[]>;
   /** Reads the Markdown content of a specific `SKILL.md` file. */
-  readSkill(opts: { skillMdPath: string }): Promise<string>;
+  readSkill(opts: { scope?: ActiveScope; workspace?: string; skillMdPath: string }): Promise<string>;
   /** Creates a new skill folder with `SKILL.md` and returns the updated skill list. */
   createSkill(opts: BaseOpts & { name: string; description: string; body: string }): Promise<SkillEntry[]>;
   /** Reads hook manifest entries and subagent definitions for the given scope. */

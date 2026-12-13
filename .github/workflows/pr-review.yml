@@ -1,0 +1,52 @@
+# Runs deterministic, read-only invariant checks on pull requests (including from forks).
+# Posting the PR comment happens separately in pr-review-comment.yml via workflow_run so fork
+# PRs never receive write tokens or repository secrets.
+name: PR Auto-Review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - name: Run deterministic PR checks
+        id: pr_review
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT_OUT: ${{ runner.temp }}/pr-review/report.md
+          META_OUT: ${{ runner.temp }}/pr-review/meta.json
+        run: node scripts/pr-review.mjs
+      - name: Write job summary
+        if: always()
+        shell: bash
+        env:
+          REPORT_FILE: ${{ runner.temp }}/pr-review/report.md
+        run: |
+          if [ -f "$REPORT_FILE" ]; then
+            cat "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pr-review-report
+          path: ${{ runner.temp }}/pr-review
+          if-no-files-found: ignore
+          retention-days: 7

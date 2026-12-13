@@ -67,6 +67,7 @@ export { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGET_LABELS, MEMORY_TARGETS, PROFIL
 export { entryKey, mergeMemory, parseMarkdown, renderMarkdown, sectionCodec } from './core/memory.js';
 export type { MemoryEntry } from './core/memory.js';
 export { createScopePlan, runSync } from './commands/sync.js';
+export { assertResolvesInside } from './core/plan.js';
 
 // Core detection, config parsing, safe file writes, and path helpers
 export { detectInstalledClients, detectWorkspaceClients } from './core/detect.js';

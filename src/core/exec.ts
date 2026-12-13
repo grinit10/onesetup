@@ -100,6 +100,17 @@ function assertPlain({ args, cwd }: AgentCommand): void {
   if (planted) throw new Error(`Refusing to start an agent in ${cwd}: Windows would run the ${planted} in that folder instead of Node.js.`);
 }
 
+/** Characters that `cmd.exe` interprets as shell syntax or variable expansion even inside double quotes. */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_CMD_PATH = /["%!&|<>^\r\n\u0000]/;
+
+/** Rejects paths containing Windows `cmd.exe` metacharacters or control characters before passing them to `cmd.exe`. */
+function assertSafeCmdPath(value: string, label: string): void {
+  if (UNSAFE_CMD_PATH.test(value)) {
+    throw new Error(`Refusing to pass ${label} ${JSON.stringify(value)} through cmd.exe: it contains shell metacharacters.`);
+  }
+}
+
 /** Wraps an already-validated plain string in double quotes for Windows `cmd.exe`. */
 const quoteWindows = (s: string): string => `"${s}"`;
 /** Wraps a string in single quotes for macOS/Linux shells, escaping any embedded `'` safely. */
@@ -137,6 +148,7 @@ export function runHere(command: AgentCommand, env: NodeJS.ProcessEnv): number {
   assertPlain(command);
   const { file, args, cwd } = command;
   const batch = /\.(?:bat|cmd)$/i.test(file);
+  if (batch) assertSafeCmdPath(file, 'executable path');
   // Let the child agent handle Ctrl+C while it owns the terminal.
   const ignore = (): void => undefined;
   process.on('SIGINT', ignore);
@@ -178,6 +190,8 @@ export function terminalCommand(
 ): { file: string; args: string[]; verbatim: boolean } {
   const { file, args, cwd } = command;
   if (platform === 'win32') {
+    assertSafeCmdPath(file, 'executable path');
+    assertSafeCmdPath(cwd, 'working directory');
     const cmd = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
     const line = [file, ...args].map(quoteWindows).join(' ');
     // `call` keeps a quote from being the very first character after `/k`, which otherwise tricks cmd.exe into stripping outer quotes.

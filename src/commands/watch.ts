@@ -37,6 +37,7 @@ import { editJsonSection, isObject, readJsonFile } from '../core/jsonc.js';
 import { claudeProjectDirs } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
 import { envDir, getClientPaths } from '../core/paths.js';
+import { redactSecrets } from '../core/redact.js';
 import type { PathResolveOptions, WatchOptions, WatchStatus } from '../types.js';
 import { runSync } from './sync.js';
 
@@ -263,7 +264,7 @@ export function syncEverything(opts: PathResolveOptions = {}): WatchSyncReport {
   };
   if (isInitialized(globalRoot)) run(home, 'global');
   for (const repo of listWatchedWorkspaces(opts)) run(repo, 'all');
-  report.error = errors.length > 0 ? errors.join('\n') : null;
+  report.error = errors.length > 0 ? redactSecrets(errors.join('\n')) : null;
   return report;
 }
 
@@ -277,7 +278,7 @@ function appendLog(files: WatchFiles, line: string): void {
       // Start at the next newline so the truncated log does not begin with a partial line.
       fs.writeFileSync(files.log, kept.slice(kept.indexOf('\n') + 1), { mode: 0o600 });
     }
-    fs.appendFileSync(files.log, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+    fs.appendFileSync(files.log, `${new Date().toISOString()} ${redactSecrets(line)}\n`, { mode: 0o600 });
   } catch {
     // Logging must never stop the watcher.
   }
@@ -470,6 +471,10 @@ export function startBackgroundWatcher(opts: WatchOptions = {}): number {
   if (running) return running.pid;
   const { file, args } = opts.command ?? cliCommand(env, home);
   const batch = /\.(?:bat|cmd)$/i.test(file);
+  // eslint-disable-next-line no-control-regex
+  if (batch && /["%!&|<>^\r\n\u0000]/.test(file)) {
+    throw new Error(`Refusing to pass ${JSON.stringify(file)} through cmd.exe: it contains shell metacharacters.`);
+  }
   // Windows `.cmd`/`.bat` shims cannot be spawned directly without a shell; wrap the quoted path in `shell: true`.
   const child = childProcess.spawn(batch ? `"${file}" watch --background` : file, batch ? [] : [...args, 'watch', '--background'], {
     detached: true,
@@ -508,9 +513,13 @@ const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 /** The login entry for a command. Each system has its own way of starting a program without a window. */
 export function autostartEntry(command: { file: string; args: string[] }, platform: NodeJS.Platform): string {
   const argv = [command.file, ...command.args, 'watch', '--background'];
+  // eslint-disable-next-line no-control-regex
+  if (argv.some((a) => /[\r\n\u0000]/.test(a))) {
+    throw new Error('Cannot create a login entry for a command containing newlines or control characters.');
+  }
   if (platform === 'win32') {
     // VBScript runs the command with a hidden window. Quotes are doubled inside a VBScript string.
-    const line = argv.map((a) => `""${a}""`).join(' ');
+    const line = argv.map((a) => `""${a.replace(/"/g, '""')}""`).join(' ');
     return `' Starts "onesetup watch" when you log in. Remove with "onesetup watch disable".\r\nCreateObject("WScript.Shell").Run "${line}", 0, False\r\n`;
   }
   if (platform === 'darwin') {
@@ -526,7 +535,12 @@ export function autostartEntry(command: { file: string; args: string[] }, platfo
       '',
     ].join('\n');
   }
-  const exec = argv.map((a) => (/[\s"'\\$`]/.test(a) ? `"${a.replace(/(["\\$`])/g, '\\$1')}"` : a)).join(' ');
+  const exec = argv
+    .map((a) => {
+      const safe = a.replace(/%/g, '%%');
+      return /[\s"'\\$`]/.test(safe) ? `"${safe.replace(/(["\\$`])/g, '\\$1')}"` : safe;
+    })
+    .join(' ');
   return ['[Desktop Entry]', 'Type=Application', `Name=${AUTOSTART_NAME}`, 'Comment=Keeps your AI agents in step', `Exec=${exec}`, 'NoDisplay=true', 'X-GNOME-Autostart-enabled=true', ''].join('\n');
 }
 

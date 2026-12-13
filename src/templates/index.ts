@@ -101,4 +101,5 @@ export function getTemplatePath(filename: string): string {
 export const SHIPPED_SESSION_SCRIPTS: ReadonlySet<string> = new Set([
   'e1be0d852c62646d4fba8c70637a10fcd31f1261eb0bec18d1cd65b007d7f4ec',
   '5215903214f7a708fadb79a3b6812176a68f86786f1558fbe5ecfe5068311e58',
+  '5eb9fe95d6b22678689d31a3486da5e64dd7abc1a50c96671b31403b77ae2825',
 ]);

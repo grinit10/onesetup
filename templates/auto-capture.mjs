@@ -51,7 +51,8 @@ function main() {
   const other = { codex: 'claude-code', 'claude-code': 'codex' }[client] ?? 'auto';
   const from = beforeSession ? other : client;
 
-  if (command && from) {
+  // eslint-disable-next-line no-control-regex
+  if (command && from && !(isWindows && /["%!&|<>^\r\n\u0000]/.test(command))) {
     const args = ['handoff', 'capture', '--auto', '--from', from];
     const options = {
       cwd: typeof payload.cwd === 'string' && fs.existsSync(payload.cwd) ? payload.cwd : process.cwd(),

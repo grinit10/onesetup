@@ -10,7 +10,7 @@ onesetup switch codex
 
 | Option | Effect |
 | :--- | :--- |
-| `--from <client>` | Use the latest session of `claude-code`, `codex`, `copilot`, `gemini-cli`, or `cursor`. By default Onesetup takes the most recent one from a *different* client than the one it opens. |
+| `--from <client>` | Use the latest session of `claude-code`, `codex`, `copilot`, `gemini-cli`, `cursor`, `hermes`, or `antigravity`. By default Onesetup takes the most recent one from a *different* client than the one it opens. |
 | `--session <id>` | Continue an earlier session instead of the latest one. `onesetup handoff sessions` lists the ids, and the first few characters are enough. |
 | `--no-sync` | Do not touch the client's configuration. |
 | `--no-open` | Prepare everything, and print the command that continues. |
@@ -114,10 +114,12 @@ Nothing is summarized by a model: the text is quoted from the session and shorte
 | Copilot CLI | `~/.copilot/session-state/` | `$COPILOT_HOME` |
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/` | `$GEMINI_CLI_HOME` |
 | Cursor | `~/.cursor/projects/<project>/agent-transcripts/` | |
+| Hermes | `state.db` in the Hermes home | `$HERMES_HOME` |
+| Antigravity | `~/.gemini/antigravity/conversations/` | |
 
 **Privacy.** The agent you continue in reads the note, so its provider sees what is in it. The note is kept out of git, and private keys, common token formats, and values labelled as passwords or tokens are removed. A secret in an ordinary sentence cannot be recognized, so read the note before sharing it.
 
-**Limits.** These session files are private formats that can change in any release. Codex compresses older sessions, which Onesetup can read on Node.js 22.15 or later. Cursor's format is not documented, and its messages have no time, so Onesetup uses the time the file was last changed. Newer versions of Copilot CLI keep to-do items in a database, which is not read.
+**Limits.** These session files are private formats that can change in any release. Codex compresses older sessions, which Onesetup can read on Node.js 22.15 or later. Cursor's format is not documented, and its messages have no time, so Onesetup uses the time the file was last changed. Antigravity's format is not documented either: Onesetup reads your requests, its replies, its to-do list, and the files it edited, and needs Node.js 22.5 or later to open them. Newer versions of Copilot CLI keep to-do items in a database, which is not read.
 
 #### Or write it yourself
 Scaffold a template pre-filled with your current git branch and recent commits:

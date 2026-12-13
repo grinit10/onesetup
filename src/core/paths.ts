@@ -126,6 +126,17 @@ function resolveOpenCodeConfig(dir: string, p: typeof path.posix): string {
 }
 
 /**
+ * Folder where Antigravity keeps one SQLite database per conversation. Antigravity always uses
+ * `~/.gemini/antigravity`, whatever `GEMINI_CLI_HOME` says.
+ *
+ * @param home - Home folder.
+ * @returns `~/.gemini/antigravity/conversations`.
+ */
+export function resolveAntigravityConversations(home: string = os.homedir()): string {
+  return path.join(home, '.gemini', 'antigravity', 'conversations');
+}
+
+/**
  * Finds Hermes Agent's home directory: `$HERMES_HOME` if set and safe, otherwise `%LOCALAPPDATA%\hermes` on
  * native Windows (unless `~/.hermes/config.yaml` already exists without a native config), or `~/.hermes`
  * on macOS and Linux.

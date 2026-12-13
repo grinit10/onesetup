@@ -24,6 +24,7 @@
 
 import {
   ALL_ADAPTERS,
+  assertResolvesInside,
   atomicWriteFile,
   createScopePlan,
   getClientPaths,
@@ -449,20 +450,40 @@ export function getMcpServers(opts: BaseServiceOpts = {}): Record<string, McpSer
  *
  * @throws {Error} When the sanitized server ID is empty.
  */
+/** Prototype-polluting or path-traversal keys rejected for MCP server IDs. */
+const FORBIDDEN_SERVER_IDS = new Set(['.', '..', '__proto__', 'constructor', 'prototype']);
+
+/** Ensures a workspace-scoped write stays inside the workspace even when a target is a symlink. */
+function assertWorkspaceWrite(opts: BaseServiceOpts, target: string): void {
+  if (opts.scope === 'workspace') {
+    assertResolvesInside(target, path.resolve(opts.workspace || process.cwd()));
+  }
+}
+
+/** Ensures an MCP server ID is non-empty and cannot pollute object prototypes or act as `.` / `..`. */
+function assertSafeServerId(id: string): void {
+  if (!id || FORBIDDEN_SERVER_IDS.has(id)) {
+    throw new Error(`Invalid MCP server ID ${JSON.stringify(id)}.`);
+  }
+}
+
 export function upsertMcpServer(
   opts: BaseServiceOpts & { id: string; def: McpServerDef }
 ): Record<string, McpServerDef> {
   const cleanId = opts.id.trim().replace(/[^a-zA-Z0-9._-]/g, '-');
   if (!cleanId) throw new Error('Server ID cannot be empty.');
+  assertSafeServerId(cleanId);
   const root = getCanonicalRoot(opts);
   const mcpPath = path.join(root, 'mcp.json');
+  assertWorkspaceWrite(opts, mcpPath);
   const reg = readJsonFile<McpRegistry>(mcpPath, { version: 1, servers: {} });
-  const previous = reg.servers?.[cleanId];
+  const servers = reg.servers || {};
+  const previous = Object.hasOwn(servers, cleanId) ? servers[cleanId] : undefined;
   const next: McpServerDef = { ...opts.def };
   // The editor does not show these fields, so carry them over instead of silently dropping them.
   if (previous?.native && !next.native) next.native = previous.native;
   if (previous && 'url' in previous && 'url' in next && previous.headers && !next.headers) next.headers = previous.headers;
-  reg.servers = { ...(reg.servers || {}), [cleanId]: next };
+  reg.servers = { ...servers, [cleanId]: next };
   writeJson(mcpPath, reg);
   return reg.servers;
 }
@@ -475,10 +496,12 @@ export function upsertMcpServer(
 export function toggleMcpServer(
   opts: BaseServiceOpts & { id: string; enabled: boolean }
 ): Record<string, McpServerDef> {
+  assertSafeServerId(opts.id);
   const root = getCanonicalRoot(opts);
   const mcpPath = path.join(root, 'mcp.json');
+  assertWorkspaceWrite(opts, mcpPath);
   const reg = readJsonFile<McpRegistry>(mcpPath, { version: 1, servers: {} });
-  const existing = reg.servers?.[opts.id];
+  const existing = reg.servers && Object.hasOwn(reg.servers, opts.id) ? reg.servers[opts.id] : undefined;
   if (!existing) throw new Error(`MCP server "${opts.id}" not found.`);
   reg.servers[opts.id] = { ...existing, enabled: opts.enabled };
   writeJson(mcpPath, reg);
@@ -489,11 +512,15 @@ export function toggleMcpServer(
  * Removes an MCP server from `mcp.json` using a backup-backed plan so it can be restored later.
  */
 export function deleteMcpServer(opts: BaseServiceOpts & { id: string }): Record<string, McpServerDef> {
+  assertSafeServerId(opts.id);
   const root = getCanonicalRoot(opts);
   const mcpPath = path.join(root, 'mcp.json');
+  assertWorkspaceWrite(opts, mcpPath);
   const reg = readJsonFile<McpRegistry>(mcpPath, { version: 1, servers: {} });
-  const { [opts.id]: removed, ...servers } = reg.servers || {};
-  if (!removed) return servers;
+  const current = reg.servers || {};
+  if (!Object.hasOwn(current, opts.id)) return current;
+  const servers = { ...current };
+  delete servers[opts.id];
   const plan = planChange(opts, `delete MCP server ${opts.id}`);
   plan.writeText(mcpPath, JSON.stringify({ ...reg, servers }, null, 2) + '\n', 'mcp.json');
   plan.apply();
@@ -508,6 +535,7 @@ export const getRules = getRulesPreview;
  */
 export function saveRules(opts: BaseServiceOpts & { content: string }): { filePath: string; saved: boolean } {
   const filePath = getRulesFilePath(opts);
+  assertWorkspaceWrite(opts, filePath);
   atomicWriteFile(filePath, opts.content.replace(/\r\n/g, '\n'));
   return { filePath, saved: true };
 }
@@ -575,14 +603,27 @@ export function getSkills(opts: BaseServiceOpts = {}): SkillEntry[] {
 }
 
 /**
- * Reads the contents of a `SKILL.md` file for display in the Skills editor.
+ * Reads the contents of a `SKILL.md` file inside a canonical `.agents/skills/` directory.
  *
- * @throws {Error} When `skillMdPath` does not end in `SKILL.md` (prevents reading arbitrary files via IPC).
+ * @throws {Error} When `skillMdPath` is not named `SKILL.md` or resolves outside `.agents/skills/`.
  */
-export function readSkill(opts: { skillMdPath: string }): string {
+export function readSkill(opts: BaseServiceOpts & { skillMdPath: string }): string {
   if (path.basename(opts.skillMdPath) !== 'SKILL.md') throw new Error('Access denied: only SKILL.md files can be read.');
-  if (!fs.existsSync(opts.skillMdPath)) return '';
-  return fs.readFileSync(opts.skillMdPath, 'utf8');
+  const resolved = path.resolve(opts.skillMdPath);
+  const allowedDirs = opts.scope
+    ? [path.join(getCanonicalRoot(opts), 'skills')]
+    : [
+        path.join(getCanonicalRoot({ ...opts, scope: 'global' }), 'skills'),
+        path.join(getCanonicalRoot({ ...opts, scope: 'workspace' }), 'skills'),
+      ];
+  const matchedDir = allowedDirs.find((dir) => isInside(resolved, dir));
+  if (!matchedDir) throw new Error('Access denied: skill file must reside inside .agents/skills.');
+  if (!fs.existsSync(resolved)) return '';
+  assertResolvesInside(resolved, matchedDir);
+  if (!isInside(fs.realpathSync(resolved), fs.realpathSync(matchedDir))) {
+    throw new Error('Access denied: skill file resolves outside .agents/skills.');
+  }
+  return fs.readFileSync(resolved, 'utf8');
 }
 
 /**
@@ -611,7 +652,9 @@ export function createSkill(
     { name: slug, description: opts.description.trim() || `Skill instructions for ${slug}` },
     opts.body.trim() || `# ${slug}\n\nDescribe steps here.`
   );
-  atomicWriteFile(path.join(skillDir, 'SKILL.md'), md);
+  const target = path.join(skillDir, 'SKILL.md');
+  assertWorkspaceWrite(opts, target);
+  atomicWriteFile(target, md);
   return getSkills(opts);
 }
 
@@ -653,6 +696,7 @@ export function toggleHook(
 ): HookManifestEntry[] {
   const root = getCanonicalRoot(opts);
   const manifestPath = path.join(root, 'hooks.manifest.json');
+  assertWorkspaceWrite(opts, manifestPath);
   const reg = readJsonFile<HooksManifest>(manifestPath, { version: 1, hooks: [] });
   reg.hooks = (reg.hooks || []).map((h) => (h.id === opts.id ? { ...h, enabled: opts.enabled } : h));
   writeJson(manifestPath, reg);
@@ -677,6 +721,7 @@ export function saveSubagent(
   const known = getHooksAndSubagents(opts).subagents;
   const existing = known.find((s) => s.name === opts.name.trim()) ?? known.find((s) => s.name.toLowerCase() === slug);
   const filePath = existing?.filePath ?? uniquePath(path.join(root, 'subagents'), slug, '.md');
+  assertWorkspaceWrite(opts, filePath);
   const md = renderFrontmatter({ name: existing?.name ?? slug, description: opts.description.trim(), readonly: opts.readonly }, opts.body);
   atomicWriteFile(filePath, md);
   return getHooksAndSubagents(opts).subagents;
@@ -756,14 +801,28 @@ export function saveMemoryFile(opts: {
 }): { savedPath: string } {
   const home = opts.home || os.homedir();
   const ws = path.resolve(opts.workspace || process.cwd());
-  const map: Record<typeof opts.kind, string> = {
-    handoff: activeHandoffPath(ws, home),
-    decisions: path.join(ws, '.agents', 'memory', 'DECISIONS.md'),
-    'global-memory': path.join(home, '.agents', 'memory', 'MEMORY.md'),
-    'global-active': path.join(home, '.agents', 'memory', 'active-context.md'),
-  };
-  const target = map[opts.kind];
-  atomicWriteFile(target, opts.content.replace(/\r\n/g, '\n'));
+  let target: string;
+  let workspaceBoundary: string | null = null;
+  switch (opts.kind) {
+    case 'handoff':
+      target = activeHandoffPath(ws, home);
+      workspaceBoundary = path.resolve(target, '..', '..', '..', '..');
+      break;
+    case 'decisions':
+      target = path.join(ws, '.agents', 'memory', 'DECISIONS.md');
+      workspaceBoundary = ws;
+      break;
+    case 'global-memory':
+      target = path.join(home, '.agents', 'memory', 'MEMORY.md');
+      break;
+    case 'global-active':
+      target = path.join(home, '.agents', 'memory', 'active-context.md');
+      break;
+    default:
+      throw new Error(`Unknown memory file kind "${String(opts.kind)}".`);
+  }
+  if (workspaceBoundary) assertResolvesInside(target, workspaceBoundary);
+  atomicWriteFile(target, opts.content.replace(/\r\n/g, '\n'), opts.kind === 'handoff' ? 0o600 : 0o644);
   return { savedPath: target };
 }
 
@@ -938,7 +997,12 @@ export function readBackupFile(opts: BaseServiceOpts & { filePath: string }): st
   if (!isInside(resolved, backupsDir)) {
     throw new Error('Access denied: backup file must reside inside .agents/.backups.');
   }
-  return fs.existsSync(resolved) ? fs.readFileSync(resolved, 'utf8') : '';
+  if (!fs.existsSync(resolved)) return '';
+  assertResolvesInside(resolved, backupsDir);
+  if (!isInside(fs.realpathSync(resolved), fs.realpathSync(backupsDir))) {
+    throw new Error('Access denied: backup file resolves outside .agents/.backups.');
+  }
+  return fs.readFileSync(resolved, 'utf8');
 }
 
 /** Undo one whole Onesetup run. Files edited since then are skipped and reported as conflicts. */

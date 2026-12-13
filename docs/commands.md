@@ -17,7 +17,7 @@
 
 | Option | For | What it does |
 | :--- | :--- | :--- |
-| `--from <agent>` | `switch`, `handoff capture`, `handoff sessions` | Use sessions of this agent: `claude-code`, `codex`, `copilot`, `gemini-cli`, or `cursor`. Without it, the most recent session is used. `switch` leaves out the agent it opens |
+| `--from <agent>` | `switch`, `handoff capture`, `handoff sessions` | Use sessions of this agent: `claude-code`, `codex`, `copilot`, `gemini-cli`, `cursor`, `hermes`, or `antigravity`. Without it, the most recent session is used. `switch` leaves out the agent it opens |
 | `--session <id>` | `switch`, `handoff capture` | Use this session. The first few characters of the id are enough |
 | `--no-sync` | `switch` | Leave the agent's configuration alone |
 | `--no-open` | `switch` | Prepare everything, but do not start the agent |

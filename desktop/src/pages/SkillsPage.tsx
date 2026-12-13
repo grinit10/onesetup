@@ -26,6 +26,8 @@ import { AGENT_NAMES, globalReaders } from '../words';
 interface SkillsPageProps {
   /** Whether the user is viewing global ("All projects") or project-level skills. */
   scope: ActiveScope;
+  /** Active workspace root when viewing project-level skills. */
+  workspace?: string;
   /** Skills defined in the active scope, including per-agent link status. */
   skills: SkillEntry[];
   /** The agents this setup targets; others never receive a skill, so their link state is ignored. */
@@ -45,7 +47,7 @@ interface SkillsPageProps {
  * @param props - Component props; see {@link SkillsPageProps}.
  * @returns The skills page view.
  */
-export function SkillsPage({ scope, skills, agents, inherited, notify, onCreateSkill }: SkillsPageProps) {
+export function SkillsPage({ scope, workspace, skills, agents, inherited, notify, onCreateSkill }: SkillsPageProps) {
   /** Search box filter matched against skill names and descriptions. */
   const [query, setQuery] = useState('');
   /** Name of the currently selected skill (defaults to the first skill when null). */
@@ -86,7 +88,7 @@ export function SkillsPage({ scope, skills, agents, inherited, notify, onCreateS
     // Guard against an older read finishing after the user selects another skill.
     let stale = false;
     window.onesetupApi
-      .readSkill({ skillMdPath })
+      .readSkill({ scope, ...(workspace ? { workspace } : {}), skillMdPath })
       .then((text) => {
         if (!stale) setContent(text);
       })
@@ -96,7 +98,7 @@ export function SkillsPage({ scope, skills, agents, inherited, notify, onCreateS
     return () => {
       stale = true;
     };
-  }, [skillMdPath, notify]);
+  }, [scope, workspace, skillMdPath, notify]);
 
   /**
    * Submits the "New skill" modal form and clears/closes the dialog on success.

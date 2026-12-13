@@ -38,7 +38,7 @@ interface SwitchPanelProps {
 const TARGET_STORAGE_KEY = 'onesetup.desktop.switchTarget';
 
 /** Short display labels for agents that can act as a handoff source session. */
-const SOURCE_LABELS: Partial<Record<ClientId, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', 'gemini-cli': 'Gemini CLI', cursor: 'Cursor', hermes: 'Hermes' };
+const SOURCE_LABELS: Partial<Record<ClientId, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', 'gemini-cli': 'Gemini CLI', cursor: 'Cursor', hermes: 'Hermes', antigravity: 'Antigravity' };
 
 /** Where the next agent opens: its terminal command, its desktop app, or nowhere (only the note is saved). */
 type OpenIn = 'terminal' | 'app' | 'none';

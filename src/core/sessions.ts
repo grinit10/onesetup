@@ -1,7 +1,7 @@
 /**
  * @module core/sessions
  *
- * Finds and reads past AI coding sessions from 6 different clients so `handoff` and `switch` can
+ * Finds and reads past AI coding sessions from 7 different clients so `handoff` and `switch` can
  * summarize what you were working on.
  *
  * Supported session stores:
@@ -11,6 +11,7 @@
  * - Gemini CLI (`~/.gemini/tmp/<project>/chats/session-*.jsonl` or `.json`)
  * - Cursor (`~/.cursor/projects/.../agent-transcripts/`)
  * - Hermes Agent (`$HERMES_HOME/state.db` and `profiles/<profile>/state.db` opened read-only via SQLite)
+ * - Antigravity (`~/.gemini/antigravity/conversations/<id>.db`, SQLite with protobuf steps, read-only)
  *
  * How it works:
  * - Each client reader feeds its events into a shared {@link Collector} helper that extracts user requests,
@@ -32,15 +33,17 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { isSameLocation, realLocation } from './fs-utils.js';
 import { isObject, type JsonObject } from './jsonc.js';
 import { isInside } from './names.js';
-import { resolveAgentHomes, resolveHermesHome } from './paths.js';
+import { resolveAgentHomes, resolveAntigravityConversations, resolveHermesHome } from './paths.js';
+import { pick, pickNumber, pickText } from './protobuf.js';
 import { withDb } from './sqlite.js';
 
 /** Clients whose local conversation history Onesetup knows how to read. */
-export const SESSION_CLIENTS = ['claude-code', 'codex', 'copilot', 'gemini-cli', 'cursor', 'hermes'] as const;
+export const SESSION_CLIENTS = ['claude-code', 'codex', 'copilot', 'gemini-cli', 'cursor', 'hermes', 'antigravity'] as const;
 /** Any client ID supported by session discovery and parsing. */
 export type SessionClient = (typeof SESSION_CLIENTS)[number];
 
@@ -767,6 +770,91 @@ function readHermesSession(file: string): SessionSummary | null {
   });
 }
 
+/**
+ * Antigravity: one SQLite database per conversation in `~/.gemini/antigravity/conversations/<id>.db`. The
+ * format is not documented. Each row of `steps` holds a protobuf message, and `trajectory_metadata_blob`
+ * holds the folders the conversation worked in. Only these fields are read:
+ *
+ * - metadata `1.1`: the workspace folder, as a `file://` URL (repeated when several folders are open)
+ * - step `5.1.1`: when the step happened, in seconds
+ * - step type 14, field `19.2`: what the user typed
+ * - step type 15, field `20.1`: what the agent said; `20.7` its tool calls, with the name in `.2` and JSON arguments in `.3`
+ * - step type 17: an error that stopped the agent, such as running out of credits
+ *
+ * Conversations a subagent ran have no step of type 14, so they have no request and are left out.
+ */
+const ANTIGRAVITY_USER = 14;
+const ANTIGRAVITY_AGENT = 15;
+const ANTIGRAVITY_ERROR = 17;
+const ANTIGRAVITY_EDITS = new Set(['write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']);
+
+/** Antigravity conversation databases, newest first. Which folder each one belongs to is checked when it is read. */
+function antigravityFiles({ home }: SessionLookup): string[] {
+  const dir = resolveAntigravityConversations(home);
+  if (!fs.existsSync(dir)) return [];
+  return newestFirst(fs.readdirSync(dir).filter((f) => f.endsWith('.db')).map((f) => path.join(dir, f)));
+}
+
+/** A `file://` URL as a path, or `''` if it is not one. */
+function fromFileUrl(value: string): string {
+  try {
+    return value.startsWith('file:') ? fileURLToPath(value) : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Parses a tool call's JSON arguments, or returns `{}`. */
+function jsonArgs(raw: string): JsonObject {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Reads one Antigravity conversation database if it worked in `root`. */
+function readAntigravitySession(file: string, root: string): SessionSummary | null {
+  return withDb(file, null, (d) => {
+    const meta = d.prepare(`select data from trajectory_metadata_blob where id = 'main'`).get();
+    if (!isObject(meta) || !(meta.data instanceof Uint8Array)) return null;
+    const cwd = pick(meta.data, 1, 1)
+      .map((v) => (typeof v === 'number' ? '' : fromFileUrl(Buffer.from(v).toString('utf8'))))
+      .find((folder) => folder && belongsTo(folder, root));
+    if (!cwd) return null;
+    const out = new Collector(cwd);
+    const modified = fs.statSync(file, { throwIfNoEntry: false })?.mtime;
+    out.updatedAt = modified ? modified.toISOString() : '';
+    const steps = d
+      .prepare('select step_type, step_payload from steps where step_type in (?, ?, ?) order by idx')
+      .all(ANTIGRAVITY_USER, ANTIGRAVITY_AGENT, ANTIGRAVITY_ERROR)
+      .filter(isObject);
+    for (const step of steps) {
+      const payload = step.step_payload;
+      if (!(payload instanceof Uint8Array)) continue;
+      const seconds = pickNumber(payload, 5, 1, 1);
+      if (seconds) out.updatedAt = new Date(seconds * 1000).toISOString();
+      if (step.step_type === ANTIGRAVITY_USER) {
+        out.request(pickText(payload, 19, 2));
+      } else if (step.step_type === ANTIGRAVITY_ERROR) {
+        out.working();
+      } else {
+        out.reply(pickText(payload, 20, 1));
+        for (const call of pick(payload, 20, 7)) {
+          if (typeof call === 'number') continue;
+          out.working();
+          const name = pickText(call, 2);
+          const args = jsonArgs(pickText(call, 3));
+          if (ANTIGRAVITY_EDITS.has(name)) out.file(asText(args.Path) || asText(args.TargetFile));
+          if (name === 'update_steps') out.setTodos(args.steps, 'title');
+        }
+      }
+    }
+    return out.finish('antigravity', path.basename(file, '.db'));
+  });
+}
+
 /** Interface each client reader implements to find, pre-filter by ID, and parse sessions. */
 interface SessionReader {
   /** Candidate files (or `<db>#<id>` tokens) for this repo, newest first. */
@@ -789,6 +877,7 @@ const READERS: Record<SessionClient, SessionReader> = {
   'gemini-cli': { files: geminiFiles, read: readGeminiSession, mayStartWith: (file, prefix) => nameIncludes(file, prefix.slice(0, 8)) },
   cursor: { files: cursorFiles, read: readCursorSession, mayStartWith: (file, prefix) => cursorId(file).toLowerCase().startsWith(prefix) },
   hermes: { files: hermesFiles, read: readHermesSession, mayStartWith: (file, prefix) => file.slice(file.lastIndexOf('#') + 1).toLowerCase().startsWith(prefix) },
+  antigravity: { files: antigravityFiles, read: readAntigravitySession, mayStartWith: (file, prefix) => path.basename(file).toLowerCase().startsWith(prefix) },
 };
 
 /**

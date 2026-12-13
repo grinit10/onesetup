@@ -28,8 +28,10 @@ import { isObject, parseJsonObject, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, isRemoteServer } from '../core/mcp.js';
 import { foldPath } from '../core/names.js';
 import { getClientPaths } from '../core/paths.js';
+import { PROFILE_FILES, PROFILE_IDS } from '../core/profile.js';
 import { findKnownSecrets } from '../core/redact.js';
 import { getTomlServers, parseToml } from '../core/toml.js';
+import { readYamlSection } from '../core/yaml.js';
 import type { ActiveScope, AuditFinding, AuditOptions, AuditResult, ClientId, McpServerDef, Severity } from '../types.js';
 
 /** Severity order from most urgent (`high`) to informational (`low`). */
@@ -338,7 +340,10 @@ export function runAudit({
       inspect(path.join(root, 'mcp.json'), () => {
         for (const [id, def] of Object.entries(loadMcpRegistry(root).servers)) checkServer(s, null, id, def, path.join(root, 'mcp.json'));
       });
-      for (const dir of ['hooks', 'skills', 'subagents']) checkTextDir(s, path.join(root, dir));
+      for (const dir of ['hooks', 'skills', 'subagents', 'memory']) checkTextDir(s, path.join(root, dir));
+      if (s === 'global') {
+        for (const id of PROFILE_IDS) checkText(s, path.join(root, PROFILE_FILES[id]));
+      }
     }
     checkText(s, s === 'global' ? path.join(root, 'AGENTS.md') : paths.canonical.workspaceAgentsMd);
 
@@ -349,7 +354,13 @@ export function runAudit({
       };
       const serverKey = id === 'opencode' ? 'mcp' : id === 'copilot' ? 'servers' : 'mcpServers';
       json(files.mcp, (doc, file) => checkServers(s, id, doc[serverKey], file));
-      json(files.config, (doc, file) => checkServers(s, id, doc[serverKey], file));
+      if (id === 'hermes' && files.config) {
+        inspect(files.config, (text) => checkServers(s, id, readYamlSection(text, files.config!, ['mcp_servers']), files.config!));
+      } else if (id === 'openclaw') {
+        json(files.config, (doc, file) => checkServers(s, id, isObject(doc.mcp) ? doc.mcp.servers : undefined, file));
+      } else {
+        json(files.config, (doc, file) => checkServers(s, id, doc[serverKey], file));
+      }
       if (files.pluginDir) json(path.join(files.pluginDir, 'mcp_config.json'), (doc, file) => checkServers(s, id, doc[serverKey], file));
       json(files.hooks, checkHooks);
       if (id === 'claude-code') {

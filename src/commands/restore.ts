@@ -55,9 +55,9 @@ export function readBackupManifest(backupDir: string): BackupManifest | null {
   return { version: 1, createdAt: text(raw.createdAt), command: text(raw.command), entries };
 }
 
-/** Reject path separators or `..` so a tampered manifest cannot read outside the backup directory. */
+/** Reject path separators, `.` / `..`, or unsafe names so a tampered manifest cannot escape the backup directory. */
 function isSafeBackupName(name: unknown): name is string {
-  return typeof name === 'string' && path.basename(name) === name && name !== '..';
+  return isSafeFileName(name);
 }
 
 /**
@@ -169,8 +169,17 @@ export function runRestore({
         conflicts.push(`${entry.path} is no longer a file`);
       }
     } else if (entry.before === 'dir' && saved) {
+      const backupsDir = path.join(root, '.backups');
+      assertResolvesInside(saved, backupsDir);
+      if (fs.lstatSync(saved).isSymbolicLink()) {
+        throw new Error(`Refusing to restore ${saved}: backup directory cannot be a symbolic link.`);
+      }
       plan.replace(entry.path, { kind: 'dir', from: saved, preserveLinks: true }, `RESTORE ${entry.path}`);
     } else if (entry.before === 'link' && typeof entry.linkTarget === 'string') {
+      if (scope === 'workspace') {
+        const linkDest = path.resolve(path.dirname(entry.path), entry.linkTarget);
+        assertResolvesInside(linkDest, workspace);
+      }
       plan.replace(entry.path, { kind: 'link', target: entry.linkTarget }, `RESTORE ${entry.path}`);
     } else if (entry.before === 'none' && nodeKind(entry.path) !== 'none') {
       plan.replace(entry.path, { kind: 'none' }, `REMOVE ${entry.path}`);

@@ -3,5 +3,30 @@
     "allow": [
       "ClaudeInChromeDomain(tweakcn.com)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .agents/hooks/guard-dangerous-git.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .agents/hooks/session-memory-inject.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
