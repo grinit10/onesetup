@@ -23,9 +23,14 @@
     "dist:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
+    "@opentelemetry/api-logs": "^0.223.0",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-logs": "^3.1.2",
     "jsonc-parser": "^3.3.1",
     "lucide-react": "^1.89.0",
     "onesetup": "file:..",
+    "posthog-js": "^1.458.9",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "smol-toml": "^1.9.1",

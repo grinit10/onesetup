@@ -15,6 +15,7 @@
  *   blocks that specific tab instead of taking down the whole app.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import posthog from 'posthog-js';
 import { Sidebar } from './components/Sidebar';
 import { Toast, type ToastState } from './components/Toast';
 import { Topbar } from './components/Topbar';
@@ -233,6 +234,7 @@ export function App() {
       localStorage.setItem(WORKSPACE_STORAGE_KEY, picked);
       setWorkspace(picked);
       setScope('workspace');
+      posthog.capture('workspace_picked');
     } catch (err) {
       notify('error', errorText(err));
     }
@@ -251,6 +253,7 @@ export function App() {
   const syncNow = () =>
     act(async () => {
       const res = await window.onesetupApi.syncNow({ scope, workspace: current?.workspace ?? workspace, scopeAll: scope });
+      posthog.capture('agents_synced', { scope, changes_count: res.changes.length, conflicts_count: res.conflicts.length });
       if (res.conflicts.length > 0) {
         return { kind: 'error', message: `${plural(res.changes.length, 'change')} made. ${plural(res.conflicts.length, 'conflict')} left alone; see Home.` };
       }
@@ -286,6 +289,7 @@ export function App() {
             onInitScope={(importExisting) =>
               act(async () => {
                 const res = await api.initScope({ ...opts, importExisting });
+                posthog.capture('setup_initialized', { scope: data.scope, import_existing: Boolean(importExisting), files_created: res.created.length });
                 return `Your setup is ready. ${plural(res.created.length, 'file')} created.`;
               })
             }
@@ -304,18 +308,21 @@ export function App() {
             onUpsert={(id, def) =>
               act(async () => {
                 await api.upsertMcpServer({ ...opts, id, def });
+                posthog.capture('mcp_server_saved', { scope: data.scope });
                 return `Saved "${id}". Choose “Update agents” to start using it.`;
               })
             }
             onToggle={(id, enabled) =>
               act(async () => {
                 await api.toggleMcpServer({ ...opts, id, enabled });
+                posthog.capture('mcp_server_toggled', { scope: data.scope, enabled });
                 return `Turned ${enabled ? 'on' : 'off'} "${id}". Choose “Update agents” to apply it.`;
               })
             }
             onDelete={(id) =>
               act(async () => {
                 await api.deleteMcpServer({ ...opts, id });
+                posthog.capture('mcp_server_deleted', { scope: data.scope });
                 return `Removed "${id}". Choose “Update agents” to apply it, or “Undo & backups” to get it back.`;
               })
             }
@@ -335,6 +342,7 @@ export function App() {
             onSaveAndSync={(content) =>
               act(async () => {
                 await api.saveRules({ ...opts, content });
+                posthog.capture('rules_saved', { scope: data.scope });
                 return thenSync('Saved. Your agents have the new instructions.');
               })
             }
@@ -358,6 +366,7 @@ export function App() {
             onCreateSkill={(args) =>
               act(async () => {
                 await api.createSkill({ ...opts, ...args });
+                posthog.capture('skill_created', { scope: data.scope });
                 return thenSync(`Created "${args.name}". Your agents can use it now.`);
               })
             }
@@ -375,18 +384,21 @@ export function App() {
             onToggleHook={(id, enabled) =>
               act(async () => {
                 await api.toggleHook({ ...opts, id, enabled });
+                posthog.capture('hook_toggled', { scope: data.scope, enabled });
                 return thenSync(`Turned ${enabled ? 'on' : 'off'} the hook.`);
               })
             }
             onSaveSubagent={(args) =>
               act(async () => {
                 await api.saveSubagent({ ...opts, ...args });
+                posthog.capture('subagent_saved', { scope: data.scope });
                 return thenSync(`Saved "${args.name}". Your agents can use it now.`);
               })
             }
             onDeleteSubagent={(name) =>
               act(async () => {
                 await api.deleteSubagent({ ...opts, name });
+                posthog.capture('subagent_deleted', { scope: data.scope });
                 return thenSync(`Deleted "${name}". You can get it back in “Undo & backups”.`);
               })
             }
@@ -405,6 +417,7 @@ export function App() {
             onSaveMemory={(kind, content) =>
               act(async () => {
                 await api.saveMemoryFile({ kind, content, workspace: data.workspace });
+                posthog.capture('memory_note_saved', { note_kind: kind });
                 return 'Saved the note.';
               })
             }
@@ -417,12 +430,14 @@ export function App() {
             onCaptureHandoff={(from) =>
               act(async () => {
                 const res = await api.captureHandoff({ workspace: data.workspace, from });
+                posthog.capture('handoff_note_written', { source_agent: from, replaced_earlier_note: Boolean(res.archivedTo) });
                 return 'Wrote the note. Read it before you share it.' + (res.archivedTo ? ' The earlier one is under “Older handoff notes”.' : '');
               })
             }
             onArchiveHandoff={() =>
               act(async () => {
                 const res = await api.archiveHandoff({ workspace: data.workspace, slug: 'session' });
+                if (res.archivedTo) posthog.capture('handoff_note_archived');
                 return res.archivedTo ? 'Moved the note to “Older handoff notes”.' : 'There is no note to put away.';
               })
             }
@@ -444,6 +459,7 @@ export function App() {
             onRestoreSnapshot={(id) =>
               act(async () => {
                 const res = await api.restoreSnapshot({ ...opts, id });
+                posthog.capture('backup_snapshot_restored', { scope: data.scope, files_restored: res.changes.length, conflicts_count: res.conflicts.length });
                 const skipped = res.conflicts.length > 0 ? ` ${plural(res.conflicts.length, 'file')} changed since then, so left alone.` : '';
                 return { kind: skipped ? 'error' : 'success', message: `Undone. ${plural(res.changes.length, 'file')} put back.${skipped}` };
               })
@@ -451,6 +467,7 @@ export function App() {
             onRestoreBackup={(backupFilePath, targetPath) =>
               act(async () => {
                 const res = await api.restoreBackupFile({ ...opts, backupFilePath, targetPath });
+                posthog.capture('backup_file_restored', { scope: data.scope });
                 return `Put back ${res.restoredTo}`;
               })
             }
