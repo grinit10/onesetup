@@ -6,6 +6,7 @@
  * recovery button if an existing user hook blocks installation (`--force`).
  */
 import { useEffect, useState } from 'react';
+import posthog from 'posthog-js';
 import type { AutoCaptureState } from '../types/ipc';
 import { Switch } from './ui';
 
@@ -47,6 +48,7 @@ export function AutoCapturePanel({ workspace, notify, onChanged }: AutoCapturePa
     try {
       const next = await window.onesetupApi.setAutoCapture({ workspace, enable, force });
       setState(next);
+      posthog.capture('auto_capture_toggled', { enabled: enable, forced: force });
       notify('success', enable ? 'Turned on. If you use Codex, run /hooks there once to approve it.' : 'Turned off.');
       await onChanged();
     } catch (err) {
