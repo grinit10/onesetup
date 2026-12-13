@@ -9,7 +9,7 @@ import { createScopePlan, runSync } from '../../src/commands/sync.js';
 import { findExecutable } from '../../src/core/exec.js';
 import { sha256 } from '../../src/core/fs-utils.js';
 import { SHIPPED_SESSION_SCRIPTS } from '../../src/templates/index.js';
-import { createSandbox, type Sandbox } from '../helpers.js';
+import { createSandbox, type Sandbox, writeExecutable } from '../helpers.js';
 
 function captureLogs(t: test.TestContext) {
   const out: string[] = [];
@@ -416,7 +416,8 @@ test('hasDesktopApp, openDesktopApp, listSwitchTargets, and runSwitch cover all 
   // Real CLI launchers: withPrompt (copilot, devin, gemini, hermes, claude) + withoutPrompt (cursor, agy, opencode, claw/openclaw)
   const binDir = path.join(s.home, 'agent-bins');
   for (const name of ['claude', 'codex', 'cursor', 'agy', 'copilot', 'opencode', 'devin', 'gemini', 'hermes', 'openclaw']) {
-    s.write(`agent-bins/${name}.cmd`, '@echo off\r\nexit /b 0\r\n');
+    if (process.platform === 'win32') s.write(`agent-bins/${name}.cmd`, '@echo off\r\nexit /b 0\r\n');
+    else writeExecutable(s, `agent-bins/${name}`, '#!/bin/sh\nexit 0\n');
   }
   const binEnv = { PATH: binDir };
 
