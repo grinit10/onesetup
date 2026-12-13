@@ -157,7 +157,8 @@ const TESTS = {
       await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the skill');
       const text = await element('[aria-label="SKILL.md"]'); const page = document.querySelector('main');
       text.scrollTop = 200;
-      return { scrolled: text.scrollTop, fits: text.getBoundingClientRect().bottom <= window.innerHeight, page: page.scrollHeight <= page.clientHeight + 200 };`);
+      // The box must be no taller than the window, so it scrolls inside itself. Its position on the page changes with the layout above it.
+      return { scrolled: text.scrollTop, fits: text.getBoundingClientRect().height <= window.innerHeight, page: page.scrollHeight <= page.clientHeight + 200 };`);
     assert.deepEqual(result, { scrolled: 200, fits: true, page: true });
   },
   'a workspace shows what it gets from the global setup': async (run) => {

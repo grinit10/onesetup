@@ -90,6 +90,16 @@ export function getVersion(startDir?: string): string {
   }
 }
 
+/** Reads the optional collector baked into a distributed package. */
+export function getPackagedAdoptionEndpoint(): string | undefined {
+  try {
+    const { adoptionEndpoint } = JSON.parse(fs.readFileSync(findPackageJson(), 'utf8')) as { adoptionEndpoint?: unknown };
+    if (typeof adoptionEndpoint === 'string') return adoptionEndpoint;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Prints the `onesetup --help` usage text, commands, and flag list to standard output.
  */
@@ -118,6 +128,7 @@ One setup for every agent:
   doctor     Validate canonical configs, client JSON/TOML files, and skill links
   detect     Detect installed AI coding clients and show resolved config paths
   audit      Look for leaked keys, risky MCP servers, and unsafe hooks (exits 1 if it finds a serious one)
+  adoption   Manage opt-in CLI usage reporting: on <collector-url> | off | status
 
 Options:
   --scope <global|workspace|all>   Target scope (init defaults to global; sync defaults to all)

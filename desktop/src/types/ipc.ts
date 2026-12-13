@@ -627,6 +627,7 @@ export interface OnesetupApi {
   setWorkspaceWatched(opts: { workspace?: string; watched: boolean }): Promise<WatchStatus>;
   /** Null in a development build, which cannot install the command. */
   getTerminalCommand(): Promise<TerminalCommandStatus | null>;
+  showAdoption(): Promise<void>;
   /** Installs the `onesetup` command onto the user's PATH from the packaged desktop app. */
   installTerminalCommand(): Promise<TerminalCommandStatus>;
   /** Removes the desktop-installed `onesetup` command from the user's PATH. */

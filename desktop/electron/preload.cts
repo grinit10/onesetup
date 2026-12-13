@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld('onesetupApi', {
   getTerminalCommand: () => invoke('onesetup:getTerminalCommand'),
   installTerminalCommand: () => invoke('onesetup:installTerminalCommand'),
   removeTerminalCommand: () => invoke('onesetup:removeTerminalCommand'),
+  showAdoption: () => invoke<void>('onesetup:showAdoption'),
 
   // Native OS window helpers
   pickWorkspaceFolder: () => invoke<string | null>('onesetup:pickWorkspaceFolder'),

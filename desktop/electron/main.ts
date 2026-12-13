@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
+import { reportDesktopAdoption, showDesktopAdoption } from './adoption.js';
 import { isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 
@@ -169,8 +170,16 @@ function isAllowedExplorerPath(targetPath: string): boolean {
  */
 function registerIpc(): void {
   handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(sanitizeOpts(opts)));
-  handle('onesetup:syncNow', (_e, opts) => service.syncNow(sanitizeOpts(opts)));
-  handle('onesetup:initScope', (_e, opts) => service.initScope(sanitizeOpts(opts)));
+  handle('onesetup:syncNow', (_e, opts) => {
+    const result = service.syncNow(sanitizeOpts(opts));
+    if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('sync');
+    return result;
+  });
+  handle('onesetup:initScope', (_e, opts) => {
+    const result = service.initScope(sanitizeOpts(opts));
+    reportDesktopAdoption('init');
+    return result;
+  });
   handle('onesetup:getMcpServers', (_e, opts) => service.getMcpServers(sanitizeOpts(opts)));
   handle('onesetup:upsertMcpServer', (_e, opts) => service.upsertMcpServer(sanitizeOpts(opts)));
   handle('onesetup:toggleMcpServer', (_e, opts) => service.toggleMcpServer(sanitizeOpts(opts)));
@@ -190,14 +199,22 @@ function registerIpc(): void {
   handle('onesetup:captureHandoff', (_e, opts) => service.captureHandoff(sanitizeOpts(opts)));
   handle('onesetup:getSwitchTargets', (_e, opts) => service.getSwitchTargets(sanitizeOpts(opts)));
   handle('onesetup:getSessions', (_e, opts) => service.getSessions(sanitizeOpts(opts)));
-  handle('onesetup:switchAgent', (_e, opts) => service.switchAgent(sanitizeOpts(opts)));
+  handle('onesetup:switchAgent', (_e, opts) => {
+    const result = service.switchAgent(sanitizeOpts(opts));
+    if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('switch');
+    return result;
+  });
   handle('onesetup:getAutoCapture', (_e, opts) => service.getAutoCapture(sanitizeOpts(opts)));
   handle('onesetup:setAutoCapture', (_e, opts) => service.setAutoCapture(sanitizeOpts(opts)));
   handle('onesetup:audit', (_e, opts) => service.audit(sanitizeOpts(opts)));
   handle('onesetup:archiveHandoff', (_e, opts) => service.archiveHandoff(sanitizeOpts(opts)));
   handle('onesetup:listBackups', (_e, opts) => service.listBackups(sanitizeOpts(opts)));
   handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(sanitizeOpts(opts)));
-  handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(sanitizeOpts(opts)));
+  handle('onesetup:restoreSnapshot', (_e, opts) => {
+    const result = service.restoreSnapshot(sanitizeOpts(opts));
+    if (result.exitCode === 0) reportDesktopAdoption('restore');
+    return result;
+  });
   handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(sanitizeOpts(opts)));
   handle('onesetup:getMemoryPage', (_e, opts) => service.getMemoryPage(sanitizeOpts(opts)));
   handle('onesetup:saveMemorySettings', (_e, opts) => service.saveMemorySettings(sanitizeOpts(opts)));
@@ -210,6 +227,10 @@ function registerIpc(): void {
   handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
   handle('onesetup:installTerminalCommand', () => addCommandToOwnPath(installTerminalCommand(terminalOpts)));
   handle('onesetup:removeTerminalCommand', () => removeTerminalCommand(terminalOpts));
+  handle('onesetup:showAdoption', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (window) await showDesktopAdoption(window);
+  });
 
   handle('onesetup:pickWorkspaceFolder', async () => {
     const res = await dialog.showOpenDialog({
@@ -261,7 +282,7 @@ function registerIpc(): void {
  * verifying that `window.onesetupApi` is exposed, React mounted content into `#root`, and an
  * IPC call succeeds within 15 seconds, then exits with code 0 (pass) or 1 (fail).
  */
-async function createMainWindow(): Promise<void> {
+async function createMainWindow(onboarding = false): Promise<void> {
   const win = new BrowserWindow({
     width: 1320,
     height: 860,
@@ -334,6 +355,11 @@ async function createMainWindow(): Promise<void> {
   } else {
     await win.loadFile(indexHtml);
   }
+  if (onboarding && !isSmokeTest) {
+    void showDesktopAdoption(win, true)
+      .then(() => reportDesktopAdoption('launch'))
+      .catch(() => { /* Consent UI or persistence errors must not interrupt startup. */ });
+  }
 }
 
 // Packaged apps pass subcommand args starting at argv[1]; unpackaged Electron passes the app path at argv[1].
@@ -361,7 +387,7 @@ app.whenReady().then(async () => {
       console.error('The onesetup command could not be updated:', err);
     }
   }
-  await createMainWindow();
+  await createMainWindow(true);
 
   // macOS keeps apps alive when all windows close; clicking the dock icon recreates the window.
   app.on('activate', () => {

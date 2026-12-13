@@ -5,6 +5,10 @@
 
 Onesetup Desktop provides a cross-platform GUI (Windows, macOS, Linux) built with **Electron**, **React**, **TypeScript**, **Vite**, and **Tailwind CSS** on top of the `onesetup` library.
 
+[Watch the desktop walkthrough](./assets/desktop-walkthrough.mp4) or [read the transcript](./desktop-walkthrough.md) to see how to choose a project, update agents, and review a handoff.
+
+Manage optional desktop usage reporting under **Home → Usage reporting**. [Data collection declaration](./adoption.md#data-collection-declaration)
+
 ---
 
 ## Architecture & Security Model

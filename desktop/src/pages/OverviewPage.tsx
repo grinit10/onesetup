@@ -317,6 +317,14 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
       </section>
 
       <TerminalCommandPanel notify={notify} />
+      <button
+        type="button"
+        className="self-start text-sm text-muted-foreground underline hover:text-foreground"
+        onClick={() => void window.onesetupApi.showAdoption()
+          .catch((err: unknown) => notify('error', err instanceof Error ? err.message : String(err)))}
+      >
+        Usage reporting
+      </button>
 
       <More title="Technical details" hint="Where the files are, and the result of every check. Useful when something does not work.">
         <p className="text-xs text-muted-foreground">

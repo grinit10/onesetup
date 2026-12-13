@@ -27,6 +27,11 @@ import JSON5 from 'json5';
 import { isObject } from './jsonc.js';
 import type { ClientPathsMap, PathResolveOptions } from '../types.js';
 
+/** Personal consent is kept outside repository-controlled configuration. */
+export function getAdoptionConsentPath(home: string, surface: 'cli' | 'desktop' = 'cli'): string {
+  return path.join(home, '.onesetup', surface === 'desktop' ? 'adoption-desktop.json' : 'adoption.json');
+}
+
 /**
  * Checks whether an environment-variable folder (such as `APPDATA` or `CODEX_HOME`) is safe to use for `home`.
  * If the caller asked Onesetup to work against a different home folder (for example, a temporary test home),

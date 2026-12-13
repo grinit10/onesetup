@@ -1,0 +1,16 @@
+{
+  "name": "onesetup-adoption",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-13",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "d1_databases": [
+    {
+      "binding": "ADOPTION_DB",
+      "database_name": "onesetup-adoption",
+      // Replace with the D1 database ID before deploying.
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ]
+}

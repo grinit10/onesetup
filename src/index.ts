@@ -38,6 +38,9 @@ export { renderWindsurfRules } from './adapters/windsurf.js';
 
 // Command-line argument parsing and command dispatch
 export { parseCliArgs, runCli } from './cli.js';
+export { getPackagedAdoptionEndpoint } from './cli.js';
+export { ADOPTION_DECLARATION, adoptionEndpoint, disableAdoption, enableAdoption, readAdoptionConsent, reportAdoption, type AdoptionFeature } from './core/adoption.js';
+export { getAdoptionConsentPath } from './core/paths.js';
 
 // Top-level command runners
 export { runAudit } from './commands/audit.js';
