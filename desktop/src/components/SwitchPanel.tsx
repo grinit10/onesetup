@@ -16,6 +16,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Minus, RotateCcw, X } from 'lucide-react';
+import posthog from 'posthog-js';
 import type { ClientCapabilities, ClientId, SessionInfo, SetupReport, SwitchResult, SwitchTarget } from '../types/ipc';
 import { AGENT_NAMES, plural } from '../words';
 import { DiffView } from './DiffView';
@@ -192,6 +193,15 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
       const reviewed = { note: edited ?? preview.content, diff: preview.diff ?? '' };
       const res = await window.onesetupApi.switchAgent({ ...selection, reviewed });
       localStorage.setItem(TARGET_STORAGE_KEY, to);
+      posthog.capture('agent_switched', {
+        target_agent: to,
+        source_agent: sessions.find((s) => s.id === session)?.client ?? 'latest',
+        synced_setup_first: sync,
+        open_in: where,
+        note_edited: edited !== null,
+        opened: res.opened,
+        succeeded: res.exitCode === 0,
+      });
       const failed = res.setup.filter((s) => s.status === 'failed').map((s) => `The setup for ${s.scope === 'global' ? 'all projects' : 'this project'} ${describe(s)}.`);
       // An app, or an agent that cannot be started with a request, has to be asked by hand: put the request on the clipboard.
       const askByHand = selection.app || !target?.takesPrompt;

@@ -29,6 +29,7 @@ import * as service from './service.js';
 import { reportDesktopAdoption, showDesktopAdoption } from './adoption.js';
 import { isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
+import { flushLogs, initMainLogs, log } from './logger.js';
 
 /** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -200,7 +201,14 @@ function registerIpc(): void {
   handle('onesetup:getSwitchTargets', (_e, opts) => service.getSwitchTargets(sanitizeOpts(opts)));
   handle('onesetup:getSessions', (_e, opts) => service.getSessions(sanitizeOpts(opts)));
   handle('onesetup:switchAgent', (_e, opts) => {
-    const result = service.switchAgent(sanitizeOpts(opts));
+    let result: ReturnType<typeof service.switchAgent>;
+    try {
+      result = service.switchAgent(sanitizeOpts(opts));
+      log.info('agent switch completed in main process');
+    } catch (err) {
+      log.error('agent switch failed in main process', { error_name: err instanceof Error ? err.name : 'unknown' });
+      throw err;
+    }
     if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('switch');
     return result;
   });
@@ -240,6 +248,7 @@ function registerIpc(): void {
     if (res.canceled || res.filePaths.length === 0) return null;
     const picked = res.filePaths[0] ?? null;
     if (picked) pickedWorkspaces.add(path.resolve(picked));
+    log.info('workspace folder picked', { picked: Boolean(picked), picked_workspace_count: pickedWorkspaces.size });
     return picked;
   });
 
@@ -377,6 +386,8 @@ app.whenReady().then(async () => {
     return;
   }
   if (onlyOption) return;
+  initMainLogs();
+  log.info('desktop app started', { packaged: app.isPackaged, platform: process.platform, smoke_test: isSmokeTest });
   registerIpc();
   if (app.isPackaged && !isSmokeTest) {
     try {
@@ -388,6 +399,7 @@ app.whenReady().then(async () => {
     }
   }
   await createMainWindow(true);
+  log.info('main window loaded');
 
   // macOS keeps apps alive when all windows close; clicking the dock icon recreates the window.
   app.on('activate', () => {
@@ -395,6 +407,15 @@ app.whenReady().then(async () => {
       void createMainWindow();
     }
   });
+});
+
+// Send buffered PostHog log lines once before quitting, waiting at most a couple of seconds.
+let logsFlushed = false;
+app.on('before-quit', (event) => {
+  if (logsFlushed) return;
+  logsFlushed = true;
+  event.preventDefault();
+  void flushLogs().finally(() => app.quit());
 });
 
 // Standard desktop behavior: quit when the last window closes on Windows/Linux, stay open on macOS.
