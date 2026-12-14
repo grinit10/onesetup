@@ -1,11 +1,22 @@
 # Builds the desktop app's installers and keeps them as workflow artifacts. Nothing is published here:
 # release.yml uses this workflow and attaches the files to a release.
+#
+# With sign-windows, the Windows installers are signed through SignPath before they are kept, so Windows
+# does not call them an unrecognized app from an unknown publisher. See CODE_SIGNING.md for the setup.
 # Run it from the Actions tab, or with: gh workflow run installers.yml
 name: Installers
 
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sign-windows:
+        description: Sign the Windows installers through SignPath
+        type: boolean
+        default: false
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: false
   pull_request:
     branches: [main]
     paths:
@@ -75,12 +86,72 @@ jobs:
         run: bash desktop/test/installed.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: onesetup-desktop-${{ matrix.name }}
+          # Installers waiting to be signed get a name that release.yml does not collect.
+          name: ${{ matrix.name == 'windows' && inputs.sign-windows && 'unsigned-windows' || format('onesetup-desktop-{0}', matrix.name) }}
           path: |
             desktop/release/*.exe
             desktop/release/*.dmg
             desktop/release/*.zip
             desktop/release/*.AppImage
             desktop/release/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  sign-windows:
+    if: inputs.sign-windows
+    needs: build
+    # SignPath only signs for open-source projects what GitHub-hosted runners built.
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read # SignPath downloads the unsigned installers from this run
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Find the unsigned installers
+        id: unsigned
+        run: |
+          if [ -z "$SIGNPATH_API_TOKEN" ] || [ -z "$SIGNPATH_ORGANIZATION_ID" ]; then
+            echo "::error::Signing needs the SIGNPATH_API_TOKEN secret and the SIGNPATH_ORGANIZATION_ID variable. See CODE_SIGNING.md."
+            exit 1
+          fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "unsigned-windows") | .id')
+          test -n "$id"
+          echo "artifact-id=$id" >> "$GITHUB_OUTPUT"
+          # The installers carry the version without the tag's "v"; SignPath checks it.
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      # Waits until someone approves the signing request on signpath.io.
+      - uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'onesetup' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.unsigned.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 4800
+          output-artifact-directory: signed
+      - name: Check the signatures
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem signed -Filter *.exe
+          if ($files.Count -ne 2) { throw "Expected the setup and the portable installer, got $($files.Count) files" }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            "$($file.Name): $($signature.Status), $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') { throw "$($file.Name) is not validly signed" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: onesetup-desktop-windows
+          path: signed/*.exe
           if-no-files-found: error
           retention-days: 30

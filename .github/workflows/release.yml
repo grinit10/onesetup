@@ -38,6 +38,11 @@ jobs:
   installers:
     needs: cli
     uses: ./.github/workflows/installers.yml
+    with:
+      # Signs the Windows installers once SignPath is set up (see CODE_SIGNING.md); until then they are unsigned.
+      sign-windows: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
   draft:
     needs: [cli, installers]
@@ -51,7 +56,8 @@ jobs:
           merge-multiple: true
           path: files
       - run: cd files && sha256sum -- * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && cat SHA256SUMS.txt
-      - run: gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag --title "Onesetup $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag --title "Onesetup $GITHUB_REF_NAME" --generate-notes \
+            --notes "[Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/CODE_SIGNING.md)"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

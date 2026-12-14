@@ -4,6 +4,9 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Releases can sign the Windows installers through SignPath, so Windows stops calling them an app from an unknown publisher. Signing starts once the SignPath project is set up; see the [code signing policy](./CODE_SIGNING.md).
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

@@ -23,7 +23,7 @@ npm run desktop:install
 npm run desktop:dev
 ```
 
-The [desktop guide](./docs/desktop.md) covers troubleshooting the local launch and building unsigned installers.
+The [desktop guide](./docs/desktop.md) covers troubleshooting the local launch and building installers. Windows installers on the releases page follow the [code signing policy](./CODE_SIGNING.md).
 
 1. Open **Home** and click **Change project** to pick your project folder.
 2. Choose **All projects** for your personal setup or **Only <project>** for a setup shared with the team. If the project has no setup yet, click **Add a setup to this project**. For a new personal setup, choose **Use what my agents have** to import your settings or **Start empty**.
