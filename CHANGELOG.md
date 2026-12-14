@@ -4,7 +4,14 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
 ### Added
+- Hermes Agent and OpenClaw are supported, bringing the total to 12 clients. `switch hermes` continues work in Hermes, and `switch openclaw` opens OpenClaw.
+- `switch --app` opens the Claude, Codex, Hermes, or Antigravity desktop app instead of the terminal client, and copies what to ask it.
+- Shared memory and profile: `onesetup memory` shows every agent's memory and whether it is in step with `~/.agents/memory/`. Filled-in profile files (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`) reach clients that only read one instructions file.
+- `onesetup watch` syncs whenever an agent's memory or your setup changes. It can run in the background and start at login (`watch start`, `watch enable`), and follow extra repositories (`watch add`).
+- The desktop app has a Memory page.
 - Antigravity conversations can now be continued in another agent. `switch`, `handoff capture`, and the desktop app's "Work to continue from" read them from `~/.gemini/antigravity/conversations/` (`--from antigravity`, or `agy`).
 - Usage reporting to PostHog for the CLI and the desktop app. Anonymous usage counts are on by default, with a one-time notice; turn them off with `onesetup adoption off`, **Home → Usage reporting**, or `DO_NOT_TRACK=1`, and nothing is sent in CI. Detailed desktop usage (in-app events, error reports, log lines) is opt-in. Distributors set the project in the `posthog` field of `package.json`. See [docs/adoption.md](./docs/adoption.md).
 
