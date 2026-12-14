@@ -11,7 +11,7 @@
   },
   "bugs": "https://github.com/grinit10/onesetup/issues",
   "posthog": {
-    "token": "",
+    "token": "phc_uWwQ5ExCy8hXnf5mYgSzBMtuygPMHuUgEjHxP8TPr7pU",
     "host": "https://us.i.posthog.com"
   },
   "main": "./dist/index.js",
