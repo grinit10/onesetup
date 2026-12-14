@@ -90,13 +90,21 @@ export function getVersion(startDir?: string): string {
   }
 }
 
-/** Reads the optional collector baked into a distributed package. */
-export function getPackagedAdoptionEndpoint(): string | undefined {
+/**
+ * Reads the optional PostHog project baked into a distributed package: the top-level
+ * `"posthog": { "token": "phc_...", "host": "https://us.i.posthog.com" }` field of `package.json`.
+ *
+ * @param startDir - Optional starting folder passed through to {@link findPackageJson} (mostly for tests).
+ */
+export function getPackagedPostHogConfig(startDir?: string): { token?: string; host?: string } {
   try {
-    const { adoptionEndpoint } = JSON.parse(fs.readFileSync(findPackageJson(), 'utf8')) as { adoptionEndpoint?: unknown };
-    if (typeof adoptionEndpoint === 'string') return adoptionEndpoint;
+    const { posthog } = JSON.parse(fs.readFileSync(findPackageJson(startDir), 'utf8')) as { posthog?: { token?: unknown; host?: unknown } };
+    return {
+      ...(typeof posthog?.token === 'string' && posthog.token ? { token: posthog.token } : {}),
+      ...(typeof posthog?.host === 'string' && posthog.host ? { host: posthog.host } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -128,7 +136,7 @@ One setup for every agent:
   doctor     Validate canonical configs, client JSON/TOML files, and skill links
   detect     Detect installed AI coding clients and show resolved config paths
   audit      Look for leaked keys, risky MCP servers, and unsafe hooks (exits 1 if it finds a serious one)
-  adoption   Manage opt-in CLI usage reporting: on <collector-url> | off | status
+  adoption   Anonymous usage counts, on by default: status | off | on
 
 Options:
   --scope <global|workspace|all>   Target scope (init defaults to global; sync defaults to all)

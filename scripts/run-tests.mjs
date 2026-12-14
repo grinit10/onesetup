@@ -26,6 +26,9 @@ const env = {
   LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
   XDG_CONFIG_HOME: path.join(home, '.config'),
   XDG_DATA_HOME: path.join(home, '.local', 'share'),
+  // Usage counts are on by default; tests that run the CLI must never send real ones. The adoption tests turn it back on
+  // against a local stand-in for PostHog.
+  ONESETUP_ADOPTION_DISABLED: '1',
 };
 for (const name of Object.keys(env)) {
   if (/^(?:HERMES_HOME|OPENCLAW_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME|COPILOT_HOME|GEMINI_CLI_HOME)$/i.test(name)) delete env[name];

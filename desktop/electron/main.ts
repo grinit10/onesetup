@@ -26,10 +26,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
-import { reportDesktopAdoption, showDesktopAdoption } from './adoption.js';
+import { reportDesktopAdoption, showDesktopAdoption, startDesktopAnalytics } from './adoption.js';
 import { isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
-import { flushLogs, initMainLogs, log } from './logger.js';
+import { flushLogs, log } from './logger.js';
 
 /** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -235,9 +235,14 @@ function registerIpc(): void {
   handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
   handle('onesetup:installTerminalCommand', () => addCommandToOwnPath(installTerminalCommand(terminalOpts)));
   handle('onesetup:removeTerminalCommand', () => removeTerminalCommand(terminalOpts));
+  // Usage reporting: both return the renderer's PostHog settings, or null unless the user turned on detailed usage.
+  handle('onesetup:startAnalytics', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return window && !isSmokeTest ? startDesktopAnalytics(window) : null;
+  });
   handle('onesetup:showAdoption', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (window) await showDesktopAdoption(window);
+    return window ? showDesktopAdoption(window) : null;
   });
 
   handle('onesetup:pickWorkspaceFolder', async () => {
@@ -291,7 +296,7 @@ function registerIpc(): void {
  * verifying that `window.onesetupApi` is exposed, React mounted content into `#root`, and an
  * IPC call succeeds within 15 seconds, then exits with code 0 (pass) or 1 (fail).
  */
-async function createMainWindow(onboarding = false): Promise<void> {
+async function createMainWindow(): Promise<void> {
   const win = new BrowserWindow({
     width: 1320,
     height: 860,
@@ -364,11 +369,6 @@ async function createMainWindow(onboarding = false): Promise<void> {
   } else {
     await win.loadFile(indexHtml);
   }
-  if (onboarding && !isSmokeTest) {
-    void showDesktopAdoption(win, true)
-      .then(() => reportDesktopAdoption('launch'))
-      .catch(() => { /* Consent UI or persistence errors must not interrupt startup. */ });
-  }
 }
 
 // Packaged apps pass subcommand args starting at argv[1]; unpackaged Electron passes the app path at argv[1].
@@ -386,7 +386,7 @@ app.whenReady().then(async () => {
     return;
   }
   if (onlyOption) return;
-  initMainLogs();
+  // Held until the user's reporting decision is known, and sent only if they turned on detailed usage.
   log.info('desktop app started', { packaged: app.isPackaged, platform: process.platform, smoke_test: isSmokeTest });
   registerIpc();
   if (app.isPackaged && !isSmokeTest) {
@@ -398,7 +398,7 @@ app.whenReady().then(async () => {
       console.error('The onesetup command could not be updated:', err);
     }
   }
-  await createMainWindow(true);
+  await createMainWindow();
   log.info('main window loaded');
 
   // macOS keeps apps alive when all windows close; clicking the dock icon recreates the window.

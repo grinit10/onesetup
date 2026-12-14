@@ -7,7 +7,7 @@
  * copy untouched and informs the user where it lives.
  */
 import { useEffect, useState } from 'react';
-import posthog from 'posthog-js';
+import { track } from '../posthog';
 import type { TerminalCommandStatus } from '../types/ipc';
 import { card, secondaryButton } from './ui';
 
@@ -42,7 +42,7 @@ export function TerminalCommandPanel({ notify }: { notify: (kind: 'success' | 'e
     setBusy(true);
     try {
       setStatus(await work());
-      posthog.capture('terminal_command_toggled', { installed: !installed });
+      track('terminal_command_toggled', { installed: !installed });
       notify('success', done);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));

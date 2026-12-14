@@ -11,5 +11,5 @@
     "outDir": ".test-build",
     "sourceMap": true
   },
-  "include": ["electron/service.ts", "test/**/*.ts"]
+  "include": ["electron/service.ts", "src/scrub.ts", "test/**/*.ts"]
 }

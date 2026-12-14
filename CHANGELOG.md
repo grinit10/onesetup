@@ -6,6 +6,7 @@ All notable changes to Onesetup are documented in this file.
 
 ### Added
 - Antigravity conversations can now be continued in another agent. `switch`, `handoff capture`, and the desktop app's "Work to continue from" read them from `~/.gemini/antigravity/conversations/` (`--from antigravity`, or `agy`).
+- Usage reporting to PostHog for the CLI and the desktop app. Anonymous usage counts are on by default, with a one-time notice; turn them off with `onesetup adoption off`, **Home → Usage reporting**, or `DO_NOT_TRACK=1`, and nothing is sent in CI. Detailed desktop usage (in-app events, error reports, log lines) is opt-in. Distributors set the project in the `posthog` field of `package.json`. See [docs/adoption.md](./docs/adoption.md).
 
 ## [0.2.0] - 2026-12-11
 

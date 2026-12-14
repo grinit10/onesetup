@@ -4,13 +4,12 @@
  * A dedicated OpenTelemetry `LoggerProvider` sends only the lines emitted through `log` below to
  * PostHog Logs (OTLP over HTTP). The app's existing `console.*` output is NOT exported.
  *
- * Config is read optionally from the same env names the renderer uses. Unpackaged runs also load
- * `desktop/.env`. A missing token never breaks the app: it warns (outside production) and no-ops.
- * Delivery is batched in the background; nothing here waits on the network except `flushLogs()` at quit.
+ * Export runs only while the user has turned on detailed desktop usage (opt-in): `adoption.ts` calls
+ * {@link initMainLogs} with the project settings when it is on and {@link stopMainLogs} when it is off.
+ * Until then `log` is a no-op. Delivery is batched in the background; nothing here waits on the
+ * network except {@link flushLogs} at quit.
  */
 import { app } from 'electron';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { SeverityNumber, type Logger } from '@opentelemetry/api-logs';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
@@ -20,50 +19,32 @@ type Attributes = Record<string, string | number | boolean>;
 
 let provider: LoggerProvider | null = null;
 let logger: Logger | null = null;
+/** Lines logged before the user's decision is known, sent only if they opt in. Capped so it cannot grow. */
+let early: Array<[string, SeverityNumber, string, Attributes | undefined]> | null = [];
 
-/** Starts the exporter once. Safe to call when PostHog is not configured. */
-export function initMainLogs(): void {
+/** Starts the exporter once for an opted-in user. Safe to call again. */
+export function initMainLogs(project: { token: string; host: string; id: string }): void {
   if (provider) return;
   try {
-    if (!app.isPackaged) {
-      try {
-        process.loadEnvFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.env'));
-      } catch {
-        // No .env file: fall through to whatever is already in the environment.
-      }
-    }
-    const token = process.env.VITE_PUBLIC_POSTHOG_PROJECT_TOKEN;
-    const host = process.env.VITE_PUBLIC_POSTHOG_HOST;
-    const missing = [
-      !token && 'VITE_PUBLIC_POSTHOG_PROJECT_TOKEN',
-      !host && 'VITE_PUBLIC_POSTHOG_HOST',
-    ].filter(Boolean) as string[];
-    if (missing.length > 0 || !token || !host) {
-      if (!app.isPackaged) {
-        for (const name of missing) {
-          console.warn(
-            `${name} variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once ${name} is configured`
-          );
-        }
-      }
-      return;
-    }
-
     provider = new LoggerProvider({
       resource: resourceFromAttributes({
         'service.name': 'onesetup-desktop-main',
         'service.version': app.getVersion(),
+        // The same random reporting ID the desktop's PostHog events use, so logs and events line up.
+        'posthog.distinct_id': project.id,
       }),
       processors: [
         new BatchLogRecordProcessor({
           exporter: new OTLPLogExporter({
-            url: `${host.replace(/\/+$/, '')}/i/v1/logs`,
-            headers: { Authorization: `Bearer ${token}` },
+            url: `${project.host}/i/v1/logs`,
+            headers: { Authorization: `Bearer ${project.token}` },
           }),
         }),
       ],
     });
     logger = provider.getLogger('onesetup-desktop-main');
+    for (const line of early ?? []) emit(...line);
+    early = null;
   } catch (err) {
     // Log export must never stop the app from starting.
     console.error('PostHog log export could not start:', err);
@@ -73,8 +54,12 @@ export function initMainLogs(): void {
 }
 
 function emit(severityText: string, severityNumber: SeverityNumber, body: string, attributes?: Attributes): void {
+  if (!logger) {
+    if (early && early.length < 20) early.push([severityText, severityNumber, body, attributes]);
+    return;
+  }
   try {
-    logger?.emit({ severityText, severityNumber, body, attributes });
+    logger.emit({ severityText, severityNumber, body, attributes });
   } catch {
     // Never let logging affect app behaviour.
   }
@@ -87,15 +72,21 @@ export const log = {
   error: (body: string, attributes?: Attributes) => emit('error', SeverityNumber.ERROR, body, attributes),
 };
 
-/** Sends any buffered lines, waiting at most `timeoutMs`. Call only at shutdown. */
+/** Sends any buffered lines, waiting at most `timeoutMs`, and stops exporting. */
 export async function flushLogs(timeoutMs = 2000): Promise<void> {
   const p = provider;
-  if (!p) return;
   provider = null;
   logger = null;
+  if (!p) return;
   try {
     await Promise.race([p.shutdown(), new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))]);
   } catch {
     // Delivery is best effort.
   }
+}
+
+/** Stops exporting after an opt-out (or when no project is configured) and forgets any early lines. */
+export async function stopMainLogs(): Promise<void> {
+  early = null;
+  await flushLogs();
 }

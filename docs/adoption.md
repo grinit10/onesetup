@@ -1,89 +1,75 @@
-# Adoption reporting
+# Usage reporting
 
-Onesetup sends adoption events only after you opt in. The desktop app and CLI ask separately and remember either answer. The default is to keep reporting off.
+Onesetup sends anonymous usage counts to [PostHog](https://posthog.com), so the maintainers can see how many people use the CLI and the desktop app, and which features they use. There are two levels:
 
-On desktop, the prompt appears on first launch when a collector is configured. You can change your decision under **Home → Usage reporting**. The desktop app reports opt-ins, app launches, setup creation, sync, agent switches, and snapshot restores. Sync and switch previews are excluded.
+- **Usage counts** are on by default. Each one says which feature was used, in which app, with the Onesetup version and OS family. The CLI and the desktop app tell you once, when they first count, and you can turn counts off at any time.
+- **Detailed desktop usage** is off unless you turn it on. It adds the actions you take inside the desktop app, error reports, and short log lines.
 
-The first eligible interactive CLI run shows the collector URL and asks whether to share usage. For example, after installing the CLI:
+Nothing is sent in CI, when `DO_NOT_TRACK` is set (to anything but `0` or `false`), or when `ONESETUP_ADOPTION_DISABLED=1`.
 
-```powershell
-$env:ONESETUP_ADOPTION_ENDPOINT = 'https://metrics.example.com/events'
-onesetup detect
-```
+## CLI
 
-Distributors can set the top-level `adoptionEndpoint` field in the root `package.json` before packaging the CLI or desktop app. This lets users see the prompt without setting an environment variable. An environment variable overrides the package setting for the prompt. Existing consent stays bound to the collector the user accepted.
-
-The CLI skips the prompt during npm installation, in non-interactive runs, in CI, and for help, version, watch, and preview commands. With no configured collector, users can still opt in manually:
+The first command that is counted creates a random installation ID and prints a short notice on stderr. After that, the CLI sends one count for each selected command that exits successfully, such as `init`, `sync`, `switch`, `check`, `detect`, and `doctor`. Help, version, `watch`, dry runs, diffs, and automatic handoff capture are not counted. Each report gets up to 1.5 seconds and is dropped if it is not delivered.
 
 ```sh
-onesetup adoption on https://metrics.example.com/events
 onesetup adoption status
 onesetup adoption off
+onesetup adoption on
 ```
 
-The first request is sent when you enable reporting. After that, the CLI sends events for selected commands that exit successfully, such as `init`, `sync`, and `switch`. Dry runs, diffs, and automatic handoff capture are excluded. Both apps give each report up to 500 ms and drop it if delivery fails.
+## Desktop app
+
+On the first launch the desktop app shows the notice, with **OK**, **Also share detailed usage**, and **Turn off**. Change your choice any time under **Home → Usage reporting**.
+
+Usage counts cover each launch, creating a setup, sync, agent switches, and snapshot restores. Previews and dry runs are not counted, and nothing is counted before the notice has been shown.
+
+Detailed usage, only if you turn it on, adds:
+
+- events for the actions you take in the app, such as saving a skill, turning a hook on, or writing a handoff note, with counts, the scope, and agent names.
+- errors that happen in the window, with file paths and URLs removed.
+- short log lines from the app's main process, such as "desktop app started".
+
+Without detailed usage, PostHog's script in the window does not start, and log lines are never sent. The app never records the screen, clicks, or page views, and stores nothing from PostHog on disk.
 
 ## Data collection declaration
 
 | Field | What we collect |
 | --- | --- |
-| Reporting ID | A random ID generated when you opt in, separate for desktop and CLI. It lets the collector count repeat use. |
+| Installation ID | A random ID created by the first count, separate for desktop and CLI. It lets PostHog count repeat use. |
 | App | Desktop or CLI. |
-| Feature | An opt-in or an allowlisted action category, such as desktop launch, sync, or switch. |
+| Feature | An allowlisted action, such as a launch, sync, or switch. With detailed desktop usage, also the in-app actions listed above. |
 | Version and OS | Onesetup's version and the operating system family. |
-| Receipt time | The timestamp added by the collector when it receives the event. |
-| Approximate country | An optional two-letter country code estimated from the connection IP by the collector's trusted proxy. VPNs and proxies can affect the estimate. |
+| Receipt time | The time PostHog receives the event. |
+| Approximate country | PostHog estimates it from the connection's IP address. VPNs and proxies change the estimate. |
 
-Reports contain no chat contents, command arguments, account details, repository names or paths, or credentials. The bundled collector's event log omits IP addresses. A reverse proxy may log connection metadata separately.
+Reports contain no chat contents, command arguments, account details, repository names, file paths, or credentials.
 
-Existing opted-in users are asked again before their events can be associated with a country. Events without country consent remain eligible for the original adoption counts.
+PostHog receives your IP address with each request, as any web service does. It keeps it on the event unless the project has **Discard client IP data** turned on. The Onesetup project should keep that setting on (see below).
 
-The consent decision is stored in `~/.onesetup/adoption.json` for the CLI and `~/.onesetup/adoption-desktop.json` for desktop. Turning reporting off replaces the reporting ID and collector URL with a decline marker and stops future reports for that app. Previously received events remain with the collector. Turning reporting on again generates a new ID. Set `ONESETUP_ADOPTION_DISABLED=1` to suppress automatic prompts and requests in either app.
+The choice is stored in `~/.onesetup/adoption.json` for the CLI and `~/.onesetup/adoption-desktop.json` for desktop. Turning reporting off replaces the installation ID with an off marker and stops future reports from that app; the default never turns it back on. PostHog keeps events it already received. Turning reporting on again creates a new ID.
 
-## Run the collector
+A choice made for the earlier self-hosted collector does not carry over, because the recipient changed: those installations get the default and the notice.
 
-### Cloudflare Workers and D1
+## Set up the PostHog project
 
-The [Cloudflare collector](../deploy/adoption/) runs on Workers Free and stores events in D1. It uses Cloudflare's country metadata for users who accepted country reporting. The Worker does not read or store raw IP addresses and exposes no public report endpoint.
+These steps are for whoever publishes Onesetup builds.
 
-From the repository root, create a D1 database in your Cloudflare account:
+1. In PostHog, open the project's settings and turn on **Discard client IP data**, so the declaration above holds.
+2. Put the project token (it starts with `phc_`, and only allows sending events) in the root `package.json`. The CLI and the desktop app both read it:
 
-```sh
-npx wrangler login
-npx wrangler d1 create onesetup-adoption
-```
+   ```json
+   "posthog": { "token": "phc_...", "host": "https://us.i.posthog.com" }
+   ```
 
-Copy the returned database ID into `deploy/adoption/wrangler.jsonc`, then apply the schema and deploy:
+   Use `https://eu.i.posthog.com` for an EU project. The desktop window only allows connections to `*.posthog.com`, so a reverse proxy on another domain also needs a change to the Content-Security-Policy in `desktop/index.html`.
+3. To test without changing `package.json`, set `ONESETUP_POSTHOG_TOKEN` and `ONESETUP_POSTHOG_HOST`, or for `npm run dev` of the desktop app, copy `desktop/.env.example` to `desktop/.env`. With no token configured, nothing is reported and no notice is shown.
 
-```sh
-npx wrangler d1 migrations apply ADOPTION_DB --remote --config deploy/adoption/wrangler.jsonc
-npx wrangler deploy --config deploy/adoption/wrangler.jsonc
-```
+## Reading the reports
 
-Use the deployed `workers.dev` URL plus `/events` as the collector URL. To view reports, run the bundled SQL against D1 with your Cloudflare account:
+Every CLI and desktop usage count is one PostHog event, `onesetup_adoption`, with the properties `feature`, `surface` (`cli` or `desktop`), `version`, and `os`. Its distinct ID is the installation ID. Detailed events from inside the desktop window use the same ID and carry `surface: desktop`.
 
-```sh
-npx wrangler d1 execute ADOPTION_DB --remote --config deploy/adoption/wrangler.jsonc --file deploy/adoption/report.sql
-```
+- Installations: unique users of `onesetup_adoption`, broken down by `surface`. Someone who uses both desktop and CLI counts once in each. People who turned counts off, or run only in CI, are not included.
+- Feature use: `onesetup_adoption` broken down by `feature`.
+- Countries: break down by the GeoIP country property.
 
-### Self-host with Node.js
-
-From a source checkout, run:
-
-```sh
-npm install
-npm run build
-node scripts/adoption-collector.mjs serve ./data/adoption.ndjson 8787
-```
-
-The collector binds to loopback. For local testing use `http://127.0.0.1:8787/events`. To accept reports from other machines, serve the endpoint through an HTTPS reverse proxy with a request rate limit and keep the log on a private persistent volume. This endpoint accepts public submissions so the resulting metrics are estimates. The collector exposes no reports over HTTP.
-
-To collect country, configure the trusted reverse proxy to perform the country lookup and overwrite or strip any incoming `X-Onesetup-Country` header before forwarding. Forward the proxy's own two-letter country code in that header, and start the collector with `ONESETUP_ADOPTION_PROXY_COUNTRY=1`. Keep direct access to the collector restricted and omit client IP addresses from proxy access logs if you want country-only storage throughout the deployment. With the setting off, the collector ignores the country header.
-
-Run this on the host to see unique reporting IDs by app, plus event and installation counts by feature and country:
-
-```sh
-node scripts/adoption-collector.mjs report ./data/adoption.ndjson
-```
-
-Treat unique reporting IDs as **opted-in installations**. Someone who opts in on both desktop and CLI contributes one ID to each. Use GitHub release asset downloads and npm package download counts as separate distribution metrics.
+Use GitHub release downloads and npm download counts as separate measures of distribution.

@@ -16,7 +16,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Minus, RotateCcw, X } from 'lucide-react';
-import posthog from 'posthog-js';
+import { track } from '../posthog';
 import type { ClientCapabilities, ClientId, SessionInfo, SetupReport, SwitchResult, SwitchTarget } from '../types/ipc';
 import { AGENT_NAMES, plural } from '../words';
 import { DiffView } from './DiffView';
@@ -193,7 +193,7 @@ export function SwitchPanel({ workspace, notify, confirmDiscard, onEditedChange,
       const reviewed = { note: edited ?? preview.content, diff: preview.diff ?? '' };
       const res = await window.onesetupApi.switchAgent({ ...selection, reviewed });
       localStorage.setItem(TARGET_STORAGE_KEY, to);
-      posthog.capture('agent_switched', {
+      track('agent_switched', {
         target_agent: to,
         source_agent: sessions.find((s) => s.id === session)?.client ?? 'latest',
         synced_setup_first: sync,

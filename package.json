@@ -10,6 +10,10 @@
     "url": "git+https://github.com/grinit10/onesetup.git"
   },
   "bugs": "https://github.com/grinit10/onesetup/issues",
+  "posthog": {
+    "token": "",
+    "host": "https://us.i.posthog.com"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {

@@ -77,6 +77,9 @@ const api = {
   upsertMcpServer: () => ({}),
   deleteMcpServer: () => ({}),
   saveRules: () => ({ filePath: '', saved: true }),
+  // Usage reporting stays off in tests, so posthog-js never starts.
+  startAnalytics: () => null,
+  showAdoption: () => null,
 };
 
 contextBridge.exposeInMainWorld(

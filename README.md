@@ -110,7 +110,7 @@ Onesetup supports Claude Code, Claude Desktop, Codex, Cursor, Antigravity, GitHu
 
 ## More help
 
-- [Optional usage reporting and data collection declaration](./docs/adoption.md)
+- [Usage reporting: anonymous counts are on by default, how to turn them off, and the data collection declaration](./docs/adoption.md)
 
 - [Troubleshooting](./docs/troubleshooting.md) and [FAQ](./docs/faq.md)
 - [How Onesetup works](./docs/how-it-works.md), [comparison with other tools](./docs/comparison.md), and [benchmarks](./benchmark/README.md)
