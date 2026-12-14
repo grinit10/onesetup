@@ -92,6 +92,10 @@ contextBridge.exposeInMainWorld('onesetupApi', {
   installTerminalCommand: () => invoke('onesetup:installTerminalCommand'),
   removeTerminalCommand: () => invoke('onesetup:removeTerminalCommand'),
 
+  // Opt-in usage reporting. Both return the renderer's PostHog settings, or null while reporting is off.
+  startAnalytics: () => invoke('onesetup:startAnalytics'),
+  showAdoption: () => invoke('onesetup:showAdoption'),
+
   // Native OS window helpers
   pickWorkspaceFolder: () => invoke<string | null>('onesetup:pickWorkspaceFolder'),
   setTheme: (theme: unknown) => invoke<void>('onesetup:setTheme', theme),

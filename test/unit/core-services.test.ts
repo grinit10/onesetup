@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { ALL_ADAPTERS } from '../../src/adapters/index.js';
@@ -15,7 +14,7 @@ import { openReadOnly, withDb } from '../../src/core/sqlite.js';
 import { EMPTY_CLIENT_STATE } from '../../src/core/state.js';
 import { findWorkspaceConfig, isOwnFile } from '../../src/core/workspace-import.js';
 import type { SyncContext } from '../../src/types.js';
-import { createSandbox } from '../helpers.js';
+import { createSandbox, loadDatabaseSync, writeExecutable } from '../helpers.js';
 
 const LINK_TYPE: 'junction' | 'dir' = process.platform === 'win32' ? 'junction' : 'dir';
 
@@ -61,7 +60,9 @@ test('git helpers handle missing git binary, real git repos, gitignore, and brok
   s.write('code/repo/CLAUDE.md', 'AGENTS.md');
   const hash = execFileSync(gitBin, ['hash-object', '-w', '--stdin'], { cwd: s.repo, input: 'AGENTS.md', encoding: 'utf8' }).trim();
   execFileSync(gitBin, ['update-index', '--add', '--cacheinfo', `120000,${hash},CLAUDE.md`], { cwd: s.repo });
-  assert.throws(() => assertLinksAreLinks(s.repo), /Turn on Developer Mode/);
+  withPlatform('win32', () => {
+    assert.throws(() => assertLinksAreLinks(s.repo), /Turn on Developer Mode/);
+  });
   withPlatform('linux', () => {
     assert.throws(() => assertLinksAreLinks(s.repo), /Run "git config core\.symlinks true"/);
   });
@@ -70,17 +71,25 @@ test('git helpers handle missing git binary, real git repos, gitignore, and brok
 test('exec helpers find executables, validate arguments, format display commands, run processes, and build terminal commands', (t) => {
   const s = createSandbox(t);
   const binDir = path.join(s.home, 'bin');
-  fs.mkdirSync(path.join(binDir, 'tool.cmd'), { recursive: true }); // directory named like a binary is skipped
-  s.write('bin/demo.cmd', '@echo off\r\nexit /b 0\r\n');
-  s.write('bin/fail.cmd', '@echo off\r\nexit /b 3\r\n');
+  // Windows finds `demo.cmd`; macOS and Linux find a plain `demo` file. Write each script the way its OS looks it up.
+  const isWin = process.platform === 'win32';
+  const ext = isWin ? '.cmd' : '';
+  const writeScript = (name: string, exitCode: number): void => {
+    fs.mkdirSync(binDir, { recursive: true });
+    if (isWin) fs.writeFileSync(path.join(binDir, `${name}.cmd`), `@echo off\r\nexit /b ${exitCode}\r\n`);
+    else fs.writeFileSync(path.join(binDir, name), `#!/bin/sh\nexit ${exitCode}\n`, { mode: 0o755 });
+  };
+  fs.mkdirSync(path.join(binDir, `tool${ext}`), { recursive: true }); // directory named like a binary is skipped
+  writeScript('demo', 0);
+  writeScript('fail', 3);
 
   assert.equal(findExecutable('tool', { Path: binDir }, s.home), null);
-  assert.equal(findExecutable('demo', { Path: `"${binDir}"${path.delimiter}relative/dir` }, s.home), path.join(binDir, 'demo.cmd'));
+  assert.equal(findExecutable('demo', { Path: `"${binDir}"${path.delimiter}relative/dir` }, s.home), path.join(binDir, `demo${ext}`));
   assert.equal(findExecutable('demo', { Path: undefined }, s.home), null);
   assert.equal(findExecutable('missing-binary', {}, s.home), null);
 
   withPlatform('linux', () => {
-    s.write('.local/bin/mytool', '#!/bin/sh\n');
+    writeExecutable(s, '.local/bin/mytool');
     const found = findExecutable('mytool', {}, s.home);
     assert.equal(found, path.join(s.home, '.local', 'bin', 'mytool'));
   });
@@ -89,13 +98,16 @@ test('exec helpers find executables, validate arguments, format display commands
 
   // assertPlain checks
   assert.throws(() => runHere({ file: process.execPath, args: ['bad;arg'], cwd: s.repo }, process.env), /Cannot pass/);
-  s.write('code/repo/node.cmd', '@echo off\r\n');
-  assert.throws(() => runHere({ file: process.execPath, args: ['-v'], cwd: s.repo }, process.env), /Refusing to start an agent/);
-  fs.unlinkSync(path.join(s.repo, 'node.cmd'));
+  if (isWin) {
+    // Only Windows looks for a planted node.* file in the working folder.
+    s.write('code/repo/node.cmd', '@echo off\r\n');
+    assert.throws(() => runHere({ file: process.execPath, args: ['-v'], cwd: s.repo }, process.env), /Refusing to start an agent/);
+    fs.unlinkSync(path.join(s.repo, 'node.cmd'));
+  }
 
   // Run batch and direct executables, including signal termination (status: null -> 1) and SIGINT handler
-  assert.equal(runHere({ file: path.join(binDir, 'demo.cmd'), args: [], cwd: s.repo }, process.env), 0);
-  assert.equal(runHere({ file: path.join(binDir, 'fail.cmd'), args: [], cwd: s.repo }, process.env), 3);
+  assert.equal(runHere({ file: path.join(binDir, `demo${ext}`), args: [], cwd: s.repo }, process.env), 0);
+  assert.equal(runHere({ file: path.join(binDir, `fail${ext}`), args: [], cwd: s.repo }, process.env), 3);
   assert.equal(runHere({ file: process.execPath, args: ['-v'], cwd: s.repo }, process.env), 0);
   const origOn = process.on.bind(process);
   const onMock = t.mock.method(process, 'on', (event: string, listener: (...a: unknown[]) => void) => {
@@ -131,22 +143,21 @@ test('exec helpers find executables, validate arguments, format display commands
 
   withPlatform('linux', () => {
     const linuxBin = path.join(s.home, 'linux-bin');
-    s.write('linux-bin/xterm', '#!/bin/sh\n');
+    writeExecutable(s, 'linux-bin/xterm');
     const linuxTerm = terminalCommand({ file: '/usr/bin/codex', args: [], cwd: '/tmp' }, { PATH: linuxBin }, 'linux');
     assert.equal(linuxTerm.file, path.join(linuxBin, 'xterm'));
     assert.throws(() => terminalCommand({ file: '/usr/bin/codex', args: [], cwd: '/tmp' }, { PATH: '' }, 'linux'), /No terminal program/);
   });
 
   // openTerminal with non-existent SystemRoot exercises spawn + error listener + unref without launching a real window
-  openTerminal({ file: process.execPath, args: ['-v'], cwd: s.repo }, { SystemRoot: path.join(s.home, 'no-windows') });
+  // Opening a real terminal window only makes sense on Windows, where this path is checked without launching anything.
+  if (isWin) openTerminal({ file: process.execPath, args: ['-v'], cwd: s.repo }, { SystemRoot: path.join(s.home, 'no-windows') });
 });
 
-test('sqlite helpers read a real database and fall back cleanly on missing files or query errors', (t) => {
+test('sqlite helpers read a real database and fall back cleanly on missing files or query errors', { skip: loadDatabaseSync() ? false : 'node:sqlite needs Node.js 22.5 or later' }, (t) => {
   const s = createSandbox(t);
   const dbPath = path.join(s.home, 'state.db');
-  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
-    DatabaseSync: new (p: string) => { exec(sql: string): void; close(): void };
-  };
+  const DatabaseSync = loadDatabaseSync()!;
   const db = new DatabaseSync(dbPath);
   db.exec("CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('alpha');");
   db.close();

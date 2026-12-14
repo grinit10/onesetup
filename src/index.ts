@@ -38,6 +38,13 @@ export { renderWindsurfRules } from './adapters/windsurf.js';
 
 // Command-line argument parsing and command dispatch
 export { parseCliArgs, runCli } from './cli.js';
+export { getPackagedPostHogConfig } from './cli.js';
+export {
+  ADOPTION_DECLARATION, ADOPTION_EVENT, ADOPTION_NOTICE, DEFAULT_POSTHOG_HOST, adoptionDisabledByEnv, adoptionRequest, disableAdoption,
+  enableAdoption, ensureDefaultAdoption, posthogHost, readAdoptionConsent, readAdoptionState, reportAdoption, resolvePostHogConfig,
+  type AdoptionConsent, type AdoptionFeature, type AdoptionState, type PostHogConfig,
+} from './core/adoption.js';
+export { getAdoptionConsentPath } from './core/paths.js';
 
 // Top-level command runners
 export { runAudit } from './commands/audit.js';

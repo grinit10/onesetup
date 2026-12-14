@@ -221,7 +221,9 @@ function main() {
 
   if (sections.length === 0) {
     if (isAntigravity || isCursor) process.stdout.write('{}');
-    process.exit(0);
+    // Do not call process.exit() here: it can cut off output that is still being written to a pipe.
+    process.exitCode = 0;
+    return;
   }
 
   const briefing =
@@ -245,7 +247,8 @@ function main() {
   } else {
     process.stdout.write(`${briefing}\n`);
   }
-  process.exit(0);
+  // Let the output finish flushing before the process ends; process.exit() can cut off a large pipe write.
+  process.exitCode = 0;
 }
 
 main();

@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { runHandoff } from '../../src/commands/handoff.js';
 import { runSessions } from '../../src/commands/sessions.js';
 import { runSwitch } from '../../src/commands/switch.js';
-import { createSandbox, writeClaudeSession, type Sandbox } from '../helpers.js';
+import { createSandbox, loadDatabaseSync, writeClaudeSession, type Sandbox } from '../helpers.js';
 
 type Json = Record<string, unknown>;
 const jsonl = (rows: unknown[]): string => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
@@ -165,9 +164,8 @@ function pb(...entries: Array<[field: number, value: number | string | Buffer]>)
 
 /** Writes an Antigravity conversation database with the tables and fields Onesetup reads. */
 function antigravityConversation(s: Sandbox, id: string, folder: string | null, steps: Array<[type: number, payload: Buffer]>): void {
-  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
-    DatabaseSync: new (p: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void };
-  };
+  const DatabaseSync = loadDatabaseSync();
+  if (!DatabaseSync) throw new Error('node:sqlite is not available in this Node.js');
   const dir = path.join(s.home, '.gemini', 'antigravity', 'conversations');
   fs.mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(path.join(dir, `${id}.db`));
@@ -177,7 +175,7 @@ function antigravityConversation(s: Sandbox, id: string, folder: string | null, 
   db.close();
 }
 
-test('an Antigravity conversation becomes a note, and one stopped by an error is unfinished', (t) => {
+test('an Antigravity conversation becomes a note, and one stopped by an error is unfinished', { skip: loadDatabaseSync() ? false : 'node:sqlite needs Node.js 22.5 or later' }, (t) => {
   const s = createSandbox(t);
   const time = (seconds: number): [number, Buffer] => [5, pb([1, pb([1, seconds])])];
   const user = (text: string, seconds: number): [number, Buffer] => [14, pb([1, 14], time(seconds), [19, pb([2, text])])];

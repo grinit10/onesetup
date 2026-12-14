@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, GitBranch, Minus } from 'lucide-react';
 import { DiffView } from '../components/DiffView';
 import { TerminalCommandPanel } from '../components/TerminalCommandPanel';
+import { applyAnalytics } from '../posthog';
 import { card, More, PageHeader, primaryButton, secondaryButton } from '../components/ui';
 import type { ActiveScope, DashboardData, NavTab, SetupCounts, SyncResult } from '../types/ipc';
 import { AGENT_NAMES, AGENT_READS, ALL_PARTS, folderName, PART_NAMES, plural, type SetupPart } from '../words';
@@ -317,6 +318,15 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
       </section>
 
       <TerminalCommandPanel notify={notify} />
+      <button
+        type="button"
+        className="self-start text-sm text-muted-foreground underline hover:text-foreground"
+        onClick={() => void window.onesetupApi.showAdoption()
+          .then(applyAnalytics)
+          .catch((err: unknown) => notify('error', err instanceof Error ? err.message : String(err)))}
+      >
+        Usage reporting
+      </button>
 
       <More title="Technical details" hint="Where the files are, and the result of every check. Useful when something does not work.">
         <p className="text-xs text-muted-foreground">

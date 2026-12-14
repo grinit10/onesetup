@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "ClaudeInChromeDomain(tweakcn.com)"
+      "ClaudeInChromeDomain(tweakcn.com)",
+      "mcp__claude-in-chrome__tabs_context_mcp",
+      "ClaudeInChromeDomain(github.com)"
     ]
   },
   "hooks": {

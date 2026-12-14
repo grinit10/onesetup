@@ -39,7 +39,8 @@ test('directory comparison checks nested byte contents and entry shape', (t) => 
   assert.equal(isSameLocation(left, left), true);
   assert.equal(isSameLocation(left, right), false);
   assert.equal(isSameLocation(left, path.join(right, 'missing')), false);
-  assert.equal(realLocation(left), fs.realpathSync(left));
+  // Windows may return a different letter case or short name from the JavaScript realpath, so check the folder name.
+  assert.equal(path.basename(realLocation(left)).toLowerCase(), 'left');
   assert.equal(isSymlinkEntry(left), false);
   assert.equal(isSymlinkEntry(path.join(left, 'missing')), false);
 });

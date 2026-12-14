@@ -128,7 +128,8 @@ const quotePosix = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
  * @returns Human-friendly command string.
  */
 export function displayCommand({ file, args }: AgentCommand): string {
-  const name = path.basename(file).replace(/\.(?:com|exe|bat|cmd)$/i, '');
+  // Split on both separators so a Windows path such as `C:\tools\codex.cmd` shortens the same way on macOS and Linux.
+  const name = (file.split(/[\\/]/).pop() ?? file).replace(/\.(?:com|exe|bat|cmd)$/i, '');
   return [name, ...args.map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' ');
 }
 

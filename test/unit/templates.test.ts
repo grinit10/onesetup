@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { getTemplatePath } from '../../src/templates/index.js';
-import { createSandbox } from '../helpers.js';
+import { createSandbox, writeExecutable } from '../helpers.js';
 
 const AUTO_CAPTURE = getTemplatePath('auto-capture.mjs');
 const GUARDRAIL = getTemplatePath('guard-dangerous-git.mjs');
@@ -80,7 +80,11 @@ test('auto-capture.mjs handles enabled/disabled manifests, Windows and POSIX pat
   s.write('.agents/hooks.manifest.json', { version: 1, hooks: [{ id: 'ac', script: 'hooks/auto-capture.mjs', enabled: true }] });
   const binDir = path.join(s.home, 'fake-bin');
   const logFile = path.join(s.home, 'invoked.log');
-  s.write('fake-bin/onesetup.cmd', `@echo off\r\necho %*>>"${logFile}"\r\n`);
+  if (process.platform === 'win32') {
+    s.write('fake-bin/onesetup.cmd', `@echo off\r\necho %*>>"${logFile}"\r\n`);
+  } else {
+    writeExecutable(s, 'fake-bin/onesetup', `#!/bin/sh\necho "$@" >> "${logFile}"\n`);
+  }
 
   // No PATH key at all -> findOnesetup returns null (delete PATH inside child so Windows cannot re-inject it)
   const scriptUrlInit = pathToFileURL(AUTO_CAPTURE).href;
@@ -138,7 +142,7 @@ test('auto-capture.mjs handles enabled/disabled manifests, Windows and POSIX pat
   assert.equal(rDetached.stdout, '{}');
 
   // POSIX branch via lightweight platform wrapper (spawning non-executable dummy triggers child error handler cleanly)
-  s.write('.local/bin/onesetup', '#!/bin/sh\n');
+  writeExecutable(s, '.local/bin/onesetup');
   const scriptUrl = pathToFileURL(AUTO_CAPTURE).href;
   const posixOut = runWithWrapper(
     `Object.defineProperty(process, 'platform', { value: 'linux', configurable: true }); await import(${JSON.stringify(scriptUrl)});`,

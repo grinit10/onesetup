@@ -30,7 +30,7 @@ import { EMPTY_CLIENT_STATE } from '../../src/core/state.js';
 import { fencedServerIds, parseToml, updateCodexConfigToml } from '../../src/core/toml.js';
 import { findTemplatesDir } from '../../src/templates/index.js';
 import type { SyncContext } from '../../src/types.js';
-import { createSandbox } from '../helpers.js';
+import { createSandbox, HERMES_DIR } from '../helpers.js';
 
 const LINK_TYPE: 'junction' | 'dir' = process.platform === 'win32' ? 'junction' : 'dir';
 
@@ -226,19 +226,22 @@ test('path resolvers cover Windows Claude-Data discovery, legacy plugins, jsonc,
   s.write('AppData/Local/Claude-Data/claude_new/claude_desktop_config.json', {});
   const oldFile = path.join(s.home, 'AppData', 'Local', 'Claude-Data', 'claude_old', 'claude_desktop_config.json');
   const newFile = path.join(s.home, 'AppData', 'Local', 'Claude-Data', 'claude_new', 'claude_desktop_config.json');
-  fs.utimesSync(oldFile, new Date(1000), new Date(1000));
-  fs.utimesSync(newFile, new Date(9000), new Date(9000));
-  assert.equal(resolveClaudeDesktopConfig({ home: s.home, platform: 'win32', env: {} }), newFile);
+  if (process.platform === 'win32') {
+    // Discovery reads the real Windows folder layout, so this check only runs where that layout exists.
+    fs.utimesSync(oldFile, new Date(1000), new Date(1000));
+    fs.utimesSync(newFile, new Date(9000), new Date(9000));
+    assert.equal(resolveClaudeDesktopConfig({ home: s.home, platform: 'win32', env: {} }), newFile);
+  }
   assert.equal(resolveClaudeDesktopConfig({ home: '/home/u', platform: 'linux', env: { XDG_CONFIG_HOME: '/custom/cfg' } }), '/custom/cfg/Claude/claude_desktop_config.json');
   assert.equal(resolveClaudeDesktopConfig({ home: '/home/u', platform: 'linux', env: {} }), '/home/u/.config/Claude/claude_desktop_config.json');
 
   s.write('.gemini/config/plugins/braid-agents/plugin.json', {});
   s.write('.config/opencode/opencode.jsonc', '{}');
-  s.write('.hermes/config.yaml', 'model: x\n');
-  const paths = getClientPaths({ ...s.opts, platform: 'win32', env: {} });
+  s.write(`${HERMES_DIR}/config.yaml`, 'model: x\n');
+  const paths = getClientPaths({ ...s.opts, platform: process.platform, env: {} });
   assert.match(paths.antigravity.global.pluginDir, /braid-agents$/);
   assert.match(paths.opencode.global.config, /opencode\.jsonc$/);
-  assert.equal(paths.hermes.global.home, path.join(s.home, '.hermes'));
+  assert.equal(paths.hermes.global.home, path.join(s.home, HERMES_DIR));
 
   assert.equal(resolveHermesHome({ home: '/home/u', platform: 'linux', env: { HERMES_HOME: '~/my-hermes' } }), '/home/u/my-hermes');
   assert.equal(resolveAgentHomes({ home: '/home/u', platform: 'linux', env: { CLAUDE_CONFIG_DIR: '~' } }).claudeHome, '/home/u');

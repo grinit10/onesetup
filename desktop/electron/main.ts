@@ -26,9 +26,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
+import { reportDesktopAdoption, showDesktopAdoption, startDesktopAnalytics } from './adoption.js';
 import { isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
-import { flushLogs, initMainLogs, log } from './logger.js';
+import { flushLogs, log } from './logger.js';
 
 /** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -170,8 +171,16 @@ function isAllowedExplorerPath(targetPath: string): boolean {
  */
 function registerIpc(): void {
   handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(sanitizeOpts(opts)));
-  handle('onesetup:syncNow', (_e, opts) => service.syncNow(sanitizeOpts(opts)));
-  handle('onesetup:initScope', (_e, opts) => service.initScope(sanitizeOpts(opts)));
+  handle('onesetup:syncNow', (_e, opts) => {
+    const result = service.syncNow(sanitizeOpts(opts));
+    if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('sync');
+    return result;
+  });
+  handle('onesetup:initScope', (_e, opts) => {
+    const result = service.initScope(sanitizeOpts(opts));
+    reportDesktopAdoption('init');
+    return result;
+  });
   handle('onesetup:getMcpServers', (_e, opts) => service.getMcpServers(sanitizeOpts(opts)));
   handle('onesetup:upsertMcpServer', (_e, opts) => service.upsertMcpServer(sanitizeOpts(opts)));
   handle('onesetup:toggleMcpServer', (_e, opts) => service.toggleMcpServer(sanitizeOpts(opts)));
@@ -191,15 +200,17 @@ function registerIpc(): void {
   handle('onesetup:captureHandoff', (_e, opts) => service.captureHandoff(sanitizeOpts(opts)));
   handle('onesetup:getSwitchTargets', (_e, opts) => service.getSwitchTargets(sanitizeOpts(opts)));
   handle('onesetup:getSessions', (_e, opts) => service.getSessions(sanitizeOpts(opts)));
-  handle('onesetup:switchAgent', async (_e, opts) => {
+  handle('onesetup:switchAgent', (_e, opts) => {
+    let result: ReturnType<typeof service.switchAgent>;
     try {
-      const res = await service.switchAgent(sanitizeOpts(opts));
+      result = service.switchAgent(sanitizeOpts(opts));
       log.info('agent switch completed in main process');
-      return res;
     } catch (err) {
       log.error('agent switch failed in main process', { error_name: err instanceof Error ? err.name : 'unknown' });
       throw err;
     }
+    if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('switch');
+    return result;
   });
   handle('onesetup:getAutoCapture', (_e, opts) => service.getAutoCapture(sanitizeOpts(opts)));
   handle('onesetup:setAutoCapture', (_e, opts) => service.setAutoCapture(sanitizeOpts(opts)));
@@ -207,7 +218,11 @@ function registerIpc(): void {
   handle('onesetup:archiveHandoff', (_e, opts) => service.archiveHandoff(sanitizeOpts(opts)));
   handle('onesetup:listBackups', (_e, opts) => service.listBackups(sanitizeOpts(opts)));
   handle('onesetup:readBackupFile', (_e, opts) => service.readBackupFile(sanitizeOpts(opts)));
-  handle('onesetup:restoreSnapshot', (_e, opts) => service.restoreSnapshot(sanitizeOpts(opts)));
+  handle('onesetup:restoreSnapshot', (_e, opts) => {
+    const result = service.restoreSnapshot(sanitizeOpts(opts));
+    if (result.exitCode === 0) reportDesktopAdoption('restore');
+    return result;
+  });
   handle('onesetup:restoreBackupFile', (_e, opts) => service.restoreBackupFile(sanitizeOpts(opts)));
   handle('onesetup:getMemoryPage', (_e, opts) => service.getMemoryPage(sanitizeOpts(opts)));
   handle('onesetup:saveMemorySettings', (_e, opts) => service.saveMemorySettings(sanitizeOpts(opts)));
@@ -220,6 +235,15 @@ function registerIpc(): void {
   handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
   handle('onesetup:installTerminalCommand', () => addCommandToOwnPath(installTerminalCommand(terminalOpts)));
   handle('onesetup:removeTerminalCommand', () => removeTerminalCommand(terminalOpts));
+  // Usage reporting: both return the renderer's PostHog settings, or null unless the user turned on detailed usage.
+  handle('onesetup:startAnalytics', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return window && !isSmokeTest ? startDesktopAnalytics(window) : null;
+  });
+  handle('onesetup:showAdoption', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return window ? showDesktopAdoption(window) : null;
+  });
 
   handle('onesetup:pickWorkspaceFolder', async () => {
     const res = await dialog.showOpenDialog({
@@ -362,7 +386,7 @@ app.whenReady().then(async () => {
     return;
   }
   if (onlyOption) return;
-  initMainLogs();
+  // Held until the user's reporting decision is known, and sent only if they turned on detailed usage.
   log.info('desktop app started', { packaged: app.isPackaged, platform: process.platform, smoke_test: isSmokeTest });
   registerIpc();
   if (app.isPackaged && !isSmokeTest) {

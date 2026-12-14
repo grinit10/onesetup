@@ -26,11 +26,17 @@ const env = {
   LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
   XDG_CONFIG_HOME: path.join(home, '.config'),
   XDG_DATA_HOME: path.join(home, '.local', 'share'),
+  // Usage counts are on by default; tests that run the CLI must never send real ones. The adoption tests turn it back on
+  // against a local stand-in for PostHog.
+  ONESETUP_ADOPTION_DISABLED: '1',
 };
 for (const name of Object.keys(env)) {
   if (/^(?:HERMES_HOME|OPENCLAW_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME|COPILOT_HOME|GEMINI_CLI_HOME)$/i.test(name)) delete env[name];
 }
 
-const status = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', env }).status ?? 1;
+const run = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', env });
+const status = run.status ?? 1;
 fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+// Say how the test process ended, so a run that is killed (and so prints no summary) is not mistaken for a passing one.
+if (status !== 0) console.error(`Test process ended with status ${run.status ?? 'none'}${run.signal ? ` and signal ${run.signal}` : ''}.`);
 process.exit(status);

@@ -516,6 +516,9 @@ export interface TerminalCommandStatus {
   folder: string;
 }
 
+/** Mirrors DesktopAnalytics in electron/adoption.ts: PostHog settings while detailed usage is on (opt-in), null otherwise. */
+export type DesktopAnalytics = { id: string; token: string; host: string; version: string } | null;
+
 /**
  * Bridge API exposed on `window.onesetupApi` by the Electron preload script.
  * All methods invoke IPC handlers in the main process and return Promises.
@@ -627,6 +630,13 @@ export interface OnesetupApi {
   setWorkspaceWatched(opts: { workspace?: string; watched: boolean }): Promise<WatchStatus>;
   /** Null in a development build, which cannot install the command. */
   getTerminalCommand(): Promise<TerminalCommandStatus | null>;
+  /**
+   * Called once the UI has loaded. On the first launch it shows the usage-counts notice, then returns
+   * the PostHog settings for `posthog-js`, or null unless the user turned on detailed usage.
+   */
+  startAnalytics(): Promise<DesktopAnalytics>;
+  /** Shows the usage reporting dialog from Home and returns the settings that apply after the answer. */
+  showAdoption(): Promise<DesktopAnalytics>;
   /** Installs the `onesetup` command onto the user's PATH from the packaged desktop app. */
   installTerminalCommand(): Promise<TerminalCommandStatus>;
   /** Removes the desktop-installed `onesetup` command from the user's PATH. */

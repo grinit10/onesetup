@@ -11,7 +11,7 @@ import { runRestore } from '../../src/commands/restore.js';
 import { runSync } from '../../src/commands/sync.js';
 import { autostartEntry, startBackgroundWatcher, startWatcher, syncEverything } from '../../src/commands/watch.js';
 import { loadCanonicalRoot } from '../../src/core/canonical.js';
-import { runHere, terminalCommand } from '../../src/core/exec.js';
+import { findExecutable, runHere, terminalCommand } from '../../src/core/exec.js';
 import { checkGitIgnore, isGitIgnored } from '../../src/core/git.js';
 import { getClientPaths } from '../../src/core/paths.js';
 import { findKnownSecrets, redactSecrets } from '../../src/core/redact.js';
@@ -136,14 +136,19 @@ test('checkGitIgnore and workspace-import fail closed when git status is unknown
   s.write('code/repo/plain.txt', 'ok\n');
   assert.equal(checkGitIgnore(s.repo, path.join(s.repo, 'plain.txt')), 'not-ignored');
 
-  // Missing git binary on PATH returns 'unknown'
-  const noGitCheck = spawnSync(
-    process.execPath,
-    ['-e', `import('./.test-build/src/core/git.js').then((m) => process.stdout.write(m.checkGitIgnore(${JSON.stringify(s.repo)}, 'plain.txt')))`],
-    { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } }
-  );
-  assert.equal(noGitCheck.status, 0);
-  assert.equal(noGitCheck.stdout, 'unknown');
+  // Missing git binary on PATH returns 'unknown'. Onesetup also looks in fixed folders such as /opt/homebrew/bin,
+  // so this can only be checked on machines where git is not installed in one of them.
+  if (findExecutable('git', {}, s.home) === null) {
+    const noGitCheck = spawnSync(
+      process.execPath,
+      ['-e', `import('./.test-build/src/core/git.js').then((m) => process.stdout.write(m.checkGitIgnore(${JSON.stringify(s.repo)}, 'plain.txt')))`],
+      { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } }
+    );
+    assert.equal(noGitCheck.status, 0);
+    assert.equal(noGitCheck.stdout, 'unknown');
+  } else {
+    t.diagnostic('Skipped the missing-git check: git is installed in a fallback folder that Onesetup always searches.');
+  }
 });
 
 test('doctor and parseYamlObject validate Hermes YAML configs and empty YAML files', (t) => {
