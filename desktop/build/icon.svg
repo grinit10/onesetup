@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2416"/>
+      <stop offset="1" stop-color="#12100a"/>
+    </linearGradient>
+    <linearGradient id="amber" gradientUnits="userSpaceOnUse" x1="300" y1="0" x2="740" y2="0">
+      <stop offset="0" stop-color="#e0a526"/>
+      <stop offset="1" stop-color="#ffd760"/>
+    </linearGradient>
+  </defs>
+  <!-- Onesetup: three agents' strands merge into one setup. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="112" y="112" width="800" height="800" rx="174" fill="none" stroke="#f2c230" stroke-opacity="0.18" stroke-width="6"/>
+  <g fill="none" stroke="url(#amber)" stroke-width="58" stroke-linecap="round">
+    <path d="M300 352 C 450 352, 470 512, 600 512"/>
+    <path d="M300 512 H 600"/>
+    <path d="M300 672 C 450 672, 470 512, 600 512"/>
+    <path d="M600 512 H 690"/>
+  </g>
+  <g fill="#f2c230">
+    <circle cx="282" cy="352" r="46"/>
+    <circle cx="282" cy="512" r="46"/>
+    <circle cx="282" cy="672" r="46"/>
+  </g>
+  <circle cx="738" cy="512" r="86" fill="#ffd760"/>
+  <circle cx="738" cy="512" r="38" fill="#12100a"/>
+</svg>

@@ -4,6 +4,9 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The desktop app has its own icon: three amber strands merging into one, in place of the default Electron icon. Its source is `desktop/build/icon.svg`.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
