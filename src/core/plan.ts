@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { unifiedDiff } from './diff.js';
-import { assertFilePath, assertFolderPath, atomicWriteFile, ensureDir, errorMessage, lstatOrNull, normalizeEol, nowStamp, sha256, uniquePath } from './fs-utils.js';
+import { assertFilePath, assertFolderPath, atomicWriteFile, ensureDir, errorMessage, lstatOrNull, normalizeEol, nowStamp, sha256, statOrNull, uniquePath } from './fs-utils.js';
 import { foldPath, isInside } from './names.js';
 
 /** Contents of a regular file to write: either UTF-8 text or raw bytes. */
@@ -117,7 +117,7 @@ export interface AppliedPlan {
 export function nodeKind(p: string): BackupManifestEntry['before'] {
   const st = lstatOrNull(p);
   if (!st) return 'none';
-  if (st.isSymbolicLink()) return fs.statSync(p, { throwIfNoEntry: false })?.isFile() ? 'file' : 'link';
+  if (st.isSymbolicLink()) return statOrNull(p)?.isFile() ? 'file' : 'link';
   return st.isDirectory() ? 'dir' : 'file';
 }
 
@@ -198,7 +198,7 @@ function fileBytes(file: PlannedFile): Buffer {
 
 /** Reads an existing regular file (following a file symlink) as bytes, or returns `null` if absent or not a file. */
 function readFileBytes(file: string): Buffer | null {
-  return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file) : null;
+  return statOrNull(file)?.isFile() ? fs.readFileSync(file) : null;
 }
 
 /**

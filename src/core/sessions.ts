@@ -35,7 +35,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { isDirectory, isSameLocation, realLocation } from './fs-utils.js';
+import { isDirectory, isSameLocation, realLocation, statOrNull } from './fs-utils.js';
 import { isObject, type JsonObject } from './jsonc.js';
 import { isInside } from './names.js';
 import { resolveAgentHomes, resolveAntigravityConversations, resolveHermesHome } from './paths.js';
@@ -156,7 +156,7 @@ function* records(filePath: string): Generator<JsonObject> {
 /** Sorts file paths from newest to oldest `mtimeMs` (missing files sort to the end). */
 function newestFirst(files: string[]): string[] {
   return files
-    .map((file) => ({ file, time: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+    .map((file) => ({ file, time: statOrNull(file)?.mtimeMs ?? 0 }))
     .sort((a, b) => b.time - a.time)
     .map((f) => f.file);
 }
@@ -824,7 +824,7 @@ function readAntigravitySession(file: string, root: string): SessionSummary | nu
       .find((folder) => folder && belongsTo(folder, root));
     if (!cwd) return null;
     const out = new Collector(cwd);
-    const modified = fs.statSync(file, { throwIfNoEntry: false })?.mtime;
+    const modified = statOrNull(file)?.mtime;
     out.updatedAt = modified ? modified.toISOString() : '';
     const steps = d
       .prepare('select step_type, step_payload from steps where step_type in (?, ?, ?) order by idx')
