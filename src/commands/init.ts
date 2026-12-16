@@ -30,7 +30,7 @@ import { meaningfulText, PROFILE_FILES, PROFILE_IDS, PROFILE_TEMPLATES } from '.
 import { ALL_ADAPTERS, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath, isGeneratedByOnesetup } from '../core/canonical.js';
 import { detectInstalledClients, detectWorkspaceClients } from '../core/detect.js';
-import { deepEqual, errorMessage, isSameLocation, normalizeEol } from '../core/fs-utils.js';
+import { deepEqual, errorMessage, isDirectory, isSameLocation, normalizeEol } from '../core/fs-utils.js';
 import { parseJsonObject, readJsonFile } from '../core/jsonc.js';
 import { mcpCore } from '../core/mcp.js';
 import { getClientPaths } from '../core/paths.js';
@@ -241,7 +241,7 @@ function updateGitignore(plan: Plan, workspace: string, adapters: ClientAdapter[
     if (!ws || !('skills' in ws) || a.id === 'antigravity') return [];
     // A folder that already has real skills in it is part of the repository, so leave it visible to git.
     const hasOwnSkills =
-      fs.existsSync(ws.skills) && fs.readdirSync(ws.skills, { withFileTypes: true }).some((e) => e.isDirectory() && !e.isSymbolicLink());
+      isDirectory(ws.skills) && fs.readdirSync(ws.skills, { withFileTypes: true }).some((e) => e.isDirectory() && !e.isSymbolicLink());
     return hasOwnSkills ? [] : [`${path.relative(workspace, ws.skills).split(path.sep).join('/')}/`];
   });
   const wanted = ['.agents/memory/local/', '.agents/.backups/', '.claude/settings.local.json', ...skillDirs];

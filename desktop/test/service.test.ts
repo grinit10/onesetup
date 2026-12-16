@@ -421,3 +421,48 @@ test('desktop service blocks symlink escapes in readSkill, readBackupFile, and w
     /resolves outside/
   );
 });
+
+// Where symlinks are turned off, Git checks out a linked folder as a text file holding the link's target (issue #19).
+for (const rel of ['.agents', '.agents/skills', '.agents/subagents', '.claude/skills']) {
+  test(`a project opens when ${rel} is a file instead of a folder`, (t) => {
+    const opts = { ...sandbox(t), scope: 'workspace' as const };
+    const write = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(opts.workspace, file)), { recursive: true });
+      fs.writeFileSync(path.join(opts.workspace, file), text);
+    };
+    write('AGENTS.md', '# Rules\n');
+    if (rel !== '.agents') write('.agents/onesetup.config.json', '{"clients":["claude-code"]}');
+    if (rel === '.claude/skills') write('.agents/skills/demo/SKILL.md', '---\nname: demo\ndescription: d\n---\nBody\n');
+    write(rel, '../.github/skills');
+
+    const dashboard = getDashboard(opts);
+    assert.equal(dashboard.workspaceInitialized, rel !== '.agents');
+    if (rel !== '.agents') assert.match(dashboard.check.conflicts.join('\n'), /is a file/);
+    assert.equal(getSkills(opts).length, rel === '.claude/skills' ? 1 : 0);
+    assert.deepEqual(getHooksAndSubagents(opts).subagents, []);
+    audit(opts);
+  });
+}
+
+test('every page still loads when folders and files are swapped', (t) => {
+  const opts = { ...sandbox(t), scope: 'workspace' as const };
+  initScope({ ...opts, clientsArg: 'claude-code' });
+  const swap = (rel: string) => {
+    const target = path.join(opts.workspace, rel);
+    const wasFolder = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory();
+    fs.rmSync(target, { recursive: true, force: true });
+    if (wasFolder) fs.writeFileSync(target, 'x');
+    else fs.mkdirSync(target, { recursive: true });
+  };
+  ['AGENTS.md', '.agents/subagents/code-reviewer.md', '.agents/skills/agent-handoff/SKILL.md', '.agents/memory/DECISIONS.md', '.agents/memory/local/HANDOFF.md'].forEach(swap);
+  fs.rmSync(path.join(opts.workspace, '.agents', '.backups'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(opts.workspace, '.agents', '.backups'), 'x');
+
+  assert.match(getDashboard(opts).check.conflicts.join('\n'), /AGENTS\.md is a folder/);
+  assert.equal(getRules(opts).content, '');
+  assert.deepEqual(getSkills(opts), []);
+  assert.deepEqual(getHooksAndSubagents(opts).subagents, []);
+  assert.equal(getHandoffAndMemory(opts).handoff, '');
+  assert.deepEqual(listBackups(opts), []);
+  assert.throws(() => saveRules({ ...opts, content: '# New\n' }), /AGENTS\.md is a folder/);
+});

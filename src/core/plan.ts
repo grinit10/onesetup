@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { unifiedDiff } from './diff.js';
-import { atomicWriteFile, ensureDir, errorMessage, lstatOrNull, normalizeEol, nowStamp, sha256, uniquePath } from './fs-utils.js';
+import { assertFilePath, assertFolderPath, atomicWriteFile, ensureDir, errorMessage, lstatOrNull, normalizeEol, nowStamp, sha256, statOrNull, uniquePath } from './fs-utils.js';
 import { foldPath, isInside } from './names.js';
 
 /** Contents of a regular file to write: either UTF-8 text or raw bytes. */
@@ -117,7 +117,7 @@ export interface AppliedPlan {
 export function nodeKind(p: string): BackupManifestEntry['before'] {
   const st = lstatOrNull(p);
   if (!st) return 'none';
-  if (st.isSymbolicLink()) return fs.statSync(p, { throwIfNoEntry: false })?.isFile() ? 'file' : 'link';
+  if (st.isSymbolicLink()) return statOrNull(p)?.isFile() ? 'file' : 'link';
   return st.isDirectory() ? 'dir' : 'file';
 }
 
@@ -198,7 +198,7 @@ function fileBytes(file: PlannedFile): Buffer {
 
 /** Reads an existing regular file (following a file symlink) as bytes, or returns `null` if absent or not a file. */
 function readFileBytes(file: string): Buffer | null {
-  return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file) : null;
+  return statOrNull(file)?.isFile() ? fs.readFileSync(file) : null;
 }
 
 /**
@@ -346,6 +346,8 @@ export class Plan {
     const prev = this.read(filePath);
     const normalized = normalizeEol(content);
     if (prev !== null && normalizeEol(prev) === normalized) return false;
+    // A folder here reads as null too. Replacing it would delete whatever the user keeps in it.
+    if (prev === null && !this.ops.has(foldPath(filePath))) assertFilePath(filePath);
     const text = prev?.includes('\r\n') ? normalized.replace(/\n/g, '\r\n') : normalized;
     const message = silent ? null : `${prev === null ? 'CREATE' : 'UPDATE'} ${label} (${filePath})`;
     this.replace(filePath, { kind: 'file', text }, message);
@@ -376,6 +378,7 @@ export class Plan {
    */
   replace(p: string, next: PlannedNode, message: string | null): void {
     this.assertInBoundary(p);
+    if (next.kind !== 'none') this.assertParentIsFolder(p);
     // Text is written through a link. Anything else replaces the link itself.
     const key = next.kind === 'file' ? realKey(p) : foldPath(p);
     const existing = this.ops.get(key);
@@ -412,6 +415,15 @@ export class Plan {
       .join('\n');
   }
 
+  /** Fails during planning if a file sits where a folder above `p` has to be, unless this plan already replaces it. */
+  private assertParentIsFolder(p: string): void {
+    for (let dir = path.dirname(path.resolve(p)); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      if (this.ops.has(foldPath(dir))) return;
+      if (fs.existsSync(dir)) break;
+    }
+    assertFolderPath(path.dirname(p));
+  }
+
   /** Enforces `options.boundary` on `p` if a boundary was configured. */
   private assertInBoundary(p: string): void {
     if (this.options.boundary) assertResolvesInside(p, this.options.boundary);
@@ -431,6 +443,7 @@ export class Plan {
 
     const { backupsDir, command, newFileMode = 0o644, linkType = 'dir' } = this.options;
     this.assertInBoundary(path.join(backupsDir, 'x'));
+    assertFolderPath(backupsDir);
     fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
     // Backups can hold tokens, so keep them out of git even if the repo's .gitignore does not.
     const selfIgnore = path.join(backupsDir, '.gitignore');
@@ -480,6 +493,8 @@ export class Plan {
         undoStack.push(() => {
           try {
             if (before === 'file') {
+              // Writing through a new folder link would miss the path being restored.
+              if (nodeKind(op.path) !== 'file') removeNode(op.path);
               atomicWriteFile(op.path, currentBytes!, newFileMode);
               return;
             }

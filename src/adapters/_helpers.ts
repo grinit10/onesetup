@@ -30,11 +30,10 @@
  * - Hooks: `syncEventHooks` and `buildMatcherHooks` update Onesetup's hook commands inside
  *   `hooks.<event>[]` arrays while keeping any hooks you added yourself.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { isGeneratedByOnesetup } from '../core/canonical.js';
 import { parseFrontmatter } from '../core/frontmatter.js';
-import { deepEqual, isSameLocation, normalizeEol, toPosix } from '../core/fs-utils.js';
+import { deepEqual, isSameLocation, normalizeEol, readTextFile, toPosix } from '../core/fs-utils.js';
 import { editJsonSection, isObject, parseJsonObject, readJsonFile, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, mergeMcpServers } from '../core/mcp.js';
 import { GEMINI_MEMORY_HEADING, listCodec, readMarkdownSection } from '../core/memory.js';
@@ -591,5 +590,5 @@ export function buildMatcherHooks(
  * @returns UTF-8 text contents, or `null` when the file does not exist.
  */
 export function readIfExists(filePath: string): string | null {
-  return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
+  return readTextFile(filePath);
 }

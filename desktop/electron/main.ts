@@ -27,7 +27,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
 import { reportDesktopAdoption, showDesktopAdoption, startDesktopAnalytics } from './adoption.js';
-import { isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
+import { isDirectory, isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
 import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 import { flushLogs, log } from './logger.js';
 
@@ -282,7 +282,7 @@ function registerIpc(): void {
       }
     } else {
       const parent = path.dirname(resolved);
-      if (isAllowedExplorerPath(parent) && fs.statSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
+      if (isAllowedExplorerPath(parent) && isDirectory(parent)) {
         void shell.openPath(parent);
       }
     }

@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
-import { errorMessage, isSameLocation } from '../core/fs-utils.js';
+import { errorMessage, isDirectory, isSameLocation, readTextIfFile } from '../core/fs-utils.js';
 import { claudeProjectDirs, dailyNoteNames, GEMINI_MEMORY_HEADING, parseMarkdown, readMarkdownSection, sectionCodec } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
 import { getClientPaths } from '../core/paths.js';
@@ -36,8 +36,8 @@ import { planScope } from './sync.js';
  * @returns Entry count, or `null` if the file does not exist.
  */
 function count(file: string, kind: 'markdown' | 'sections' | 'gemini'): number | null {
-  if (!fs.existsSync(file)) return null;
-  const text = fs.readFileSync(file, 'utf8');
+  const text = readTextIfFile(file);
+  if (text === null) return null;
   if (kind === 'sections') return sectionCodec.parse(text).length;
   if (kind === 'gemini') return parseMarkdown(readMarkdownSection(text, GEMINI_MEMORY_HEADING) ?? '').filter((e) => e.kind === 'item').length;
   return parseMarkdown(text).filter((e) => e.kind !== 'heading' && e.kind !== 'comment').length;
@@ -106,7 +106,7 @@ export function runMemory({ home = os.homedir(), platform = process.platform, en
     add({ agent, label: 'Gemini Added Memories', path: file, mode: on('gemini') ? 'synced' : 'off', exists: fs.existsSync(file), entries: count(file, 'gemini') });
   }
   const knowledge = path.join(home, '.gemini', 'antigravity', 'knowledge');
-  add({ agent: 'Antigravity', label: 'Knowledge items', path: knowledge, mode: 'agent-only', exists: fs.existsSync(knowledge), entries: fs.existsSync(knowledge) ? fs.readdirSync(knowledge).filter((f) => !f.endsWith('.lock')).length : null, note: 'Antigravity writes these itself, in its own format.' });
+  add({ agent: 'Antigravity', label: 'Knowledge items', path: knowledge, mode: 'agent-only', exists: fs.existsSync(knowledge), entries: isDirectory(knowledge) ? fs.readdirSync(knowledge).filter((f) => !f.endsWith('.lock')).length : null, note: 'Antigravity writes these itself, in its own format.' });
 
   const claudeHome = path.dirname(paths['claude-code'].global.settings);
   const projects = path.join(claudeHome, 'projects');
@@ -127,15 +127,15 @@ export function runMemory({ home = os.homedir(), platform = process.platform, en
     const file = projectMemoryPaths(paths.canonical.workspaceRoot).memory;
     add({ agent: 'Onesetup', label: 'Memory of this repository', path: file, mode: 'canonical', exists: fs.existsSync(file), entries: count(file, 'markdown') });
   }
-  const others = fs.existsSync(projects)
-    ? fs.readdirSync(projects).filter((name) => fs.existsSync(path.join(projects, name, 'memory')) && !repoDirs.some((d) => path.basename(path.dirname(d)) === name))
+  const others = isDirectory(projects)
+    ? fs.readdirSync(projects).filter((name) => isDirectory(path.join(projects, name, 'memory')) && !repoDirs.some((d) => path.basename(path.dirname(d)) === name))
     : [];
   if (others.length > 0) {
     add({ agent: 'Claude Code', label: `Automatic memory of ${others.length} other repositor${others.length === 1 ? 'y' : 'ies'}`, path: projects, mode: 'per-repository', exists: true, entries: others.reduce((n, name) => n + mdFiles(path.join(projects, name, 'memory')), 0), note: 'Each is kept in step when you sync or watch inside that repository.' });
   }
 
   const codexHome = path.dirname(paths.codex.global.configToml);
-  const codexDb = fs.existsSync(codexHome) ? fs.readdirSync(codexHome).find((f) => /^memories(?:_\d+)?\.sqlite$/.test(f)) : undefined;
+  const codexDb = isDirectory(codexHome) ? fs.readdirSync(codexHome).find((f) => /^memories(?:_\d+)?\.sqlite$/.test(f)) : undefined;
   if (codexDb) {
     const file = path.join(codexHome, codexDb);
     const rows = withDb(file, null as number | null, (db) => {

@@ -148,3 +148,28 @@ test('a rollback failure reports both errors and continues undoing other file wr
   assert.equal(fs.readFileSync(deniedFile, 'utf8'), 'new denied');
   assert.equal(fs.readFileSync(changedFile, 'utf8'), 'external edit');
 });
+
+test('undoing a file that became a link to a folder restores the file and leaves the folder alone', (t) => {
+  const s = createSandbox(t);
+  const file = path.join(s.repo, 'linked');
+  const folder = path.join(s.repo, 'folder');
+  s.write('code/repo/linked', 'mine');
+  s.write('code/repo/folder/keep.txt', 'keep');
+  const plan = new Plan({ command: 'test', backupsDir: path.join(s.repo, '.backups'), boundary: s.repo, linkType: process.platform === 'win32' ? 'junction' : 'dir' });
+  plan.replace(file, { kind: 'link', target: folder }, 'Link');
+  plan.apply().undo();
+  assert.equal(nodeKind(file), 'file');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'mine');
+  assert.deepEqual(fs.readdirSync(folder), ['keep.txt']);
+});
+
+test('a plan can still put files where it first removes a file or folder that is in the way', (t) => {
+  const s = createSandbox(t);
+  const parent = path.join(s.repo, 'parent');
+  s.write('code/repo/parent', 'old');
+  const plan = new Plan({ command: 'test', backupsDir: path.join(s.repo, '.backups'), boundary: s.repo });
+  plan.replace(parent, { kind: 'none' }, 'Remove');
+  plan.writeText(path.join(parent, 'child.md'), 'new\n', 'child');
+  plan.apply();
+  assert.equal(s.read('code/repo/parent/child.md'), 'new\n');
+});

@@ -28,6 +28,7 @@ import {
   atomicWriteFile,
   createScopePlan,
   getClientPaths,
+  isDirectory,
   isInitialized,
   isInside,
   listSwitchTargets,
@@ -36,6 +37,7 @@ import {
   readBackupManifest,
   restoreBackupFile as restoreFile,
   readJsonFile,
+  readTextIfFile,
   renderFrontmatter,
   getRulesPreview,
   runAudit,
@@ -284,7 +286,7 @@ function getRulesFilePath(opts: BaseServiceOpts): string {
 
 /** Counts subdirectories in `dirPath` that actually contain a `SKILL.md` file. */
 function countDirEntries(dirPath: string): number {
-  if (!fs.existsSync(dirPath)) return 0;
+  if (!isDirectory(dirPath)) return 0;
   return fs.readdirSync(dirPath, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(dirPath, e.name, 'SKILL.md'))).length;
 }
 
@@ -302,11 +304,11 @@ function countSetup(opts: BaseServiceOpts): SetupCounts {
   );
   const subagentsDir = path.join(canonicalRoot, 'subagents');
   return {
-    rulesChars: fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf8').length : 0,
+    rulesChars: readTextIfFile(rulesPath)?.length ?? 0,
     skills: countDirEntries(path.join(canonicalRoot, 'skills')),
     mcpServers: Object.keys(mcpReg.servers || {}).length,
     hooks: (hooksReg.hooks || []).length,
-    subagents: fs.existsSync(subagentsDir) ? fs.readdirSync(subagentsDir).filter((f) => f.endsWith('.md')).length : 0,
+    subagents: isDirectory(subagentsDir) ? fs.readdirSync(subagentsDir).filter((f) => f.endsWith('.md')).length : 0,
   };
 }
 
@@ -552,7 +554,7 @@ export function getSkills(opts: BaseServiceOpts = {}): SkillEntry[] {
   const paths = getClientPaths({ home, platform, env, workspace });
   const root = getCanonicalRoot({ ...opts, home, platform, env, workspace });
   const skillsDir = path.join(root, 'skills');
-  if (!fs.existsSync(skillsDir)) return [];
+  if (!isDirectory(skillsDir)) return [];
 
   const linkTargets: Array<{ clientId: ClientId; dir: string }> =
     opts.scope === 'workspace'
@@ -576,8 +578,9 @@ export function getSkills(opts: BaseServiceOpts = {}): SkillEntry[] {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const skillPath = path.join(skillsDir, entry.name);
     const skillMdPath = path.join(skillPath, 'SKILL.md');
-    if (!fs.existsSync(skillMdPath)) continue;
-    const parsed = parseFrontmatter(fs.readFileSync(skillMdPath, 'utf8'));
+    const text = readTextIfFile(skillMdPath);
+    if (text === null) continue;
+    const parsed = parseFrontmatter(text);
     const clientLinks = linkTargets.map((lt) => {
       const targetPath = path.join(lt.dir, entry.name);
       let linked = false;
@@ -669,11 +672,13 @@ export function getHooksAndSubagents(opts: BaseServiceOpts = {}): {
   const hooksReg = readJsonFile<HooksManifest>(path.join(root, 'hooks.manifest.json'), { version: 1, hooks: [] });
   const subagentsDir = path.join(root, 'subagents');
   const subagents: SubagentItem[] = [];
-  if (fs.existsSync(subagentsDir)) {
+  if (isDirectory(subagentsDir)) {
     for (const f of fs.readdirSync(subagentsDir)) {
       if (!f.endsWith('.md')) continue;
       const fp = path.join(subagentsDir, f);
-      const parsed = parseFrontmatter(fs.readFileSync(fp, 'utf8'));
+      const text = readTextIfFile(fp);
+      if (text === null) continue;
+      const parsed = parseFrontmatter(text);
       subagents.push({
         name: String(parsed.meta.name || f.replace(/\.md$/, '')),
         description: String(parsed.meta.description || ''),
@@ -766,9 +771,9 @@ export function getHandoffAndMemory(opts: { workspace?: string; home?: string } 
 } {
   const home = opts.home || os.homedir();
   const ws = path.resolve(opts.workspace || process.cwd());
-  const readText = (p: string): string => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
+  const readText = (p: string): string => readTextIfFile(p) ?? '';
   const archiveDir = path.join(home, '.agents', 'memory', 'handoffs');
-  const archives = fs.existsSync(archiveDir)
+  const archives = isDirectory(archiveDir)
     ? fs
         .readdirSync(archiveDir, { withFileTypes: true })
         .filter((e) => e.isFile() && e.name.endsWith('.md'))
@@ -947,7 +952,7 @@ export function archiveHandoff(opts: { workspace?: string; home?: string; slug?:
 export function listBackups(opts: BaseServiceOpts = {}): BackupEntry[] {
   const root = getCanonicalRoot(opts);
   const backupsDir = path.join(root, '.backups');
-  if (!fs.existsSync(backupsDir)) return [];
+  if (!isDirectory(backupsDir)) return [];
 
   const result: BackupEntry[] = [];
   for (const stamp of fs.readdirSync(backupsDir, { withFileTypes: true })) {
@@ -1134,7 +1139,7 @@ export function getMemoryPage(opts: BaseServiceOpts = {}): MemoryPageData {
         id,
         label: id === 'memory' ? 'Shared memory' : PROFILE_LABELS[id],
         path: filePath,
-        content: fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : id === 'memory' ? '' : PROFILE_TEMPLATES[id],
+        content: readTextIfFile(filePath) ?? (id === 'memory' ? '' : PROFILE_TEMPLATES[id]),
       };
     }),
     inventory: runMemory({ ...common, quiet: true }),

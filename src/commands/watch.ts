@@ -32,7 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfigPath, isInitialized } from '../core/canonical.js';
 import { findExecutable } from '../core/exec.js';
-import { atomicWriteFile, ensureDir, errorMessage, isSameLocation } from '../core/fs-utils.js';
+import { atomicWriteFile, ensureDir, errorMessage, isDirectory, isSameLocation, statOrNull } from '../core/fs-utils.js';
 import { editJsonSection, isObject, readJsonFile } from '../core/jsonc.js';
 import { claudeProjectDirs } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
@@ -120,7 +120,7 @@ function readLease(file: string): WatchLease | null {
 /** Return the active lease only if `watch.lock` is fresh (within `LEASE_MS`) and its PID is still alive. */
 function activeLease(file: string): WatchLease | null {
   const lease = readLease(file);
-  const modified = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  const modified = statOrNull(file)?.mtimeMs;
   return lease && modified !== undefined && Date.now() - modified < LEASE_MS && isAlive(lease.pid) ? lease : null;
 }
 
@@ -188,7 +188,7 @@ export function watchedPaths(opts: PathResolveOptions = {}): string[] {
     paths.antigravity.global.rules,
     paths['gemini-cli'].global.rules,
   ];
-  if (fs.existsSync(hermes.profiles)) {
+  if (isDirectory(hermes.profiles)) {
     for (const name of fs.readdirSync(hermes.profiles)) out.push(path.join(hermes.profiles, name, 'memories'));
   }
   const claudeHome = path.dirname(paths['claude-code'].global.settings);
@@ -202,7 +202,7 @@ export function watchedPaths(opts: PathResolveOptions = {}): string[] {
 export function watchSignature(paths: readonly string[]): string {
   const hash = createHash('sha256');
   for (const p of paths) {
-    const st = fs.statSync(p, { throwIfNoEntry: false });
+    const st = statOrNull(p);
     if (!st) {
       hash.update(`${p}\0-\n`);
       continue;
@@ -220,7 +220,7 @@ export function watchSignature(paths: readonly string[]): string {
     for (const name of names) {
       // Onesetup's own bookkeeping changes with every sync.
       if (name === '.state' || name === '.backups' || name.endsWith('.lock') || name.endsWith('.tmp')) continue;
-      const child = fs.statSync(path.join(p, name), { throwIfNoEntry: false });
+      const child = statOrNull(path.join(p, name));
       hash.update(`${p}\0${name}\0${child?.size ?? -1}\0${child?.mtimeMs ?? -1}\n`);
     }
   }
@@ -272,7 +272,7 @@ export function syncEverything(opts: PathResolveOptions = {}): WatchSyncReport {
 function appendLog(files: WatchFiles, line: string): void {
   try {
     ensureDir(files.dir);
-    const size = fs.statSync(files.log, { throwIfNoEntry: false })?.size ?? 0;
+    const size = statOrNull(files.log)?.size ?? 0;
     if (size > MAX_LOG_BYTES) {
       const kept = fs.readFileSync(files.log, 'utf8').slice(-MAX_LOG_BYTES / 2);
       // Start at the next newline so the truncated log does not begin with a partial line.
@@ -324,7 +324,7 @@ export function startWatcher(opts: WatchOptions = {}, onSync: (report: WatchSync
   const listen = (): void => {
     for (const w of watchers.splice(0)) w.close();
     for (const p of paths) {
-      const dir = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ? p : path.dirname(p);
+      const dir = statOrNull(p)?.isDirectory() ? p : path.dirname(p);
       if (!fs.existsSync(dir)) continue;
       try {
         const w = fs.watch(dir, { persistent: true }, () => schedule());
@@ -402,7 +402,7 @@ export function runWatchLoop(opts: WatchOptions = {}): Watcher {
   ensureDir(files.dir);
   const other = activeLease(files.lease);
   if (other) throw new Error(`The watcher is already running (process ${other.pid}). Stop it with "onesetup watch stop".`);
-  const existing = fs.statSync(files.lease, { throwIfNoEntry: false });
+  const existing = statOrNull(files.lease);
   if (existing && (readLease(files.lease) || Date.now() - existing.mtimeMs >= LEASE_MS)) fs.rmSync(files.lease, { force: true });
   const token = randomUUID();
   fs.writeFileSync(files.lease, JSON.stringify({ pid: process.pid, token }), { mode: 0o600, flag: 'wx' });

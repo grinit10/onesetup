@@ -113,7 +113,37 @@ export function sha256(content: string | Uint8Array): string {
  * @param dirPath - Folder path to create if it does not exist yet.
  */
 export function ensureDir(dirPath: string): void {
+  assertFolderPath(dirPath);
   fs.mkdirSync(dirPath, { recursive: true });
+}
+
+/**
+ * Checks that `dirPath` is a folder or can be created as one, so a file in the way is reported by name
+ * instead of as a bare `ENOTDIR` or `EEXIST`.
+ *
+ * @param dirPath - Folder that is about to be read or created.
+ * @throws {Error} If `dirPath` or the nearest existing folder above it is a file.
+ */
+export function assertFolderPath(dirPath: string): void {
+  let probe = path.resolve(dirPath);
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) return;
+    probe = parent;
+  }
+  if (!isDirectory(probe)) {
+    throw new Error(`${probe} is a file, but Onesetup needs a folder there. If it should be a link, restore it as one; otherwise move or delete it.`);
+  }
+}
+
+/**
+ * Checks that `filePath` is not a folder, because writing a file there would mean deleting the folder.
+ *
+ * @param filePath - File that is about to be read or written.
+ * @throws {Error} If `filePath` is a folder or a link to one.
+ */
+export function assertFilePath(filePath: string): void {
+  if (isDirectory(filePath)) throw new Error(`${filePath} is a folder, but Onesetup needs a file there. Move or delete it.`);
 }
 
 /**
@@ -124,7 +154,63 @@ export function ensureDir(dirPath: string): void {
  * @returns `fs.Stats` for the entry itself (including broken symlinks), or `null` if missing.
  */
 export function lstatOrNull(p: string): fs.Stats | null {
-  return fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+  return missingAsNull(() => fs.lstatSync(p, { throwIfNoEntry: false }));
+}
+
+/**
+ * Like {@link lstatOrNull}, but follows symlinks (`statSync`).
+ *
+ * @param p - Path to inspect.
+ * @returns `fs.Stats` for the file or folder `p` leads to, or `null` if missing or a broken link.
+ */
+export function statOrNull(p: string): fs.Stats | null {
+  return missingAsNull(() => fs.statSync(p, { throwIfNoEntry: false }));
+}
+
+/** `throwIfNoEntry` covers `ENOENT` only. On macOS and Linux a path below a file fails with `ENOTDIR` instead. */
+function missingAsNull(read: () => fs.Stats | undefined): fs.Stats | null {
+  try {
+    return read() ?? null;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOTDIR') return null;
+    throw err;
+  }
+}
+
+/**
+ * Checks whether `p` is a folder, or a link to one.
+ *
+ * Use this instead of `fs.existsSync` before listing a folder from a repository: where symlinks are turned
+ * off (common on Windows), Git checks out a linked folder as a text file holding the link's target.
+ *
+ * @param p - Path to check.
+ * @returns `true` for a folder or a link to a folder; `false` for a file, a broken link, or a missing path.
+ */
+export function isDirectory(p: string): boolean {
+  return statOrNull(p)?.isDirectory() ?? false;
+}
+
+/**
+ * Reads a text file for display, treating a missing file or a folder in its place as no text.
+ *
+ * @param filePath - File to read.
+ * @returns UTF-8 text, or `null` when there is no regular file at `filePath`.
+ */
+export function readTextIfFile(filePath: string): string | null {
+  return statOrNull(filePath)?.isFile() ? fs.readFileSync(filePath, 'utf8') : null;
+}
+
+/**
+ * Reads a text file that sync depends on. A folder in its place is an error: treating it as empty could
+ * remove what was already shared from that file.
+ *
+ * @param filePath - File to read.
+ * @returns UTF-8 text, or `null` when nothing is there.
+ * @throws {Error} If `filePath` is a folder.
+ */
+export function readTextFile(filePath: string): string | null {
+  assertFilePath(filePath);
+  return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
 }
 
 /**
@@ -195,8 +281,8 @@ export function dirsEqual(a: string, b: string): boolean {
   return ea.every((name) => {
     const pa = path.join(a, name);
     const pb = path.join(b, name);
-    const sa = fs.statSync(pa, { throwIfNoEntry: false });
-    const sb = fs.statSync(pb, { throwIfNoEntry: false });
+    const sa = statOrNull(pa);
+    const sb = statOrNull(pb);
     if (!sa || !sb || sa.isDirectory() !== sb.isDirectory()) return false;
     if (sa.isDirectory()) return dirsEqual(pa, pb);
     return sa.size === sb.size && fs.readFileSync(pa).equals(fs.readFileSync(pb));
@@ -230,9 +316,10 @@ function sleep(ms: number): void {
  */
 export function atomicWriteFile(filePath: string, content: string | Uint8Array, newFileMode = 0o644): void {
   ensureDir(path.dirname(filePath));
+  assertFilePath(filePath);
   // Follow symlinks first so renaming updates the target file instead of destroying the symlink.
   const real = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
-  const mode = fs.statSync(real, { throwIfNoEntry: false })?.mode ?? newFileMode;
+  const mode = statOrNull(real)?.mode ?? newFileMode;
   const tmp = `${real}.onesetup-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
     // Open with `wx` (fail if exists) so two processes or a pre-planted symlink cannot collide on `tmp`.

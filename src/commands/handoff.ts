@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { addCaptureMark, dropStaleMark, readCaptureMark } from '../core/capture-mark.js';
-import { atomicWriteFile, ensureDir, isSameLocation, normalizeEol, uniquePath } from '../core/fs-utils.js';
+import { atomicWriteFile, ensureDir, isSameLocation, normalizeEol, readTextIfFile, uniquePath } from '../core/fs-utils.js';
 import { git } from '../core/git.js';
 import { isInside } from '../core/names.js';
 import { assertResolvesInside } from '../core/plan.js';
@@ -189,7 +189,7 @@ function renderCapture(session: SessionSummary, repoRoot: string): string {
 
 /** The note in use, or an empty string when there is none or only the template. */
 function readActive(handoffPath: string): string {
-  const content = fs.existsSync(handoffPath) ? fs.readFileSync(handoffPath, 'utf8') : '';
+  const content = readTextIfFile(handoffPath) ?? '';
   return normalizeEol(content).trim() === EMPTY_HANDOFF.trim() ? '' : content.trim() && content;
 }
 
@@ -399,8 +399,8 @@ export function runHandoff({
     throw new Error(`Unknown handoff subcommand "${subcommand}". Expected status, sessions, capture, auto, init, or archive.`);
   }
 
-  const globalContent = fs.existsSync(globalActivePath) ? fs.readFileSync(globalActivePath, 'utf8').trim() : '';
-  const wsContent = fs.existsSync(handoffPath) ? fs.readFileSync(handoffPath, 'utf8').trim() : '';
+  const globalContent = (readTextIfFile(globalActivePath) ?? '').trim();
+  const wsContent = (readTextIfFile(handoffPath) ?? '').trim();
   log('=== Cross-Agent Handoff Status ===');
   log(`Global active-context (${globalActivePath}): ${globalContent ? 'present' : 'missing'}`);
   log(`Workspace HANDOFF.md (${handoffPath}): ${wsContent ? 'present' : 'missing'}`);

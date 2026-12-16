@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ALL_ADAPTERS } from '../adapters/index.js';
 import { isInitialized, loadMcpRegistry } from '../core/canonical.js';
-import { errorMessage, isSameLocation } from '../core/fs-utils.js';
+import { errorMessage, isDirectory, isSameLocation, statOrNull } from '../core/fs-utils.js';
 import { git, isGitIgnored } from '../core/git.js';
 import { isObject, parseJsonObject, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, isRemoteServer } from '../core/mcp.js';
@@ -178,7 +178,7 @@ export function runAudit({
 
   /** Read a file once, and record it as unreadable instead of failing the whole check. */
   const inspect = (file: string, look: (text: string) => void): void => {
-    if (checked.has(foldPath(file)) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return;
+    if (checked.has(foldPath(file)) || !statOrNull(file)?.isFile()) return;
     checked.add(foldPath(file));
     try {
       look(fs.readFileSync(file, 'utf8'));
@@ -318,6 +318,10 @@ export function runAudit({
   /** Recursively scan a skills, hooks, or agents directory while skipping symlinked duplicates and giant folders. */
   const checkTextDir = (s: ActiveScope, dir: string | undefined): void => {
     if (!dir || !fs.existsSync(dir)) return;
+    if (!isDirectory(dir)) {
+      unreadable.push(`${dir}: skipped because it is a file, not a folder`);
+      return;
+    }
     // Skills are usually linked from one place into every client.
     const real = foldPath(fs.realpathSync(dir));
     if (seenDirs.has(real)) return;
@@ -325,7 +329,7 @@ export function runAudit({
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === 'node_modules' || entry.name === '.git') continue;
       const full = path.join(dir, entry.name);
-      const st = fs.statSync(full, { throwIfNoEntry: false });
+      const st = statOrNull(full);
       if (st?.isDirectory()) checkTextDir(s, full);
       if (!st?.isFile() || !TEXT_FILE.test(entry.name)) continue;
       textFiles += 1;

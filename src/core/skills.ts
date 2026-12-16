@@ -20,12 +20,13 @@
  * - If a regular folder with the same name already exists in `targetDir`, Onesetup only replaces it with
  *   a symlink when `ctx.adopt` is true or its files are already identical ({@link dirsEqual}); otherwise it
  *   reports a conflict.
+ * - If `targetDir` itself is a file, it is reported as a conflict and never replaced, even with `ctx.adopt`.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SyncContext } from '../types.js';
-import { dirsEqual, isSameLocation, lstatOrNull } from './fs-utils.js';
+import { dirsEqual, isDirectory, isSameLocation, lstatOrNull } from './fs-utils.js';
 import { isInside } from './names.js';
 
 /**
@@ -56,6 +57,10 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
   // Some setups link the whole folder to .agents/skills. The skills are already shared, and linking
   // inside it would replace each canonical skill with a link to itself.
   if (isSameLocation(targetDir, skillsDir)) return;
+  if (fs.existsSync(targetDir) && !isDirectory(targetDir)) {
+    if (skills.size > 0) ctx.conflicts.push(`${targetDir} is a file, not a folder, so skills cannot be linked there. If it should be a link, restore it as one; otherwise move or delete it`);
+    return;
+  }
 
   for (const [skillName, srcDir] of skills) {
     const linkPath = path.join(targetDir, skillName);
@@ -107,7 +112,7 @@ export function findImportableSkills(
   canonicalSkillsDir: string,
   ignoredDirs: ReadonlySet<string>
 ): Array<{ name: string; sourceDir: string }> {
-  if (!fs.existsSync(clientSkillsDir) || isSameLocation(clientSkillsDir, canonicalSkillsDir)) return [];
+  if (!isDirectory(clientSkillsDir) || isSameLocation(clientSkillsDir, canonicalSkillsDir)) return [];
   const canonicalReal = fs.existsSync(canonicalSkillsDir) ? fs.realpathSync(canonicalSkillsDir) : path.resolve(canonicalSkillsDir);
   return fs
     .readdirSync(clientSkillsDir)

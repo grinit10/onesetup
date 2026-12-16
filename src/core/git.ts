@@ -15,6 +15,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { lstatOrNull } from './fs-utils.js';
 import { findExecutable } from './exec.js';
 
 /** Cached full path to `git` (`undefined` = not checked yet, `null` = not installed). */
@@ -86,7 +87,7 @@ export function isGitIgnored(cwd: string, filePath: string): boolean {
  */
 const OFTEN_LINKED = [
   ...['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.mcp.json', '.windsurfrules', 'opencode.json'],
-  ...['.agents', '.agents/skills', '.claude', '.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills', '.codex', '.codex/config.toml'],
+  ...['.agents', '.agents/skills', '.agents/subagents', '.claude', '.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills', '.codex', '.codex/config.toml'],
   ...['.cursor', '.cursor/mcp.json', '.gemini', '.gemini/settings.json', '.github/copilot-instructions.md', '.vscode/mcp.json'],
 ];
 
@@ -109,7 +110,7 @@ const OFTEN_LINKED = [
 export function assertLinksAreLinks(workspace: string): void {
   const broken = OFTEN_LINKED.filter((rel) => {
     const file = path.join(workspace, rel);
-    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    const st = lstatOrNull(file);
     // Emulated git symlinks are regular files (<300 bytes, single line) whose git index entry has mode `120000`.
     return st?.isFile() && st.size > 0 && st.size < 300 && !fs.readFileSync(file, 'utf8').includes('\n') && git(workspace, 'ls-files', '-s', '--', rel).startsWith('120000 ');
   });
