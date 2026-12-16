@@ -29,7 +29,7 @@ import { DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
 import { CONTEXT_CLIENTS, isContextHookCommand, planContext } from '../core/context.js';
 import { detectInstalledClients } from '../core/detect.js';
-import { isSameLocation, normalizeEol, sha256 } from '../core/fs-utils.js';
+import { errorMessage, isSameLocation, normalizeEol, sha256 } from '../core/fs-utils.js';
 import { planGlobalMemory } from '../core/memory-sync.js';
 import { composeGlobalInstructions, meaningfulText, profilePath } from '../core/profile.js';
 import { readTemplate, SHIPPED_SESSION_SCRIPTS } from '../templates/index.js';
@@ -101,6 +101,7 @@ export function planScope(
 ): ScopePlan {
   const { home, platform, env, workspace, clientsArg, check, adopt, command, contextEnabled } = options;
   const contextOnly = scope === 'global' && (contextEnabled !== undefined || options.contextClients !== undefined);
+  const disableContext = contextOnly && contextEnabled === false;
   const paths = getClientPaths({ home, platform, env, workspace });
   const canonicalRoot = scope === 'global' ? paths.canonical.globalRoot : paths.canonical.workspaceRoot;
   const plan = createScopePlan({ scope, command, canonicalRoot, workspace, platform });
@@ -110,18 +111,22 @@ export function planScope(
   const statePath = getStatePath(canonicalRoot, scope);
   const prevState = loadManagedState(statePath);
 
+  const requestedClients = disableContext
+    ? CONTEXT_CLIENTS.filter((client) => ownedBy(prevState, client).hookCommands.some(isContextHookCommand))
+    : contextOnly ? options.contextClients : undefined;
   const adapters = resolveSelectedAdapters({
-    clientsArg: contextOnly && contextEnabled === false ? CONTEXT_CLIENTS.join(',') : clientsArg,
-    configClients: canonical.config.clients,
+    clientsArg: disableContext ? '' : clientsArg,
+    configClients: requestedClients ? [...requestedClients] : canonical.config.clients,
     detectedClients: detectInstalledClients({ home, platform, env, workspace }),
     scope,
   }).filter((adapter) => !contextOnly || (typeof adapter.syncGlobalHooks === 'function' &&
-    (options.contextClients === undefined || options.contextClients.includes(adapter.id))));
+    (requestedClients === undefined || requestedClients.includes(adapter.id))));
 
   // Clients that are not part of this run keep their recorded state, so a later full sync can still prune them.
   const nextClients = { ...prevState.clients };
   for (const adapter of adapters) nextClients[adapter.id] = contextOnly ? ownedBy(prevState, adapter.id) : { ...EMPTY_CLIENT_STATE };
 
+  let preserveContextHooks = false;
   const ctx: SyncContext = {
     scope,
     platform,
@@ -132,13 +137,14 @@ export function planScope(
     io: plan,
     owned: (client) => {
       const owned = ownedBy(prevState, client);
-      return contextOnly ? { ...owned, hooks: [], hookCommands: owned.hookCommands.filter(isContextHookCommand) } : owned;
+      if (contextOnly) return { ...owned, hooks: [], hookCommands: owned.hookCommands.filter(isContextHookCommand) };
+      if (preserveContextHooks) return { ...owned, hookCommands: owned.hookCommands.filter((command) => !isContextHookCommand(command)) };
+      return owned;
     },
     record: (client, patch) => {
-      if (contextOnly && patch.hookCommands) {
-        const unrelated = ownedBy(prevState, client).hookCommands.filter((command) => !isContextHookCommand(command));
-        nextClients[client] = { ...nextClients[client]!, hookCommands: [...unrelated, ...patch.hookCommands] };
-        return;
+      if ((contextOnly || preserveContextHooks) && patch.hookCommands) {
+        const preserved = ownedBy(prevState, client).hookCommands.filter((command) => isContextHookCommand(command) === preserveContextHooks);
+        patch = { ...patch, hookCommands: [...preserved, ...patch.hookCommands] };
       }
       nextClients[client] = { ...nextClients[client]!, ...patch };
     },
@@ -149,8 +155,9 @@ export function planScope(
     memory: { gemini: null },
   };
   if (scope === 'global') {
-    const contextHooks = planContext(ctx, adapters.map((a) => a.id), contextEnabled);
-    if (contextOnly) canonical.hooksManifest.hooks = contextHooks;
+    const contextHooks = planContext(ctx, adapters.map((a) => a.id), contextEnabled, !contextOnly);
+    if (contextHooks === null) preserveContextHooks = true;
+    else if (contextOnly) canonical.hooksManifest.hooks = contextHooks;
     else canonical.hooksManifest.hooks.push(...contextHooks);
   }
   if (scope === 'global' && !contextOnly) {
@@ -164,8 +171,14 @@ export function planScope(
   if (!contextOnly) upgradeSessionHook(plan, canonicalRoot);
   for (const adapter of adapters) {
     const firstConflict = ctx.conflictDetails?.length ?? 0;
-    if (contextOnly) adapter.syncGlobalHooks?.(ctx);
-    else if (scope === 'global') adapter.syncGlobal(ctx);
+    if (contextOnly) {
+      try {
+        adapter.syncGlobalHooks?.(ctx);
+      } catch (error) {
+        if (!disableContext) throw error;
+        ctx.warnings.push(`Could not remove inactive context hooks for ${adapter.id}. ${errorMessage(error)}`);
+      }
+    } else if (scope === 'global') adapter.syncGlobal(ctx);
     else adapter.syncWorkspace(ctx);
     for (const conflict of ctx.conflictDetails?.slice(firstConflict) ?? []) {
       if (conflict.autoMerge) conflict.clientId = adapter.id;

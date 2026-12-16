@@ -11,6 +11,11 @@ All notable changes to Onesetup are documented in this file.
 - Undoing a failed sync restores a file that had just been replaced with a link to a folder.
 - Home now shows sync warnings and offers file locations and recovery guidance for instruction, profile, MCP server, hook, skill, and subagent conflicts.
 - Memory sync identifies conflicts by project and links to the affected setup. Undo lists individual files it skipped.
+- Snapshot restore can put back a file that `sync --adopt` replaced with a skill link.
+- `switch` reports a setup failure even when the foreground agent exits successfully.
+- `context on` detects supported agents independently of the global sync targets. Global CLI setup retries failed hook registrations on later invocations.
+- `context off` saves your opt-out even when a client hook file is unreadable. Regular sync warns about invalid context settings and preserves existing context hooks.
+- Desktop installers use the Onesetup layers icon.
 
 ### Added
 

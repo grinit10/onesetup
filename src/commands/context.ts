@@ -1,11 +1,14 @@
 /** Enable, disable, or inspect automatic context optimization for user-level agent sessions. */
 import os from 'node:os';
+import path from 'node:path';
 import { CONTEXT_CLIENTS, getContextConfigPath, parseContextSettings, registeredContextHooks, writeContextPreference } from '../core/context.js';
 import { installedRtk, installRtk, RTK_VERSION } from '../core/context-rtk.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { findExecutable } from '../core/exec.js';
 import { errorMessage, readTextIfFile } from '../core/fs-utils.js';
+import { parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
+import type { Plan } from '../core/plan.js';
 import type { CliOptions, PathResolveOptions } from '../types.js';
 import { createScopePlan, planScope } from './sync.js';
 
@@ -21,8 +24,7 @@ export async function runContext(
   const root = paths.canonical.globalRoot;
   const file = getContextConfigPath(root);
   const read = { read: readTextIfFile };
-  const current = read.read(file);
-  const config = parseContextSettings(current, file);
+  const config = action === 'off' ? {} : parseContextSettings(read.read(file), file);
 
   if (action === 'status') {
     console.log(`Context optimization is ${config.enabled === true ? 'on' : 'off'}.`);
@@ -39,8 +41,10 @@ export async function runContext(
 
   const enable = action === 'on';
   const preview = opts.dryRun || opts.diff;
+  const autoSelect = enable && (!opts.clientsArg || opts.clientsArg === 'auto');
+  const selection = autoSelect ? { clientsArg: '', contextClients: detectContextClients({ home, platform, env, workspace }) } : { clientsArg: opts.clientsArg };
   const prepare = () => planScope('global', {
-    home, platform, env, workspace, clientsArg: opts.clientsArg, check: false, adopt: false, command: `context ${action}`, contextEnabled: enable,
+    home, platform, env, workspace, ...selection, check: false, adopt: false, command: `context ${action}`, contextEnabled: enable,
   });
   let prepared = prepare();
   const needsShell = enable && config.shell !== false && prepared.adapters.length > 0 && !installedRtk(root, platform, process.arch, true);
@@ -49,6 +53,7 @@ export async function runContext(
     else console.log(`RTK OSS has no pinned build for ${platform}/${process.arch}. Only native result hooks are available.`);
   }
   const { plan, warnings, adapters } = prepared;
+  writePendingSetup(plan, pendingSetupPath(root), []);
   if (!preview) plan.apply();
   console.log(preview ? `Previewing context ${action}.` : `Context optimization is ${enable ? 'on' : 'off'}.`);
   for (const message of plan.messages) console.log(`  ${message}`);
@@ -71,6 +76,31 @@ const CONTEXT_EXECUTABLES = {
   cursor: ['cursor', 'cursor-agent'],
 } as const;
 
+type ContextClient = (typeof CONTEXT_CLIENTS)[number];
+
+function detectContextClients(options: Required<PathResolveOptions>): ContextClient[] {
+  const { env, home } = options;
+  const detected = detectInstalledClients(options);
+  return CONTEXT_CLIENTS.filter((client) =>
+    detected.some((entry) => entry.id === client && entry.installed) ||
+    CONTEXT_EXECUTABLES[client].some((executable) => findExecutable(executable, env, home)),
+  );
+}
+
+function pendingSetupPath(root: string): string {
+  return path.join(root, '.state', 'context', 'pending-setup.json');
+}
+
+function readPendingSetup(io: Pick<Plan, 'read'>, file: string): ContextClient[] {
+  const { pending } = parseJsonObject(io.read(file), file);
+  return CONTEXT_CLIENTS.filter((client) => Array.isArray(pending) && pending.includes(client));
+}
+
+function writePendingSetup(plan: Plan, file: string, pending: readonly ContextClient[]): void {
+  if (pending.length > 0) plan.writeText(file, `${JSON.stringify({ pending })}\n`, 'pending context setup', { silent: true });
+  else if (plan.read(file) !== null) plan.replace(file, { kind: 'none' }, null);
+}
+
 /** Global package installs enable the feature without changing an existing opt-out or project configuration. */
 export async function enableDefaultContext({
   home = os.homedir(),
@@ -86,16 +116,15 @@ export async function enableDefaultContext({
   const preference = createScopePlan({ scope: 'global', command, canonicalRoot: root, workspace: home, platform });
   const existing = preference.read(file);
   const config = parseContextSettings(existing, file);
-  if (config.enabled === false || (firstRunOnly && config.enabled === true)) return [];
-  if (config.enabled !== true) {
-    writeContextPreference(preference, file, existing, true);
-    preference.apply();
-  }
-  const detected = detectInstalledClients(options);
-  const clients = CONTEXT_CLIENTS.filter((client) =>
-    detected.some((entry) => entry.id === client && entry.installed) ||
-    CONTEXT_EXECUTABLES[client].some((executable) => findExecutable(executable, env, home)),
-  );
+  if (config.enabled === false) return [];
+  const pendingFile = pendingSetupPath(root);
+  const retry = firstRunOnly && config.enabled === true;
+  const clients = retry ? readPendingSetup(preference, pendingFile) : detectContextClients(options);
+  if (retry && clients.length === 0) return [];
+  if (config.enabled !== true) writeContextPreference(preference, file, existing, true);
+  writePendingSetup(preference, pendingFile, clients);
+  preference.apply();
+
   const warnings: string[] = [];
   if (clients.length > 0 && config.shell !== false) {
     try {
@@ -106,12 +135,16 @@ export async function enableDefaultContext({
   }
 
   for (const client of clients) {
-    // An opt-out can arrive while setup is downloading the backend.
+    // An opt-out or an explicit selection can arrive while setup is downloading the backend.
     if (parseContextSettings(readTextIfFile(file), file).enabled !== true) break;
     try {
       const { plan, warnings: details } = planScope('global', {
         ...options, contextClients: [client], clientsArg: client, check: false, adopt: false, command,
       });
+      const pending = readPendingSetup(plan, pendingFile);
+      if (!pending.includes(client)) continue;
+      // Record completion in the same transaction as the client's hook changes.
+      writePendingSetup(plan, pendingFile, pending.filter((id) => id !== client));
       plan.apply();
       warnings.push(...details);
     } catch (error) {

@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { readTemplate } from '../templates/index.js';
 import type { ClientId, HookManifestEntry, SyncContext } from '../types.js';
+import { errorMessage } from './fs-utils.js';
 import { editJsonSection, isObject, parseJsonObject } from './jsonc.js';
 import { installedRtk, RTK_VERSION } from './context-rtk.js';
 
@@ -87,14 +88,27 @@ export function writeContextPreference(io: Pick<SyncContext['io'], 'writeText'>,
   io.writeText(file, next, 'context settings');
 }
 
-/** Stage context-only files and return the optimizer hooks for the selected adapters. */
-export function planContext(ctx: SyncContext, clients: readonly ClientId[], enable?: boolean): HookManifestEntry[] {
+/** Stage the selected optimizer hooks, or return null when sync should preserve the existing hooks. */
+export function planContext(
+  ctx: SyncContext, clients: readonly ClientId[], enable: boolean | undefined, tolerateInvalidSettings: boolean,
+): HookManifestEntry[] | null {
   const root = ctx.canonical.root;
   const file = getContextConfigPath(root);
   const existing = ctx.io.read(file);
-  const config = parseContextSettings(existing, file);
-  if (enable !== undefined) writeContextPreference(ctx.io, file, existing, enable);
-  if (!(enable ?? config.enabled === true)) return [];
+  if (enable === false) {
+    writeContextPreference(ctx.io, file, existing, false);
+    return [];
+  }
+  let config: ReturnType<typeof parseContextSettings>;
+  try {
+    config = parseContextSettings(existing, file);
+  } catch (error) {
+    if (!tolerateInvalidSettings) throw error;
+    ctx.warnings.push(`Context hooks were left unchanged. ${errorMessage(error)}`);
+    return null;
+  }
+  if (enable === true) writeContextPreference(ctx.io, file, existing, true);
+  else if (config.enabled !== true) return [];
 
   const rtk = config.shell !== false && installedRtk(root, ctx.platform, process.arch);
   const files = contextHookFiles(ctx.paths);

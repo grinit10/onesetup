@@ -4,8 +4,9 @@ Global npm installs and the desktop app's **Install command** turn on context
 optimization and local savings tracking for detected Claude Code, Codex, and
 Cursor installations. The hooks need Node.js 20 or later on the agent's PATH.
 If npm skips install scripts, a command such as `onesetup context status`
-completes setup on first use. Local dependency installs and `npx` skip automatic
-setup.
+completes setup on first use. If a client config prevents registration, a later
+global CLI invocation retries that client. Local dependency installs and `npx`
+skip automatic setup.
 
 ```sh
 onesetup context status
@@ -13,7 +14,8 @@ onesetup context status
 
 Restart any running agents after setup. In Codex, run `/hooks` to review and
 trust the Onesetup hooks. If you install another supported agent later, run
-`onesetup context on` to register its hooks. Use
+`onesetup context on` to register hooks for detected supported agents. Your
+global sync targets still control which agents receive shared configuration. Use
 `onesetup context on --clients claude-code,codex,cursor` to select agents
 explicitly. `--diff` previews local changes without downloading RTK OSS.
 
@@ -60,9 +62,12 @@ Change `shell` or `native` to turn off one reducer. The minimum accepted
 `onesetup context on` to refresh the registered hooks after changing
 these settings. Use `ONESETUP_CONTEXT_DISABLE=1` in an agent's environment to
 bypass the Onesetup hooks for that session or skip automatic setup during a global
-install. `onesetup context off` removes the managed hook entries and saves your
-preference across upgrades and reinstalls. Use `onesetup context on` to enable
-it again or repair the setup after a download failure.
+install. `onesetup context off` saves your preference across upgrades and
+reinstalls and removes managed hook entries. If a client config is unreadable,
+the remaining entries stay inactive and Onesetup reports that it could not
+remove them. Use `onesetup context on` to enable optimization again or repair the
+setup after a download failure. Regular sync warns about invalid context
+settings and preserves the context hook entries while it applies other changes.
 
 ## View savings in the desktop app
 

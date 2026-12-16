@@ -109,6 +109,18 @@ test('switch explains what is missing instead of guessing', (t) => {
   assert.ok(s.exists(NOTE));
 });
 
+test('a successful foreground agent preserves a failed setup exit code', (t) => {
+  const s = createSandbox(t);
+  s.write(NOTE, '# My note\n\nFinish the importer.\n');
+  s.write('code/repo/.agents/onesetup.config.json', { clients: ['codex'] });
+  s.write('code/repo/.agents/mcp.json', '{bad');
+
+  const result = runSwitch({ ...s.opts, to: 'codex', env: fakeAgent(s, 'codex') });
+  assert.equal(result.setup[1]?.status, 'failed');
+  assert.equal(result.opened, true);
+  assert.equal(result.exitCode, 1);
+});
+
 test('switch --dry-run changes nothing and starts nothing', (t) => {
   const s = createSandbox(t);
   runInit({ ...s.opts, scope: 'workspace', clientsArg: 'codex' });

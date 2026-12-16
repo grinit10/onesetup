@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { enableDefaultContext, runContext } from '../../src/commands/context.js';
-import { planScope } from '../../src/commands/sync.js';
+import { planScope, runSync } from '../../src/commands/sync.js';
 import { isInitialized } from '../../src/core/canonical.js';
 import { CONTEXT_CLIENTS, parseContextSettings, registeredContextHooks } from '../../src/core/context.js';
 import { getClientPaths } from '../../src/core/paths.js';
@@ -13,7 +13,10 @@ import { rtkPaths, RTK_DIGEST_HEADER } from '../../src/core/context-rtk.js';
 import { getContextSavings } from '../../src/core/context-savings.js';
 import { readTextIfFile, sha256 } from '../../src/core/fs-utils.js';
 import { isGlobalNpmCli } from '../../src/core/global-cli.js';
-import { withoutAgentHomes } from '../helpers.js';
+import { createSandbox, snapshot, withoutAgentHomes } from '../helpers.js';
+
+const contextOn = { subcommand: 'on', clientsArg: '', dryRun: false, diff: false, scope: 'global' } as const;
+const contextOff = { ...contextOn, subcommand: 'off' } as const;
 
 test('context activation is global, repeatable, and removes only its own hooks', async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup context test '));
@@ -170,6 +173,59 @@ test('context toggles leave unrelated canonical hooks and their client registrat
   planScope('global', options).plan.apply();
   assert.match(fs.readFileSync(claude, 'utf8'), /"timeout": 12/);
   assert.match(original, /user-guard\.mjs/);
+});
+
+test('context off disables filtering despite broken hook files and removes the readable managed hooks', async (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/context.json', { shell: false });
+  await runContext({ ...contextOn, clientsArg: 'claude-code,codex' }, s.opts);
+  const codexHooks = s.read('.codex/hooks.json');
+  s.write('.codex/hooks.json', '{broken managed hooks');
+  s.write('.cursor/hooks.json', '{broken unrelated hooks');
+  const before = snapshot(s.home);
+  assert.equal(await runContext({ ...contextOff, diff: true }, s.opts), 0);
+  assert.deepEqual(snapshot(s.home), before);
+
+  assert.equal(await runContext(contextOff, s.opts), 0);
+  assert.equal(s.readJson('.agents/context.json').enabled, false);
+  assert.doesNotMatch(s.read('.claude/settings.json'), /onesetup-context/);
+  assert.equal(s.read('.codex/hooks.json'), '{broken managed hooks');
+  assert.equal(s.read('.cursor/hooks.json'), '{broken unrelated hooks');
+
+  s.write('.codex/hooks.json', codexHooks);
+  assert.equal(await runContext(contextOff, s.opts), 0);
+  assert.doesNotMatch(s.read('.codex/hooks.json'), /onesetup-context/);
+});
+
+test('invalid context settings do not block sync or discard ownership of registered hooks', async (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/context.json', { shell: false });
+  await runContext({ ...contextOn, clientsArg: 'claude-code' }, s.opts);
+  s.write('.agents/onesetup.config.json', { clients: ['claude-code'] });
+  s.write('.agents/AGENTS.md', '# Global instructions');
+  s.write('code/repo/.agents/onesetup.config.json', { clients: ['claude-code'] });
+  s.write('code/repo/AGENTS.md', '# Workspace instructions');
+  s.write('.agents/context.json', { enabled: false, minBytes: 4095, shell: false });
+
+  const result = runSync({ ...s.opts, scope: 'all' });
+  assert.equal(result.exitCode, 0);
+  assert.match(result.warnings.join('\n'), /minBytes/);
+  assert.match(s.read('.claude/CLAUDE.md'), /Global instructions/);
+  assert.match(s.read('code/repo/CLAUDE.md'), /^@AGENTS\.md$/m);
+  assert.match(s.read('.claude/settings.json'), /onesetup-context/);
+  assert.equal(await runContext(contextOff, s.opts), 0);
+  assert.doesNotMatch(s.read('.claude/settings.json'), /onesetup-context/);
+});
+
+test('context on finds newly installed agents independently of the global sync targets', async (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/onesetup.config.json', { clients: ['claude-code'] });
+  s.write('.agents/context.json', { shell: false });
+  s.write('.codex/config.toml', '');
+
+  assert.equal(await runContext(contextOn, s.opts), 0);
+  assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
+  assert.deepEqual(s.readJson('.agents/onesetup.config.json').clients, ['claude-code']);
 });
 
 test('global CLI setup enables savings for detected agents without initializing shared configuration', async (t) => {

@@ -119,6 +119,23 @@ test('the npm package turns context savings on by default only for global instal
     assert.match(s.read(claude), /claude-code-native\.mjs/);
   });
 
+  await t.test('a later global CLI invocation retries failed registrations after a client file is repaired', (subtest) => {
+    const s = installSandbox(subtest);
+    s.write(claude, '{broken');
+    s.install(archive, '--ignore-scripts');
+    s.global('detect');
+    assert.equal(s.readJson(settings).enabled, true);
+    assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
+    assert.equal(s.read(claude), '{broken');
+
+    s.write(claude, '{}');
+    // A successful registration should already be complete even if the user removes that hook.
+    s.write('.codex/hooks.json', '{}');
+    s.global('detect');
+    assert.match(s.read(claude), /claude-code-native\.mjs/);
+    assert.equal(s.read('.codex/hooks.json'), '{}');
+  });
+
   await t.test('a local dependency install and its CLI leave agent settings alone', (subtest) => {
     const s = installSandbox(subtest);
     s.write('code/repo/package.json', { private: true });
