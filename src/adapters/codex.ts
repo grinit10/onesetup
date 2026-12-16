@@ -32,6 +32,12 @@ import {
 /** Built-in servers shipped by Codex itself; skipped during `init --import` so they aren't copied into `mcp.json`. */
 const BUILT_IN_SERVERS = new Set(['node_repl', 'cua_repl', 'codex_app']);
 
+function syncGlobalHooks(ctx: SyncContext): void {
+  const command = (script: string): string => globalHookCommand(ctx, script);
+  syncEventHooks(ctx, 'codex', ctx.paths.codex.global.hooks, command,
+    buildMatcherHooks(ctx, 'codex', command, 'Bash'), 'Codex global hooks.json');
+}
+
 /**
  * Converts a shared subagent definition into Codex's `.toml` subagent file format.
  *
@@ -95,15 +101,15 @@ export const codexAdapter: ClientAdapter = {
   id: 'codex',
   label: 'Codex CLI & Desktop',
   capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  syncGlobalHooks,
 
   /** Syncs global `~/.codex/AGENTS.md`, skills, `config.toml` MCP servers, `hooks.json`, and `.toml` subagents. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.codex.global;
-    const command = (script: string): string => globalHookCommand(ctx, script);
     syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, ctx.canonical.rulesContent), 'Codex global AGENTS.md');
     syncSkillsDirectory(ctx, 'codex', p.skills);
     syncConfigToml(ctx, p.configToml, 'Codex global config.toml MCP block');
-    syncEventHooks(ctx, 'codex', p.hooks, command, buildMatcherHooks(ctx, 'codex', command, 'Bash'), 'Codex global hooks.json');
+    syncGlobalHooks(ctx);
     syncAgents(ctx, 'codex', p.agents, '.toml', renderAgent);
   },
 

@@ -48,12 +48,24 @@
 | `--force` | `init`, `restore`, `handoff auto on` | `init`: reset your files to the templates. `restore`: overwrite later edits. `auto on`: replace a session hook you edited. A backup is kept |
 | `--check` | `sync` | Same as `onesetup check` |
 
+## Optimize context
+
+| Command | What it does |
+| :--- | :--- |
+| `onesetup context status` | Show the current setting, RTK OSS availability, and registered hooks. Can set up the feature on first use of a global npm install that skipped install scripts |
+| `onesetup context on` | Enable or repair optimization for supported agents. Use `--clients <list>` to choose among `claude-code`, `codex`, and `cursor` |
+| `onesetup context off` | Remove Onesetup's context hook registrations and save the opt-out across upgrades and reinstalls |
+
+These commands use your user-level setup. Run `context on` or `context off`
+with `--diff` or `--dry-run` to preview changes without downloading RTK OSS.
+[Context settings and coverage](./context.md)
+
 ## Everywhere
 
 | Option | What it does |
 | :--- | :--- |
-| `--diff` | Show every change line by line and write nothing. For `switch`, `sync`, and `restore` |
-| `--dry-run` | Show what would happen and write nothing. For `switch`, `sync`, `restore`, and `handoff capture` |
+| `--diff` | Show every change line by line and write nothing. For `switch`, `sync`, `restore`, `context on`, and `context off` |
+| `--dry-run` | Show what would happen and write nothing. For `switch`, `sync`, `restore`, `handoff capture`, `context on`, and `context off` |
 | `--workspace <path>` | Use this repository instead of the current folder |
 | `-h`, `--help` | Show the help |
 | `-v`, `--version` | Show the version |

@@ -40,7 +40,7 @@
  * - On Windows, `REGISTRY_SCRIPT` preserves unexpanded variables like `%USERPROFILE%\bin` in
  *   `HKCU\Environment` instead of flattening them as `setx` would.
  */
-import { findExecutable } from 'onesetup';
+import { enableDefaultContext, findExecutable } from 'onesetup';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -355,6 +355,19 @@ export function installTerminalCommand(opts: TerminalCommandOpts = {}): Terminal
     throw err;
   }
   return getTerminalCommand(opts);
+}
+
+/** Install the terminal command and enable savings unless the user opted out. */
+export async function installTerminalCommandWithContext(opts: TerminalCommandOpts = {}): Promise<TerminalCommandStatus> {
+  const status = installTerminalCommand(opts);
+  if (status.installed) {
+    try {
+      for (const warning of await enableDefaultContext(opts)) console.error(`onesetup context: ${warning}`);
+    } catch (error) {
+      console.error('Onesetup context setup:', error instanceof Error ? error.message : String(error));
+    }
+  }
+  return status;
 }
 
 /**

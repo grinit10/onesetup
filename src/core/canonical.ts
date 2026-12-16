@@ -284,7 +284,8 @@ export function loadProfile(globalRoot: string): Record<ProfileDocId, string> {
  * Checks whether a `.agents` folder has actually been initialized for syncing.
  *
  * Saving a handoff note alone creates `.agents/memory/`, and running hooks/backups
- * can create `.backups/` or `.state/`. None of those mean the user set up Onesetup here,
+ * can create `.backups/` or `.state/`. The standalone context optimizer also keeps its own
+ * settings and hooks here. None of those mean the user set up shared configuration,
  * so this returns `true` only if `canonicalRoot` exists and holds at least one other entry
  * (such as `onesetup.config.json`, `mcp.json`, or `skills/`).
  *
@@ -293,7 +294,13 @@ export function loadProfile(globalRoot: string): Record<ProfileDocId, string> {
  */
 export function isInitialized(canonicalRoot: string): boolean {
   if (!isDirectory(canonicalRoot)) return false;
-  return fs.readdirSync(canonicalRoot).some((name) => !['memory', '.backups', '.state'].includes(name));
+  return fs.readdirSync(canonicalRoot).some((name) => {
+    if (['memory', '.backups', '.state', 'context.json'].includes(name)) return false;
+    const hooks = path.join(canonicalRoot, name);
+    if (name !== 'hooks' || !isDirectory(hooks)) return true;
+    const scripts = fs.readdirSync(hooks);
+    return scripts.length !== 1 || scripts[0] !== 'onesetup-context';
+  });
 }
 
 /**

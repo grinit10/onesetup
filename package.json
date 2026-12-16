@@ -31,11 +31,13 @@
   "files": [
     "dist",
     "templates",
+    "scripts/context-postinstall.mjs",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
   "scripts": {
+    "postinstall": "node scripts/context-postinstall.mjs",
     "clean": "node -e \"import('node:fs').then((fs)=>{fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.test-build',{recursive:true,force:true});})\"",
     "build": "tsc -p tsconfig.json",
     "build:test": "tsc -p tsconfig.test.json",

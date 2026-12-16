@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand } from '../electron/terminal-command.js';
+import { getTerminalCommand, installTerminalCommand, installTerminalCommandWithContext, refreshTerminalCommand, removeTerminalCommand } from '../electron/terminal-command.js';
 
 const isWindows = process.platform === 'win32';
 const system32 = path.join(process.env.SystemRoot ?? '', 'System32');
@@ -46,6 +46,25 @@ test('the installed command runs on its own, and reports failures', (t) => {
   assert.equal(run(folder, ['init', '--scope', 'global', '--clients', 'codex', '--no-watch'], [nodeDir], opts.home).status, 0);
   assert.ok(fs.existsSync(path.join(opts.home, '.agents', 'AGENTS.md')));
   assert.notEqual(run(folder, ['nonsense'], [nodeDir], opts.home).status, 0);
+});
+
+test('installing the desktop terminal command turns on local savings and keeps an explicit opt-out', async (t) => {
+  const opts = sandbox(t);
+  const config = path.join(opts.home, '.agents', 'context.json');
+  const claude = path.join(opts.home, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  fs.mkdirSync(path.dirname(claude), { recursive: true });
+  fs.writeFileSync(config, '{"shell":false}');
+  const { folder, installed } = await installTerminalCommandWithContext(opts);
+  assert.ok(installed);
+  assert.match(fs.readFileSync(config, 'utf8'), /"enabled":\s*true/);
+  assert.match(fs.readFileSync(claude, 'utf8'), /claude-code-native\.mjs/);
+
+  const off = run(folder, ['context', 'off'], [nodeDir], opts.home);
+  assert.equal(off.status, 0, off.stderr);
+  await installTerminalCommandWithContext(opts);
+  assert.match(fs.readFileSync(config, 'utf8'), /"enabled":\s*false/);
+  if (fs.existsSync(claude)) assert.doesNotMatch(fs.readFileSync(claude, 'utf8'), /onesetup-context/);
 });
 
 test('without Node.js the app runs the command, and without either it says what to do', (t) => {

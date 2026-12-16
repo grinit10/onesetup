@@ -12,6 +12,7 @@ import {
   deleteMcpServer,
   deleteSubagent,
   getDashboard,
+  getContextSavings,
   getHandoffAndMemory,
   getHooksAndSubagents,
   getMcpServers,
@@ -45,6 +46,25 @@ function sandbox(t: TestContext) {
   t.after(() => [opts.home, opts.workspace].forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
   return { ...opts, root: path.join(opts.home, '.agents') };
 }
+
+test('desktop context savings use recent local counters and omit malformed records', async (t) => {
+  const { root, home, env } = sandbox(t);
+  const dir = path.join(root, '.state', 'context', 'savings');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(root, 'context.json'), '{"enabled":true}');
+  const today = new Date().toISOString().slice(0, 10);
+  fs.writeFileSync(path.join(dir, `${today}-claude-code.jsonl`), '["native",4096]\n[false,1]\n["native",-17]\npartial{\n');
+  fs.writeFileSync(path.join(dir, '2000-01-01-claude-code.jsonl'), '["native",6000]\n');
+  fs.writeFileSync(path.join(dir, `${today}-codex.jsonl`), '["usage",1200,100,250]\n["usage",10,100,1000]\n');
+  const report = await getContextSavings({ home, env });
+  assert.equal(report.collecting, true);
+  assert.deepEqual(report.agents, [
+    { client: 'claude-code', nativeBytesRemoved: 4096, shellEstimatedTokensSaved: 0, toolResults: 1, provider: null },
+    { client: 'codex', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0,
+      provider: { inputTokens: 1200, outputTokens: 100, cachedInputTokens: 250, requests: 1 } },
+    { client: 'cursor', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0, provider: null },
+  ]);
+});
 
 test('saving a subagent updates its own file, whatever that file is called', (t) => {
   const opts = sandbox(t);

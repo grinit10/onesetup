@@ -13,6 +13,9 @@ All notable changes to Onesetup are documented in this file.
 - Memory sync identifies conflicts by project and links to the affected setup. Undo lists individual files it skipped.
 
 ### Added
+
+- Global npm installs and **Install command** in the desktop app enable context optimization for detected Claude Code, Codex, and Cursor installations. `onesetup context off` saves the user's preference across reinstalls. [Context settings and coverage](./docs/context.md)
+- **Context savings** on desktop Home shows seven days of local savings by agent and displays Codex-reported token usage separately.
 - Home can merge plain Markdown instruction and profile conflicts into the shared setup and sync the affected agent. Changed files are backed up.
 
 ## [0.3.0] - 2026-12-14

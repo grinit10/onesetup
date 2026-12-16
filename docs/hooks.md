@@ -2,6 +2,10 @@
 
 Onesetup ships two portable Node.js hook scripts, `guard-dangerous-git.mjs` and `session-memory-inject.mjs`. A third, `auto-capture.mjs`, is added by [`onesetup handoff auto on`](./handoff.md#automatic-capture). Each detects which client called it and answers in that client's format.
 
+Context optimization adds user-level hooks for supported agents. The table below
+describes the Git guardrail. See [context optimization](./context.md) for the
+optimizer's hooks, support, and settings.
+
 ## Before a shell command
 
 | Client | Registered as | Input | To allow | To block |

@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
 import { reportDesktopAdoption, showDesktopAdoption, startDesktopAnalytics } from './adoption.js';
 import { isDirectory, isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
-import { getTerminalCommand, installTerminalCommand, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
+import { getTerminalCommand, installTerminalCommandWithContext, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 import { flushLogs, log } from './logger.js';
 
 /** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
@@ -79,6 +79,11 @@ function addCommandToOwnPath(status: TerminalCommandStatus): TerminalCommandStat
   return status;
 }
 
+/** Install the CLI and add it to the current app's PATH. */
+async function installUserTerminalCommand(): Promise<TerminalCommandStatus> {
+  return addCommandToOwnPath(await installTerminalCommandWithContext(terminalOpts));
+}
+
 /**
  * Handles `--install-terminal-command` and `--remove-terminal-command` CLI flags for packaged builds.
  *
@@ -87,11 +92,11 @@ function addCommandToOwnPath(status: TerminalCommandStatus): TerminalCommandStat
  *
  * @returns `true` if a terminal-command flag was handled (after calling `app.exit`), or `false` to continue normal startup.
  */
-function runTerminalOption(): boolean {
+async function runTerminalOption(): Promise<boolean> {
   const install = process.argv.includes('--install-terminal-command');
   if (!app.isPackaged || (!install && !process.argv.includes('--remove-terminal-command'))) return false;
   try {
-    const { installed, folder } = install ? installTerminalCommand(terminalOpts) : removeTerminalCommand(terminalOpts);
+    const { installed, folder } = install ? await installUserTerminalCommand() : removeTerminalCommand(terminalOpts);
     console.log(installed ? `Installed onesetup ${installed} in ${folder}. Open a new terminal to use it.` : 'The onesetup command is not installed.');
     app.exit(0);
   } catch (err) {
@@ -171,6 +176,7 @@ function isAllowedExplorerPath(targetPath: string): boolean {
  */
 function registerIpc(): void {
   handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(sanitizeOpts(opts)));
+  handle('onesetup:getContextSavings', () => service.getContextSavings());
   handle('onesetup:syncNow', (_e, opts) => {
     const result = service.syncNow(sanitizeOpts(opts));
     if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('sync');
@@ -234,7 +240,7 @@ function registerIpc(): void {
 
   // A development build has no lasting location, so it does not offer the command.
   handle('onesetup:getTerminalCommand', () => (app.isPackaged ? getTerminalCommand(terminalOpts) : null));
-  handle('onesetup:installTerminalCommand', () => addCommandToOwnPath(installTerminalCommand(terminalOpts)));
+  handle('onesetup:installTerminalCommand', installUserTerminalCommand);
   handle('onesetup:removeTerminalCommand', () => removeTerminalCommand(terminalOpts));
   // Usage reporting: both return the renderer's PostHog settings, or null unless the user turned on detailed usage.
   handle('onesetup:startAnalytics', async (event) => {
@@ -346,11 +352,12 @@ async function createMainWindow(): Promise<void> {
           const hasApi = typeof window.onesetupApi?.getDashboard === 'function';
           const rootHtml = document.getElementById('root')?.innerHTML || '';
           const ipc = await window.onesetupApi.getSwitchTargets({}).then(() => 'ok', (err) => String(err));
-          return { hasApi, rootLen: rootHtml.length, ipc };
-        })()`)) as { hasApi: boolean; rootLen: number; ipc: string };
+          const savings = await window.onesetupApi.getContextSavings().then((report) => Array.isArray(report.agents), () => false);
+          return { hasApi, rootLen: rootHtml.length, ipc, savings };
+        })()`)) as { hasApi: boolean; rootLen: number; ipc: string; savings: boolean };
 
         clearTimeout(timeout);
-        if (!probe.hasApi || probe.rootLen === 0 || probe.ipc !== 'ok') {
+        if (!probe.hasApi || probe.rootLen === 0 || probe.ipc !== 'ok' || !probe.savings) {
           console.error('SMOKE_TEST_FAILED:', JSON.stringify(probe));
           app.exit(1);
           return;
@@ -374,7 +381,6 @@ async function createMainWindow(): Promise<void> {
 
 // Packaged apps pass subcommand args starting at argv[1]; unpackaged Electron passes the app path at argv[1].
 const watcherMode = process.argv.slice(app.isPackaged ? 1 : 2).join(' ') === 'watch --background';
-const onlyOption = watcherMode || runTerminalOption();
 
 app.whenReady().then(async () => {
   if (watcherMode) {
@@ -386,7 +392,7 @@ app.whenReady().then(async () => {
     }
     return;
   }
-  if (onlyOption) return;
+  if (await runTerminalOption()) return;
   // Held until the user's reporting decision is known, and sent only if they turned on detailed usage.
   log.info('desktop app started', { packaged: app.isPackaged, platform: process.platform, smoke_test: isSmokeTest });
   registerIpc();

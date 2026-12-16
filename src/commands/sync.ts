@@ -27,6 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
+import { CONTEXT_CLIENTS, isContextHookCommand, planContext } from '../core/context.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { isSameLocation, normalizeEol, sha256 } from '../core/fs-utils.js';
 import { planGlobalMemory } from '../core/memory-sync.js';
@@ -92,9 +93,14 @@ export function createScopePlan(args: {
  */
 export function planScope(
   scope: ActiveScope,
-  options: Required<PathResolveOptions> & { clientsArg: string; check: boolean; adopt: boolean; command: string }
+  options: Required<PathResolveOptions> & {
+    clientsArg: string; check: boolean; adopt: boolean; command: string;
+    contextEnabled?: boolean;
+    contextClients?: readonly ClientId[];
+  }
 ): ScopePlan {
-  const { home, platform, env, workspace, clientsArg, check, adopt, command } = options;
+  const { home, platform, env, workspace, clientsArg, check, adopt, command, contextEnabled } = options;
+  const contextOnly = scope === 'global' && (contextEnabled !== undefined || options.contextClients !== undefined);
   const paths = getClientPaths({ home, platform, env, workspace });
   const canonicalRoot = scope === 'global' ? paths.canonical.globalRoot : paths.canonical.workspaceRoot;
   const plan = createScopePlan({ scope, command, canonicalRoot, workspace, platform });
@@ -105,15 +111,16 @@ export function planScope(
   const prevState = loadManagedState(statePath);
 
   const adapters = resolveSelectedAdapters({
-    clientsArg,
+    clientsArg: contextOnly && contextEnabled === false ? CONTEXT_CLIENTS.join(',') : clientsArg,
     configClients: canonical.config.clients,
     detectedClients: detectInstalledClients({ home, platform, env, workspace }),
     scope,
-  });
+  }).filter((adapter) => !contextOnly || (typeof adapter.syncGlobalHooks === 'function' &&
+    (options.contextClients === undefined || options.contextClients.includes(adapter.id))));
 
   // Clients that are not part of this run keep their recorded state, so a later full sync can still prune them.
   const nextClients = { ...prevState.clients };
-  for (const adapter of adapters) nextClients[adapter.id] = { ...EMPTY_CLIENT_STATE };
+  for (const adapter of adapters) nextClients[adapter.id] = contextOnly ? ownedBy(prevState, adapter.id) : { ...EMPTY_CLIENT_STATE };
 
   const ctx: SyncContext = {
     scope,
@@ -123,8 +130,16 @@ export function planScope(
     check,
     adopt,
     io: plan,
-    owned: (client) => ownedBy(prevState, client),
+    owned: (client) => {
+      const owned = ownedBy(prevState, client);
+      return contextOnly ? { ...owned, hooks: [], hookCommands: owned.hookCommands.filter(isContextHookCommand) } : owned;
+    },
     record: (client, patch) => {
+      if (contextOnly && patch.hookCommands) {
+        const unrelated = ownedBy(prevState, client).hookCommands.filter((command) => !isContextHookCommand(command));
+        nextClients[client] = { ...nextClients[client]!, hookCommands: [...unrelated, ...patch.hookCommands] };
+        return;
+      }
       nextClients[client] = { ...nextClients[client]!, ...patch };
     },
     conflicts: [],
@@ -134,6 +149,11 @@ export function planScope(
     memory: { gemini: null },
   };
   if (scope === 'global') {
+    const contextHooks = planContext(ctx, adapters.map((a) => a.id), contextEnabled);
+    if (contextOnly) canonical.hooksManifest.hooks = contextHooks;
+    else canonical.hooksManifest.hooks.push(...contextHooks);
+  }
+  if (scope === 'global' && !contextOnly) {
     // Memory first: what agents learned can be part of the instructions every adapter writes.
     ctx.notes.push(...planGlobalMemory(ctx, adapters.map((a) => a.id), { root: workspace, isHome: isSameLocation(workspace, home) }));
     canonical.profile.user = meaningfulText(plan.read(profilePath(canonicalRoot, 'user')));
@@ -141,10 +161,11 @@ export function planScope(
       plan.read(file)
     );
   }
-  upgradeSessionHook(plan, canonicalRoot);
+  if (!contextOnly) upgradeSessionHook(plan, canonicalRoot);
   for (const adapter of adapters) {
     const firstConflict = ctx.conflictDetails?.length ?? 0;
-    if (scope === 'global') adapter.syncGlobal(ctx);
+    if (contextOnly) adapter.syncGlobalHooks?.(ctx);
+    else if (scope === 'global') adapter.syncGlobal(ctx);
     else adapter.syncWorkspace(ctx);
     for (const conflict of ctx.conflictDetails?.slice(firstConflict) ?? []) {
       if (conflict.autoMerge) conflict.clientId = adapter.id;
@@ -181,17 +202,18 @@ function upgradeSessionHook(plan: Plan, canonicalRoot: string): void {
  */
 function selectScopes(scope: SyncOptions['scope'], globalRoot: string, workspaceRoot: string): ActiveScope[] {
   const isHome = path.resolve(globalRoot) === path.resolve(workspaceRoot) || isSameLocation(globalRoot, workspaceRoot);
+  const globalReady = scope !== 'workspace' && isInitialized(globalRoot);
   if (scope === 'workspace' && isHome) {
     throw new Error('The home directory is the global scope, not a workspace. Use --scope global or pass --workspace <repo>.');
   }
-  if (scope === 'global' && !isInitialized(globalRoot)) {
+  if (scope === 'global' && !globalReady) {
     throw new Error(`Global canonical directory not found: ${globalRoot}. Run "onesetup init --scope global" first.`);
   }
   if (scope === 'workspace' && !isInitialized(workspaceRoot)) {
     throw new Error(`Workspace canonical directory not found: ${workspaceRoot}. Run "onesetup init --scope workspace" first.`);
   }
   const scopes: ActiveScope[] = [];
-  if (scope !== 'workspace' && isInitialized(globalRoot)) scopes.push('global');
+  if (scope !== 'workspace' && globalReady) scopes.push('global');
   if (scope !== 'global' && isInitialized(workspaceRoot) && !isHome) scopes.push('workspace');
   if (scopes.length === 0) throw new Error('No .agents/ directory found. Run "onesetup init" first.');
   return scopes;

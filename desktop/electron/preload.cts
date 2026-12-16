@@ -36,6 +36,7 @@ const invoke = <T,>(channel: string, payload?: unknown): Promise<T> => ipcRender
 contextBridge.exposeInMainWorld('onesetupApi', {
   // Dashboard, sync, and scope setup
   getDashboard: (opts: unknown) => invoke('onesetup:getDashboard', opts),
+  getContextSavings: () => invoke('onesetup:getContextSavings'),
   syncNow: (opts: unknown) => invoke('onesetup:syncNow', opts),
   mergeTextConflict: (opts: unknown) => invoke('onesetup:mergeTextConflict', opts),
   initScope: (opts: unknown) => invoke('onesetup:initScope', opts),

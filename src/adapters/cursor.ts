@@ -116,6 +116,10 @@ function syncHooks(ctx: SyncContext, filePath: string, buildCommand: (script: st
   }
 }
 
+function syncGlobalHooks(ctx: SyncContext): void {
+  syncHooks(ctx, ctx.paths.cursor.global.hooks, (script) => globalHookCommand(ctx, script), 'Cursor global hooks.json');
+}
+
 /**
  * Cursor client adapter for Onesetup.
  * Syncs workspace `.mdc` rules, global/workspace skills, `mcp.json`, `hooks.json`, and subagents.
@@ -124,13 +128,14 @@ export const cursorAdapter: ClientAdapter = {
   id: 'cursor',
   label: 'Cursor',
   capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  syncGlobalHooks,
 
   /** Syncs global `~/.cursor/skills`, `mcp.json`, `hooks.json`, and `.md` subagents. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.cursor.global;
     syncSkillsDirectory(ctx, 'cursor', p.skills);
     syncMcpJson(ctx, 'cursor', p.mcp, 'mcpServers', 'Cursor global mcp.json');
-    syncHooks(ctx, p.hooks, (script) => globalHookCommand(ctx, script), 'Cursor global hooks.json');
+    syncGlobalHooks(ctx);
     syncAgents(ctx, 'cursor', p.agents, '.md', renderAgent);
   },
 

@@ -13,6 +13,7 @@
 import { useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, GitBranch, Minus } from 'lucide-react';
 import { DiffView } from '../components/DiffView';
+import { ContextSavingsPanel } from '../components/ContextSavingsPanel';
 import { TerminalCommandPanel } from '../components/TerminalCommandPanel';
 import { applyAnalytics } from '../posthog';
 import { card, More, PageHeader, primaryButton, secondaryButton } from '../components/ui';
@@ -290,6 +291,8 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
           </button>
         </section>
       </div>
+
+      {scope === 'global' && <ContextSavingsPanel />}
 
       {preview && check.changes.length > 0 && (
         <section aria-label="Changes" className={card}>

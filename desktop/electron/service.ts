@@ -29,6 +29,7 @@ import {
   canMergeMarkdown,
   createScopePlan,
   getClientPaths,
+  getContextSavings as readContextSavings,
   isDirectory,
   isInitialized,
   isInside,
@@ -96,6 +97,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+
+/** Only local counts are returned to the renderer. The app never accepts a stats file path. */
+export function getContextSavings(opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> = {}) {
+  return readContextSavings(opts);
+}
 
 /**
  * Common scope and environment options accepted by almost every desktop service call.

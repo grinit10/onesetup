@@ -137,6 +137,7 @@ One setup for every agent:
   detect     Detect installed AI coding clients and show resolved config paths
   audit      Look for leaked keys, risky MCP servers, and unsafe hooks (exits 1 if it finds a serious one)
   adoption   Anonymous usage counts, on by default: status | off | on
+  context    Automatic context optimization: on | off | status
 
 Options:
   --scope <global|workspace|all>   Target scope (init defaults to global; sync defaults to all)
@@ -150,7 +151,7 @@ Options:
                                    handoff auto on: replace a session hook you edited, keeping a backup
   --adopt                          Let sync replace conflicting content that Onesetup did not create
   --dry-run                        Show planned changes without writing
-  --diff                           Show a diff of every planned file change (implies --dry-run for switch, sync, and restore)
+  --diff                           Show a diff of every planned file change (implies --dry-run for switch, sync, restore, and context on/off)
   --check                          Check drift without writing (same as "onesetup check")
   --list                           List backups for "onesetup restore"
   --id <backup>                    Backup to restore (defaults to the most recent)
@@ -193,8 +194,8 @@ function parseScope(raw: string): Scope {
  * How arguments are read:
  * 1. If `-h`, `--help`, `-v`, or `--version` appears anywhere in `argv`, it returns right away
  *    with `command: 'help'` or `command: 'version'`.
- * 2. Leading words that don't start with `-` set `command`, then any subcommand (`handoff` or
- *    `watch`), then any value (`handoff auto on` -> `value: 'on'`, `switch codex` -> `value: 'codex'`).
+ * 2. Leading words that don't start with `-` set `command`, then any subcommand (`context`,
+ *    `handoff`, or `watch`), then any value (`handoff auto on` -> `value: 'on'`, `switch codex` -> `value: 'codex'`).
  * 3. Command defaults are applied before reading flags (`init` -> `scope: 'global'`,
  *    `check` -> `check: true`, bare `watch` -> `subcommand: 'run'`).
  * 4. Remaining `--flag` options are read left-to-right; `--workspace` is turned into a full path.
@@ -246,7 +247,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   // Read leading non-flag words first: <command> [subcommand] [value].
   if (args[0] && !args[0].startsWith('-')) opts.command = args.shift()!;
-  if (opts.command === 'handoff' && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift()!;
+  if (['handoff', 'context'].includes(opts.command) && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift()!;
   // Bare `onesetup watch` runs the watcher in the foreground until Ctrl+C.
   if (opts.command === 'watch') opts.subcommand = args[0] && !args[0].startsWith('-') ? args.shift()! : 'run';
   if (opts.subcommand === 'auto' && args[0] && !args[0].startsWith('-')) opts.value = args.shift()!;

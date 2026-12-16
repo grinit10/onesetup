@@ -154,7 +154,7 @@ export interface McpRegistry {
 /**
  * Lifecycle events in `hooks.manifest.json` when clients can run your hook scripts.
  */
-export type HookEvent = 'SessionStart' | 'PreToolUse' | 'PostToolUse' | 'PreInvocation' | 'PostInvocation' | 'Stop';
+export type HookEvent = 'SessionStart' | 'PreToolUse' | 'PostToolUse' | 'PreInvocation' | 'PostInvocation' | 'PostModelRequest' | 'Stop';
 
 /**
  * One hook entry inside `hooks.manifest.json`.
@@ -648,6 +648,8 @@ export interface ClientAdapter {
   capabilities: ClientCapabilities;
   /** Stage global-scope updates for this client into `ctx.io`. */
   syncGlobal(ctx: SyncContext): void;
+  /** Syncs user hooks alone when a command changes an optional global hook. */
+  syncGlobalHooks?(ctx: SyncContext): void;
   /** Stage workspace-scope updates for this client into `ctx.io`. */
   syncWorkspace(ctx: SyncContext): void;
   /** Return file paths that may hold hand-written instructions before Onesetup takes over (used by `init --import`). */
