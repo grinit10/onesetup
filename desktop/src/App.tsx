@@ -245,7 +245,7 @@ export function App() {
   const current = loaded && loaded.scope === scope && (!workspace || loaded.workspace === workspace) ? loaded : null;
   const dashboard = current?.dashboard;
   const isSetUp = dashboard && (scope === 'workspace' ? dashboard.workspaceInitialized : dashboard.globalInitialized);
-  const status = isSetUp ? { changes: dashboard.check.changes.length, conflicts: dashboard.check.conflicts.length } : null;
+  const status = isSetUp ? { changes: dashboard.check.changes.length, conflicts: dashboard.check.conflicts.length, warnings: dashboard.check.warnings.length } : null;
   /** These pages are about the project as a whole, so there is no setup to choose. */
   const hasScope = activeTab !== 'handoff' && activeTab !== 'security';
 
@@ -256,6 +256,9 @@ export function App() {
       track('agents_synced', { scope, changes_count: res.changes.length, conflicts_count: res.conflicts.length });
       if (res.conflicts.length > 0) {
         return { kind: 'error', message: `${plural(res.changes.length, 'change')} made. ${plural(res.conflicts.length, 'conflict')} left alone; see Home.` };
+      }
+      if (res.warnings.length > 0) {
+        return { kind: 'error', message: `${plural(res.changes.length, 'change')} made. Review ${plural(res.warnings.length, 'sync warning')} on Home.` };
       }
       return res.changes.length === 0 ? 'Your agents were already up to date.' : `Your agents are up to date. ${plural(res.changes.length, 'change')} made.`;
     });
@@ -294,6 +297,14 @@ export function App() {
               })
             }
             onSyncNow={syncNow}
+            onMergeConflict={(message) =>
+              act(async () => {
+                const result = await api.mergeTextConflict({ ...opts, message });
+                if (!result.resolved) return { kind: 'error', message: 'The merge was saved. The conflict still needs attention on Home.' };
+                if (result.warnings.length > 0) return { kind: 'error', message: 'Conflict merged. Review the remaining sync warnings on Home.' };
+                return 'Merged the text into your shared setup and updated the agent.';
+              })
+            }
             notify={notify}
           />
         );
@@ -444,7 +455,24 @@ export function App() {
           />
         );
       case 'memory':
-        return <MemoryPage key={key} workspace={data.workspace} notify={notify} onDirtyChange={setDirty} onChanged={refresh} />;
+        return (
+          <MemoryPage
+            key={key}
+            workspace={data.workspace}
+            notify={notify}
+            onDirtyChange={setDirty}
+            onChanged={refresh}
+            onReviewConflicts={(project) => {
+              if (!mayLeave()) return;
+              if (project) {
+                localStorage.setItem(WORKSPACE_STORAGE_KEY, project);
+                setWorkspace(project);
+              }
+              setScope(project ? 'workspace' : 'global');
+              setActiveTab('overview');
+            }}
+          />
+        );
       case 'security':
         return <SecurityPage key={key} workspace={data.workspace} notify={notify} />;
       case 'backups':
@@ -456,14 +484,17 @@ export function App() {
             workspace={data.workspace}
             backups={data.backups}
             notify={notify}
-            onRestoreSnapshot={(id) =>
-              act(async () => {
+            onRestoreSnapshot={async (id) => {
+              let conflicts: string[] = [];
+              const ok = await act(async () => {
                 const res = await api.restoreSnapshot({ ...opts, id });
+                conflicts = res.conflicts;
                 track('backup_snapshot_restored', { scope: data.scope, files_restored: res.changes.length, conflicts_count: res.conflicts.length });
-                const skipped = res.conflicts.length > 0 ? ` ${plural(res.conflicts.length, 'file')} changed since then, so left alone.` : '';
+                const skipped = res.conflicts.length > 0 ? ` ${plural(res.conflicts.length, 'file')} skipped. Review the list below.` : '';
                 return { kind: skipped ? 'error' : 'success', message: `Undone. ${plural(res.changes.length, 'file')} put back.${skipped}` };
-              })
-            }
+              });
+              return ok ? conflicts : null;
+            }}
             onRestoreBackup={(backupFilePath, targetPath) =>
               act(async () => {
                 const res = await api.restoreBackupFile({ ...opts, backupFilePath, targetPath });
@@ -481,7 +512,7 @@ export function App() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={selectTab}
-        waiting={status ? status.changes + status.conflicts : 0}
+        waiting={status ? status.changes + status.conflicts + status.warnings : 0}
         counts={dashboard?.counts}
         inherited={dashboard?.inherited}
       />

@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, CircleAlert, Cloud, FolderOpen, Lock, RefreshCw } from 'lucide-react';
 import { EmptyState, More, PageHeader, Switch, card, primaryButton, secondaryButton } from '../components/ui';
-import type { InstructionPart, MemoryLocation, MemoryPageData, MemorySettings, MemoryTargetId, ProfileDocKind, SyncResult, WatchStatus } from '../types/ipc';
+import type { InstructionPart, MemoryLocation, MemoryPageData, MemorySettings, MemorySyncResult, MemoryTargetId, ProfileDocKind, SyncResult, WatchStatus } from '../types/ipc';
 import { folderName, plural } from '../words';
 
 /** Props passed to {@link MemoryPage}. */
@@ -28,6 +28,8 @@ interface MemoryPageProps {
   onDirtyChange: (dirty: boolean) => void;
   /** Reloads the rest of the app after a sync or save changed files on disk. */
   onChanged: () => Promise<void>;
+  /** Opens Home for the affected project, or the global setup when null. */
+  onReviewConflicts: (workspace: string | null) => void;
 }
 
 /** Extracts a readable string from an unknown thrown value. */
@@ -64,7 +66,8 @@ const MODE_LABELS: Record<MemoryLocation['mode'], string> = {
  * // => { kind: 'success', text: 'Saved. 1 change passed on to your agents.' }
  */
 function syncOutcome(res: SyncResult, done: string): { kind: 'success' | 'error'; text: string } {
-  if (res.conflicts.length > 0) return { kind: 'error', text: `${done} ${plural(res.conflicts.length, 'file')} left alone because it was changed elsewhere; see Home.` };
+  if (res.conflicts.length > 0) return { kind: 'error', text: `${done} ${plural(res.conflicts.length, 'conflict')} found. Review All projects on Home.` };
+  if (res.warnings.length > 0) return { kind: 'error', text: `${done} Review the sync warnings under All projects on Home.` };
   return { kind: 'success', text: `${done} ${res.changes.length > 0 ? `${plural(res.changes.length, 'change')} passed on to your agents.` : 'Your agents already had it.'}` };
 }
 
@@ -342,11 +345,12 @@ function Inventory({ locations }: { locations: MemoryLocation[] }) {
  * @param props - Component props; see {@link MemoryPageProps}.
  * @returns The memory & soul page view.
  */
-export function MemoryPage({ workspace, notify, onDirtyChange, onChanged }: MemoryPageProps) {
+export function MemoryPage({ workspace, notify, onDirtyChange, onChanged, onReviewConflicts }: MemoryPageProps) {
   /** Snapshot of profile docs, settings, watcher status, and memory inventory. */
   const [data, setData] = useState<MemoryPageData | null>(null);
   /** Disables buttons and switches while an IPC write or sync is in flight. */
   const [busy, setBusy] = useState(false);
+  const [conflictGroups, setConflictGroups] = useState<MemorySyncResult['conflictGroups']>([]);
   const api = window.onesetupApi;
 
   /** Fetches the latest Memory page data from the main process. */
@@ -391,12 +395,14 @@ export function MemoryPage({ workspace, notify, onDirtyChange, onChanged }: Memo
   const syncNow = () =>
     run(
       () => api.syncMemoryNow({ workspace }),
-      (res: { changes: string[]; conflicts: string[]; error: string | null }) =>
-        res.error
+      (res: MemorySyncResult) => {
+        setConflictGroups(res.conflictGroups);
+        return res.error
           ? { kind: 'error', text: res.error }
           : res.conflicts.length > 0
-            ? { kind: 'error', text: `${plural(res.conflicts.length, 'file')} left alone because it was changed elsewhere; see Home.` }
-            : { kind: 'success', text: res.changes.length > 0 ? `Synced. ${plural(res.changes.length, 'change')} made.` : 'Everything was already in step.' }
+            ? { kind: 'error', text: 'Memory sync found conflicts. Review the affected setups below.' }
+            : { kind: 'success', text: res.changes.length > 0 ? `Synced. ${plural(res.changes.length, 'change')} made.` : 'Everything was already in step.' };
+      }
     );
 
   return (
@@ -409,6 +415,23 @@ export function MemoryPage({ workspace, notify, onDirtyChange, onChanged }: Memo
           <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} /> Sync memory now
         </button>
       </PageHeader>
+      {conflictGroups.length > 0 && (
+        <section aria-label="Memory sync conflicts" className={card}>
+          <h2 className="text-sm font-semibold text-warning">Memory sync conflicts</h2>
+          <p className="text-xs text-muted-foreground">Open each affected setup on Home to review and resolve its conflicts.</p>
+          {conflictGroups.map(({ workspace: affectedWorkspace, messages }) => (
+            <div key={affectedWorkspace ?? 'global'} className="mt-2 text-xs [overflow-wrap:anywhere]">
+              <h3 className="font-semibold">{affectedWorkspace ?? 'All projects'}</h3>
+              <ul className="list-disc space-y-1 pl-5">
+                {messages.map((detail, index) => <li key={index}>{detail}</li>)}
+              </ul>
+              <button type="button" className={`${secondaryButton} mt-2`} onClick={() => onReviewConflicts(affectedWorkspace)}>
+                Review on Home
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
 
       {!data ? (
         <EmptyState>Loading...</EmptyState>

@@ -9,6 +9,11 @@ All notable changes to Onesetup are documented in this file.
 - `sync` and `init` never replace a folder that sits where a file such as `CLAUDE.md` belongs. They stop and name it instead.
 - A file where Onesetup or an agent keeps a folder no longer breaks the memory, sessions, and backups views. Where `sync` or `init` needs that folder, the error names the file and says what to do.
 - Undoing a failed sync restores a file that had just been replaced with a link to a folder.
+- Home now shows sync warnings and offers file locations and recovery guidance for instruction, profile, MCP server, hook, skill, and subagent conflicts.
+- Memory sync identifies conflicts by project and links to the affected setup. Undo lists individual files it skipped.
+
+### Added
+- Home can merge plain Markdown instruction and profile conflicts into the shared setup and sync the affected agent. Changed files are backed up.
 
 ## [0.3.0] - 2026-12-14
 

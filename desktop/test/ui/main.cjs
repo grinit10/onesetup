@@ -105,6 +105,44 @@ const TESTS = {
       return { shown, calls: testCalls.of('syncNow').map((c) => [c.scopeAll, c.dryRun ?? false]) };`);
     assert.deepEqual(result, { shown: 'updated CLAUDE.md', calls: [['workspace', true], ['workspace', false]] });
   },
+  'a conflict on Home lets users locate both files and run sync after merging': async (run) => {
+    const result = await run(`
+      await click('Locate agent file'); await click('Locate shared file');
+      const before = testCalls.of('syncNow').length;
+      await click('Update agents');
+      return { paths: testCalls.of('openPathInExplorer'), before, scope: testCalls.of('syncNow')[0]?.scopeAll };`);
+    assert.deepEqual(result, { paths: ['/home/.codex/AGENTS.md', '/home/.agents/AGENTS.md'], before: 0, scope: 'global' });
+  },
+  'an MCP conflict has file actions and type-specific guidance': async (run) => {
+    const result = await run(`
+      const row = await until(() => [...document.querySelectorAll('li')].find((li) => li.textContent.includes('a different MCP server')), 'MCP conflict');
+      for (const action of row.querySelectorAll('button')) action.click();
+      return { guidance: row.textContent.includes('give the shared server a different ID'), paths: testCalls.of('openPathInExplorer') };`);
+    assert.deepEqual(result, { guidance: true, paths: ['/home/.codex/config.toml', '/home/.agents/mcp.json'] });
+  },
+  'the selected Markdown conflict auto-merges only after confirmation': async (run) => {
+    const result = await run(`
+      answerConfirm(false); await click('Merge and sync');
+      const declined = testCalls.of('mergeTextConflict').length;
+      answerConfirm(true); await click('Merge and sync');
+      return { declined, calls: testCalls.of('mergeTextConflict'), otherSyncs: testCalls.of('syncNow').length };`);
+    assert.deepEqual(result, {
+      declined: 0,
+      calls: [{ scope: 'global', workspace: '/repo', message: '[global] /home/.codex/AGENTS.md has its own instructions that are not in AGENTS.md' }],
+      otherSyncs: 0,
+    });
+  },
+  'memory conflicts identify the affected project and Home shows sync warnings': async (run) => {
+    const result = await run(`
+      await click('Memory & soul'); await click('Sync memory now');
+      const panel = await element('[aria-label="Memory sync conflicts"]');
+      const project = panel.querySelector('h3').textContent;
+      const conflict = panel.textContent.includes('/watched/.claude/CLAUDE.md');
+      await click('Review on Home');
+      const warnings = (await element('[aria-label="Sync warnings"]')).textContent;
+      return { project, conflict, warnings, reportsSuccess: document.body.textContent.includes('Agents are up to date') };`);
+    assert.deepEqual(result, { project: '/watched', conflict: true, warnings: '[workspace] Hermes MCP servers were not synced: invalid YAML', reportsSuccess: false });
+  },
   'an agent that is not installed does not make a skill look unfinished': async (run) => {
     const result = await run(`
       await click('Skills'); await until(() => document.body.textContent.includes('Skill text'), 'the skill');
@@ -179,6 +217,12 @@ const TESTS = {
       return testCalls.of('readBackupFile');`);
     assert.deepEqual(result, [{ scope: 'workspace', workspace: '/repo', filePath: '/b/a.md' }]);
   },
+  'Undo lists the files it skipped after refreshing backups': async (run) => {
+    const result = await run(`
+      await click('Only repo'); await click('Undo & backups'); await click('Undo this change');
+      return (await element('[aria-label="Skipped files"]')).textContent;`);
+    assert.match(result, /\/repo\/a\.md was changed after this backup was made/);
+  },
   'the light and dark versions are remembered, and small text is readable in both': async (run) => {
     const result = await run(`
       const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -215,12 +259,12 @@ app.setPath('userData', userData);
 
 app.whenReady().then(async () => {
   let failed = 0;
-  for (const [name, body] of Object.entries(TESTS)) {
+  for (const [index, [name, body]] of Object.entries(TESTS).entries()) {
     const win = new BrowserWindow({
       show: false,
       width: 1320,
       height: 860,
-      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
+      webPreferences: { partition: `onesetup-ui-${index}`, preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
     });
     try {
       const problems = [];

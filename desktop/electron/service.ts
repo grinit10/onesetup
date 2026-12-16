@@ -26,6 +26,7 @@ import {
   ALL_ADAPTERS,
   assertResolvesInside,
   atomicWriteFile,
+  canMergeMarkdown,
   createScopePlan,
   getClientPaths,
   isDirectory,
@@ -407,6 +408,38 @@ export function syncNow(
     workspace: opts.workspace || process.cwd(),
     quiet: true,
   });
+}
+
+/** Appends reviewed plain Markdown from a current conflict, then syncs its adapter with normal ownership checks. */
+export function mergeTextConflict(opts: BaseServiceOpts & { message: string }): { resolved: boolean; warnings: string[] } {
+  const { home, platform, env, workspace, scope = 'global' } = opts;
+  if (scope !== 'global' && scope !== 'workspace') throw new Error('Choose one setup to merge.');
+  const check = runSync({ home, platform, env, workspace, scope, check: true, quiet: true });
+  const conflict = check.conflictDetails?.find((detail) => detail.message === opts.message && detail.kind === 'text');
+  if (!conflict?.autoMerge || !conflict.clientId) {
+    throw new Error('This conflict has changed or requires a manual merge. Refresh Home and compare the files.');
+  }
+
+  const boundary = scope === 'workspace' ? workspace || process.cwd() : home || os.homedir();
+  assertResolvesInside(conflict.sourcePath, boundary);
+  assertResolvesInside(conflict.clientPath, boundary);
+  const plan = planChange(opts, 'merge text conflict');
+  const clientText = plan.read(conflict.clientPath);
+  const shared = plan.read(conflict.sourcePath) ?? '';
+  const incoming = clientText?.replace(/^\uFEFF/, '');
+  if (!incoming?.trim() || !canMergeMarkdown(incoming) || shared.includes('\0') || shared.includes('\uFFFD')) {
+    throw new Error('These files require a manual merge. Compare them from Home.');
+  }
+  const separator = shared.length === 0 || shared.endsWith('\n\n') ? '' : shared.endsWith('\n') ? '\n' : '\n\n';
+  plan.writeText(conflict.sourcePath, shared + separator + incoming, 'shared Markdown');
+  plan.apply();
+
+  try {
+    const result = syncNow({ home, platform, env, workspace, scope, clientsArg: conflict.clientId });
+    return { resolved: !result.conflicts.includes(conflict.message), warnings: result.warnings };
+  } catch (err) {
+    throw new Error(`The merge was saved and backed up, but syncing failed. ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
 }
 
 /**
@@ -1199,9 +1232,9 @@ export function saveProfileDoc(opts: BaseServiceOpts & { id: ProfileDocKind; con
 }
 
 /** Sync memory now: everything in `~/.agents/`, and every project the watcher keeps in step. */
-export function syncMemoryNow(opts: BaseServiceOpts = {}): { changes: string[]; conflicts: string[]; error: string | null } {
-  const { changes, conflicts, error } = syncEverything({ home: opts.home, platform: opts.platform, env: opts.env, workspace: opts.workspace });
-  return { changes, conflicts, error };
+export function syncMemoryNow(opts: BaseServiceOpts = {}) {
+  const { changes, conflicts, conflictGroups, error } = syncEverything({ home: opts.home, platform: opts.platform, env: opts.env, workspace: opts.workspace });
+  return { changes, conflicts, conflictGroups, error };
 }
 
 /**

@@ -181,6 +181,7 @@ function registerIpc(): void {
     reportDesktopAdoption('init');
     return result;
   });
+  handle('onesetup:mergeTextConflict', (_e, opts) => service.mergeTextConflict(sanitizeOpts(opts)));
   handle('onesetup:getMcpServers', (_e, opts) => service.getMcpServers(sanitizeOpts(opts)));
   handle('onesetup:upsertMcpServer', (_e, opts) => service.upsertMcpServer(sanitizeOpts(opts)));
   handle('onesetup:toggleMcpServer', (_e, opts) => service.toggleMcpServer(sanitizeOpts(opts)));

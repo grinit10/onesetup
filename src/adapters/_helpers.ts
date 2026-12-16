@@ -32,7 +32,7 @@
  */
 import path from 'node:path';
 import { isGeneratedByOnesetup } from '../core/canonical.js';
-import { parseFrontmatter } from '../core/frontmatter.js';
+import { canMergeMarkdown, parseFrontmatter } from '../core/frontmatter.js';
 import { deepEqual, isSameLocation, normalizeEol, readTextFile, toPosix } from '../core/fs-utils.js';
 import { editJsonSection, isObject, parseJsonObject, readJsonFile, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, mergeMcpServers } from '../core/mcp.js';
@@ -136,7 +136,7 @@ export function syncRules(
   const { rulesContent, rulesPath } = ctx.canonical;
   // Many repositories link CLAUDE.md to AGENTS.md; writing through that link would destroy the canonical file.
   if (!rulesContent || isSameLocation(filePath, rulesPath)) return;
-  syncGeneratedFile(ctx, filePath, content, label, { source: rulesContent, what: 'instructions that are not in AGENTS.md', importsAgentsMd });
+  syncGeneratedFile(ctx, filePath, content, label, { source: rulesContent, sourcePath: rulesPath, what: 'instructions that are not in AGENTS.md', importsAgentsMd });
 }
 
 /**
@@ -155,6 +155,7 @@ export function syncRules(
  * @param label - Short description shown in dry-run/plan output.
  * @param options - Rules for checking existing non-generated files.
  * @param options.source - Shared source text (`AGENTS.md` or profile doc) used to check whether existing text is already covered.
+ * @param options.sourcePath - Shared file where users can merge their existing text.
  * @param options.what - Short phrase describing what would be lost (for example `'instructions that are not in AGENTS.md'`).
  * @param options.importsAgentsMd - Optional regex matching an import directive that already references `AGENTS.md`.
  */
@@ -163,14 +164,16 @@ export function syncGeneratedFile(
   filePath: string,
   content: string,
   label: string,
-  { source, what, importsAgentsMd }: { source: string; what: string; importsAgentsMd?: RegExp | undefined }
+  { source, sourcePath, what, importsAgentsMd }: { source: string; sourcePath?: string; what: string; importsAgentsMd?: RegExp | undefined }
 ): void {
   const current = ctx.io.read(filePath);
   if (current !== null && !isGeneratedByOnesetup(current) && !ctx.adopt) {
     // Respect hand-written files that explicitly import AGENTS.md rather than duplicating content.
     if (importsAgentsMd?.test(current)) return;
     if (!source.includes(rulesBody(current))) {
-      ctx.conflicts.push(`${filePath} has its own ${what}`);
+      const message = `${filePath} has its own ${what}`;
+      ctx.conflicts.push(message);
+      if (sourcePath) ctx.conflictDetails?.push({ message, kind: 'text', clientPath: filePath, sourcePath, autoMerge: canMergeMarkdown(current) });
       return;
     }
   }
@@ -261,7 +264,9 @@ export function editJson(
  */
 export function reportMcpConflicts(ctx: SyncContext, client: ClientId, filePath: string, ids: string[]): void {
   for (const id of ids) {
-    ctx.conflicts.push(`${client} already has a different MCP server called "${id}" in ${filePath}`);
+    const message = `${client} already has a different MCP server called "${id}" in ${filePath}`;
+    ctx.conflicts.push(message);
+    ctx.conflictDetails?.push({ message, kind: 'mcp', clientPath: filePath, sourcePath: path.join(ctx.canonical.root, 'mcp.json') });
   }
 }
 
@@ -399,7 +404,9 @@ export function syncAgents(
       isGeneratedByOnesetup(current) ||
       normalizeEol(current) === content;
     if (!mayWrite) {
-      ctx.conflicts.push(`${filePath} is a subagent Onesetup did not create`);
+      const message = `${filePath} is a subagent Onesetup did not create`;
+      ctx.conflicts.push(message);
+      ctx.conflictDetails?.push({ message, kind: 'subagent', clientPath: filePath, sourcePath: path.join(ctx.canonical.root, 'subagents') });
       continue;
     }
     ctx.io.writeText(filePath, content, `${client} subagent ${agent.name}`);

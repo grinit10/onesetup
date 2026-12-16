@@ -94,6 +94,12 @@ export function parseFrontmatter(mdText: string): ParsedFrontmatter {
   return { meta, body: (match[2] ?? '').trim() };
 }
 
+/** Whether Markdown can be appended to another document without moving file-level metadata or invalid text. */
+export function canMergeMarkdown(text: string): boolean {
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  return !normalized.includes('\0') && !normalized.includes('\uFFFD') && !/^---[ \t]*\n/.test(normalized.trimStart());
+}
+
 /**
  * Formats a string for YAML so any YAML parser reads back the exact same string.
  *

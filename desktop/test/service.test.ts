@@ -22,6 +22,7 @@ import {
   initHandoff,
   initScope,
   listBackups,
+  mergeTextConflict,
   readBackupFile,
   readSkill,
   restoreBackupFile,
@@ -107,6 +108,79 @@ test('the global Claude rules preview includes the profile that sync writes', (t
   assert.match(preview, /Keep examples short/);
   syncNow(opts);
   assert.equal(fs.readFileSync(path.join(opts.home, '.claude', 'CLAUDE.md'), 'utf8'), preview);
+});
+
+test('Home safely auto-merges a current instruction conflict with backups', (t) => {
+  const opts = { ...sandbox(t), clientsArg: 'claude-code' };
+  initScope(opts);
+  const clientPath = path.join(opts.home, '.claude', 'CLAUDE.md');
+  const sourcePath = path.join(opts.root, 'AGENTS.md');
+  const existing = 'Use a local formatter.\n';
+  fs.mkdirSync(path.dirname(clientPath), { recursive: true });
+  fs.writeFileSync(clientPath, existing);
+
+  const { check } = getDashboard(opts);
+  const message = `[global] ${clientPath} has its own instructions that are not in AGENTS.md`;
+  assert.ok(check.conflicts.includes(message));
+  assert.deepEqual(check.conflictDetails, [{ message, clientPath, sourcePath, kind: 'text', autoMerge: true, clientId: 'claude-code' }]);
+  assert.equal(fs.readFileSync(clientPath, 'utf8'), existing);
+
+  const before = fs.readFileSync(sourcePath, 'utf8');
+  assert.deepEqual(mergeTextConflict({ ...opts, message }), { resolved: true, warnings: [] });
+  assert.ok(fs.readFileSync(sourcePath, 'utf8').startsWith(before));
+  assert.match(fs.readFileSync(clientPath, 'utf8'), /Use a local formatter\./);
+  assert.deepEqual(getDashboard(opts).check.conflicts, []);
+  const backedUp = listBackups(opts).flatMap((snapshot) => snapshot.files);
+  assert.ok(backedUp.some((file) => fs.readFileSync(file.fullPath, 'utf8') === before));
+  assert.ok(backedUp.some((file) => fs.readFileSync(file.fullPath, 'utf8') === existing));
+  assert.throws(() => mergeTextConflict({ ...opts, message }), /has changed/);
+
+  fs.writeFileSync(clientPath, '---\nname: local\n---\nDifferent instructions.\n');
+  assert.equal(getDashboard(opts).check.conflictDetails?.[0]?.autoMerge, false);
+  assert.throws(() => mergeTextConflict({ ...opts, message }), /requires a manual merge/);
+});
+
+test('auto-merging Hermes soul leaves unrelated client conflicts for review', (t) => {
+  const opts = sandbox(t);
+  const hermesHome = path.join(opts.home, '.hermes');
+  opts.env.HERMES_HOME = hermesHome;
+  initScope({ ...opts, clientsArg: 'claude-code,hermes' });
+  const agentSoul = path.join(hermesHome, 'SOUL.md');
+  const sharedSoul = path.join(opts.root, 'SOUL.md');
+  const claudePath = path.join(opts.home, '.claude', 'CLAUDE.md');
+  fs.mkdirSync(hermesHome, { recursive: true });
+  fs.mkdirSync(path.dirname(claudePath), { recursive: true });
+  fs.writeFileSync(agentSoul, 'Keep local replies short.\n');
+  fs.writeFileSync(sharedSoul, 'Use plain language.\n');
+  fs.writeFileSync(claudePath, 'A separate Claude instruction.\n');
+
+  const entry = getDashboard(opts).check.conflictDetails?.find((detail) => detail.clientPath === agentSoul);
+  assert.ok(entry?.autoMerge);
+  assert.equal(mergeTextConflict({ ...opts, message: entry.message }).resolved, true);
+  assert.match(fs.readFileSync(sharedSoul, 'utf8'), /Use plain language\.\s+Keep local replies short\./);
+  assert.match(fs.readFileSync(agentSoul, 'utf8'), /Keep local replies short/);
+  assert.equal(fs.readFileSync(claudePath, 'utf8'), 'A separate Claude instruction.\n');
+});
+
+test('Home exposes MCP conflict locations and adapter warnings', (t) => {
+  const opts = sandbox(t);
+  const hermesHome = path.join(opts.home, '.hermes');
+  opts.env.HERMES_HOME = hermesHome;
+  initScope({ ...opts, clientsArg: 'claude-code,hermes' });
+  upsertMcpServer({ ...opts, id: 'local', def: { transport: 'stdio', command: 'shared-tool' } });
+  const clientPath = path.join(opts.home, '.claude.json');
+  fs.writeFileSync(clientPath, JSON.stringify({ mcpServers: { local: { command: 'local-tool' } } }));
+  fs.mkdirSync(hermesHome, { recursive: true });
+  fs.writeFileSync(path.join(hermesHome, 'config.yaml'), 'mcp_servers: [');
+
+  const { check } = getDashboard(opts);
+  assert.deepEqual(check.conflictDetails, [{
+    message: `[global] claude-code already has a different MCP server called "local" in ${clientPath}`,
+    kind: 'mcp',
+    clientPath,
+    sourcePath: path.join(opts.root, 'mcp.json'),
+  }]);
+  assert.match(check.warnings.join('\n'), /Hermes MCP servers were not synced/);
 });
 
 test('an archived handoff alone is not a global setup', (t) => {

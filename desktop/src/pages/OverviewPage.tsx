@@ -33,12 +33,22 @@ interface OverviewPageProps {
   onInitScope: (importExisting: boolean) => Promise<boolean>;
   /** Syncs the active scope's canonical files out to all configured agents. */
   onSyncNow: () => Promise<boolean>;
+  /** Keeps the agent's Markdown in the shared file and syncs the affected agent. */
+  onMergeConflict: (message: string) => Promise<boolean>;
   /** Shows a toast banner in the desktop app. */
   notify: (kind: 'success' | 'error', message: string) => void;
 }
 
 /** `localStorage` key used to remember that the user dismissed the 3-step intro banner. */
 const INTRO_KEY = 'onesetup.desktop.introSeen';
+
+const CONFLICT_GUIDANCE = {
+  text: 'Copy the agent file’s existing content into the shared file and save it.',
+  mcp: 'Compare the server settings. Make the definitions match, or give the shared server a different ID.',
+  hook: 'Compare the hook settings. To keep both hooks, give the shared hook a different ID.',
+  skill: 'Compare the skill folders. Make their contents match, or rename the shared skill folder to keep both.',
+  subagent: 'Compare the subagent definitions. To keep both, give the shared definition a different name.',
+};
 
 /** Plain-English 3-step overview shown to first-time users until dismissed. */
 const STEPS = [
@@ -86,12 +96,13 @@ function amount(part: SetupPart, own: number, shared: number | null): string {
  * @param props - Component props; see {@link OverviewPageProps}.
  * @returns The Home dashboard view.
  */
-export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSyncNow, notify }: OverviewPageProps) {
+export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSyncNow, onMergeConflict, notify }: OverviewPageProps) {
   /** Whether the user has previously dismissed the "How Onesetup works" banner. */
   const [introSeen, setIntroSeen] = useState(() => localStorage.getItem(INTRO_KEY) !== null);
   /** Dry-run sync preview returned when the user clicks "Show the changes first". */
   const [preview, setPreview] = useState<SyncResult | null>(null);
   const { check, doctor, counts, inherited, configuredClients } = dashboard;
+  const conflictDetails = new Map(check.conflictDetails?.map((conflict) => [conflict.message, conflict]));
   const isInit = scope === 'workspace' ? dashboard.workspaceInitialized : dashboard.globalInitialized;
   const root = scope === 'workspace' ? dashboard.workspaceRoot : dashboard.globalRoot;
   const project = folderName(dashboard.workspace);
@@ -107,6 +118,14 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
   const showChanges = async () => {
     try {
       setPreview(await window.onesetupApi.syncNow({ scope, workspace: dashboard.workspace, dryRun: true, scopeAll: scope }));
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const showFile = async (filePath: string) => {
+    try {
+      await window.onesetupApi.openPathInExplorer(filePath);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));
     }
@@ -131,7 +150,7 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
         </button>
       </div>
     </>
-  ) : check.changes.length === 0 && check.conflicts.length === 0 ? (
+  ) : check.changes.length === 0 && check.conflicts.length === 0 && check.warnings.length === 0 ? (
     <>
       <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
         <CheckCircle2 className="h-5 w-5 text-success" />
@@ -143,7 +162,7 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
     <>
       <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
         <AlertTriangle className="h-5 w-5 text-warning" />
-        {check.changes.length > 0 ? `${plural(check.changes.length, 'change')} your agents do not have yet` : 'Some files need your attention'}
+        {check.changes.length > 0 ? `${plural(check.changes.length, 'change')} your agents do not have yet` : 'Some setup needs your attention'}
       </h2>
       {check.changes.length > 0 && (
         <>
@@ -160,15 +179,57 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
       )}
       {check.conflicts.length > 0 && (
         <div className="w-full text-xs text-warning">
-          <p>Conflicts. Onesetup left these alone, so nothing of yours is overwritten:</p>
-          <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto">
-            {check.conflicts.map((c) => (
-              <li key={c} className="rounded-md bg-background px-2.5 py-1.5 [overflow-wrap:anywhere]">
-                {c}
-              </li>
-            ))}
+          {conflictDetails.size > 0 && (
+            <p>Review the items below, then choose Update agents after making changes.</p>
+          )}
+          <ul className="mt-1.5 max-h-60 space-y-1 overflow-y-auto">
+            {check.conflicts.map((message) => {
+              const conflict = conflictDetails.get(message);
+              return (
+                <li key={message} className="space-y-2 rounded-md bg-background px-2.5 py-1.5 [overflow-wrap:anywhere]">
+                  <p>{message}</p>
+                  {conflict && (
+                    <>
+                      <p>{CONFLICT_GUIDANCE[conflict.kind]}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {conflict.autoMerge && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className={primaryButton}
+                            onClick={() => {
+                              if (window.confirm('Add the agent’s text to the shared file and update this agent? Onesetup saves backups of changed files.')) {
+                                void onMergeConflict(message);
+                              }
+                            }}
+                          >
+                            Merge and sync
+                          </button>
+                        )}
+                        <button type="button" className={secondaryButton} onClick={() => void showFile(conflict.clientPath)}>
+                          {conflict.kind === 'skill' ? 'Locate agent skill folder' : 'Locate agent file'}
+                        </button>
+                        <button type="button" className={secondaryButton} onClick={() => void showFile(conflict.sourcePath)}>
+                          {conflict.kind === 'skill' || conflict.kind === 'subagent' ? 'Locate shared folder' : 'Locate shared file'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
+          {conflictDetails.size > 0 && check.changes.length === 0 && (
+            <button type="button" disabled={busy} onClick={() => void onSyncNow()} className={`${primaryButton} mt-3`}>
+              Update agents
+            </button>
+          )}
         </div>
+      )}
+      {check.warnings.length > 0 && (
+        <ul aria-label="Sync warnings" className="space-y-1 text-xs text-warning [overflow-wrap:anywhere]">
+          {check.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+        </ul>
       )}
     </>
   );

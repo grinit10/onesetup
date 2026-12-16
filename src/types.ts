@@ -596,6 +596,8 @@ export interface DetectedClient {
  * `ctx.io` (a {@link Plan}). That way, if any adapter throws or fails, nothing is written to disk.
  */
 export interface SyncContext {
+  /** Paths and recovery guidance for conflicts reported to the user. */
+  conflictDetails?: SyncConflictDetail[];
   /** Scope currently being synced (`'global'` or `'workspace'`). */
   scope: ActiveScope;
   /** Host OS platform (`process.platform`, or an override in tests). */
@@ -748,6 +750,8 @@ export interface SyncOptions extends PathResolveOptions {
  * Summary returned by {@link runSync}.
  */
 export interface SyncResult {
+  /** Conflicts with a client path and a shared source the user can review. */
+  conflictDetails?: SyncConflictDetail[];
   /** True when everything already matches (no pending changes and no conflicts). */
   inSync: boolean;
   /** Paths or short descriptions of files changed (or planned in dry-run/check mode). */
@@ -766,6 +770,18 @@ export interface SyncResult {
   syncedAdapters: Partial<Record<'global' | 'workspace', ClientId[]>>;
   /** Exit code (`0` when clean/in sync, `1` when `check` finds drift or sync fails). */
   exitCode: number;
+}
+
+/** File locations and recovery type for a sync conflict. */
+export interface SyncConflictDetail {
+  message: string;
+  clientPath: string;
+  sourcePath: string;
+  kind: 'text' | 'mcp' | 'hook' | 'skill' | 'subagent';
+  /** True for text that can be appended as plain Markdown. */
+  autoMerge?: boolean;
+  /** Adapter that reported the conflict. */
+  clientId?: ClientId;
 }
 
 /**

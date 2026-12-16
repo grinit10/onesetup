@@ -18,6 +18,7 @@
  */
 import path from 'node:path';
 import { errorMessage, isSameLocation } from '../core/fs-utils.js';
+import { profilePath } from '../core/profile.js';
 import { syncSkillsDirectory } from '../core/skills.js';
 import type { ClientAdapter, ProfileDocId, SyncContext } from '../types.js';
 import { importMcpJson, syncGeneratedFile, syncManagedBlock, syncMcpJson } from './_helpers.js';
@@ -64,6 +65,7 @@ export const openclawAdapter: ClientAdapter = {
       if (!text) continue;
       syncGeneratedFile(ctx, path.join(p.workspace, file), `${PROFILE_HEADER(file)}\n\n${text}\n`, `OpenClaw ${file}`, {
         source: text,
+        sourcePath: profilePath(ctx.paths.canonical.globalRoot, id),
         what: `text that is not in ~/.agents/${file}`,
       });
     }

@@ -238,6 +238,8 @@ export interface WatchSyncReport {
   changes: string[];
   /** Conflict messages for human-managed files left untouched. */
   conflicts: string[];
+  /** Conflicts grouped by project, with null representing the global setup. */
+  conflictGroups: Array<{ workspace: string | null; messages: string[] }>;
   /** Combined error text if any scope threw during sync, or `null` when all succeeded. */
   error: string | null;
 }
@@ -251,19 +253,26 @@ export interface WatchSyncReport {
  */
 export function syncEverything(opts: PathResolveOptions = {}): WatchSyncReport {
   const { home, platform, env, globalRoot } = resolve(opts);
-  const report: WatchSyncReport = { at: new Date().toISOString(), changes: [], conflicts: [], error: null };
+  const report: WatchSyncReport = { at: new Date().toISOString(), changes: [], conflicts: [], conflictGroups: [], error: null };
+  const globalConflicts = new Set<string>();
   const errors: string[] = [];
   const run = (workspace: string, scope: 'global' | 'all'): void => {
     try {
       const result = runSync({ scope, home, platform, env, workspace, quiet: true });
       report.changes.push(...result.changes);
       report.conflicts.push(...result.conflicts);
+      const projectConflicts = result.conflicts.filter((message) => message.startsWith('[workspace] '));
+      if (projectConflicts.length > 0) report.conflictGroups.push({ workspace, messages: projectConflicts });
+      for (const message of result.conflicts) {
+        if (message.startsWith('[global] ')) globalConflicts.add(message);
+      }
     } catch (err) {
       errors.push(`${workspace === home ? 'global' : workspace}: ${errorMessage(err)}`);
     }
   };
   if (isInitialized(globalRoot)) run(home, 'global');
   for (const repo of listWatchedWorkspaces(opts)) run(repo, 'all');
+  if (globalConflicts.size > 0) report.conflictGroups.unshift({ workspace: null, messages: [...globalConflicts] });
   report.error = errors.length > 0 ? redactSecrets(errors.join('\n')) : null;
   return report;
 }

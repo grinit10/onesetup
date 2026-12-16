@@ -14,7 +14,7 @@
  */
 import { errorMessage } from '../core/fs-utils.js';
 import { mergeMcpServers } from '../core/mcp.js';
-import { meaningfulText } from '../core/profile.js';
+import { meaningfulText, profilePath } from '../core/profile.js';
 import { findImportableSkills, syncSkillsDirectory } from '../core/skills.js';
 import { editYamlSection, readYamlSection } from '../core/yaml.js';
 import type { ClientAdapter, SyncContext } from '../types.js';
@@ -105,7 +105,11 @@ export const hermesAdapter: ClientAdapter = {
     if (soul) {
       const { profile, agentsMdContent } = ctx.canonical;
       const source = [profile.soul, profile.identity, profile.tools, agentsMdContent].join('\n\n');
-      syncGeneratedFile(ctx, p.soul, soul, 'Hermes SOUL.md', { source, what: 'soul that is not in ~/.agents/SOUL.md' });
+      syncGeneratedFile(ctx, p.soul, soul, 'Hermes SOUL.md', {
+        source,
+        sourcePath: profilePath(ctx.paths.canonical.globalRoot, 'soul'),
+        what: 'soul that is not in ~/.agents/SOUL.md',
+      });
     }
     syncSkillsDirectory(ctx, 'hermes', p.skills);
     syncHermesMcp(ctx, p.config);
