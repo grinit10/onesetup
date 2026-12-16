@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ALL_ADAPTERS } from '../adapters/index.js';
 import { isInitialized, loadMcpRegistry } from '../core/canonical.js';
-import { errorMessage, isSameLocation } from '../core/fs-utils.js';
+import { errorMessage, isDirectory, isSameLocation } from '../core/fs-utils.js';
 import { git, isGitIgnored } from '../core/git.js';
 import { isObject, parseJsonObject, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, isRemoteServer } from '../core/mcp.js';
@@ -318,6 +318,10 @@ export function runAudit({
   /** Recursively scan a skills, hooks, or agents directory while skipping symlinked duplicates and giant folders. */
   const checkTextDir = (s: ActiveScope, dir: string | undefined): void => {
     if (!dir || !fs.existsSync(dir)) return;
+    if (!isDirectory(dir)) {
+      unreadable.push(`${dir}: skipped because it is a file, not a folder`);
+      return;
+    }
     // Skills are usually linked from one place into every client.
     const real = foldPath(fs.realpathSync(dir));
     if (seenDirs.has(real)) return;

@@ -30,7 +30,7 @@ import type {
   SubagentDef,
 } from '../types.js';
 import { parseFrontmatter } from './frontmatter.js';
-import { normalizeEol } from './fs-utils.js';
+import { assertFolderPath, isDirectory, normalizeEol, readTextFile } from './fs-utils.js';
 import { isObject, readJsonFile } from './jsonc.js';
 import { isRemoteServer } from './mcp.js';
 import { assertSafeFileName, isInside, normalizeHookScript } from './names.js';
@@ -154,9 +154,23 @@ function assertReadInside(target: string, workspace: string): void {
   }
 }
 
+/**
+ * Checks whether a shared folder exists, and stops if something else has its name. Reading it as empty
+ * instead would make sync remove everything it had already shared from that folder.
+ *
+ * @param dir - Shared folder such as `.agents/skills`.
+ * @returns `true` if the folder exists, or `false` if nothing is there.
+ * @throws {Error} If `dir` is a file.
+ */
+function sharedFolderExists(dir: string): boolean {
+  if (!fs.existsSync(dir)) return false;
+  assertFolderPath(dir);
+  return true;
+}
+
 export function loadSubagents(canonicalRoot: string, workspaceBoundary: string | null = null): SubagentDef[] {
   const dir = path.join(canonicalRoot, 'subagents');
-  if (!fs.existsSync(dir)) return [];
+  if (!sharedFolderExists(dir)) return [];
   // Compare names in lowercase so collisions are caught even on case-sensitive Linux before syncing to Windows/macOS.
   const seen = new Map<string, string>();
   return fs
@@ -166,7 +180,7 @@ export function loadSubagents(canonicalRoot: string, workspaceBoundary: string |
     .map((file) => {
       const filePath = path.join(dir, file);
       if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
-      const parsed = parseFrontmatter(fs.readFileSync(filePath, 'utf8'));
+      const parsed = parseFrontmatter(readTextFile(filePath) ?? '');
       const name = String(parsed.meta.name || file.replace(/\.md$/, ''));
       assertSafeFileName(name, `subagent (${filePath})`);
       const other = seen.get(name.toLowerCase());
@@ -261,7 +275,7 @@ export function loadProfile(globalRoot: string): Record<ProfileDocId, string> {
   return Object.fromEntries(
     PROFILE_IDS.map((id) => {
       const file = profilePath(globalRoot, id);
-      return [id, meaningfulText(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')];
+      return [id, meaningfulText(readTextFile(file) ?? '')];
     })
   ) as Record<ProfileDocId, string>;
 }
@@ -278,7 +292,7 @@ export function loadProfile(globalRoot: string): Record<ProfileDocId, string> {
  * @returns `true` if `canonicalRoot` contains actual config or asset files beyond runtime folders.
  */
 export function isInitialized(canonicalRoot: string): boolean {
-  if (!fs.existsSync(canonicalRoot)) return false;
+  if (!isDirectory(canonicalRoot)) return false;
   return fs.readdirSync(canonicalRoot).some((name) => !['memory', '.backups', '.state'].includes(name));
 }
 
@@ -317,11 +331,11 @@ export function loadCanonicalRoot(
 
   const rulesPath = getRulesPath(canonicalRoot, scope);
   if (workspaceBoundary) assertReadInside(rulesPath, workspaceBoundary);
-  const rulesContent = fs.existsSync(rulesPath) ? normalizeEol(fs.readFileSync(rulesPath, 'utf8')).trim() : '';
+  const rulesContent = normalizeEol(readTextFile(rulesPath) ?? '').trim();
 
   const skillsDir = path.join(canonicalRoot, 'skills');
   const skills = new Map<string, string>();
-  if (fs.existsSync(skillsDir)) {
+  if (sharedFolderExists(skillsDir)) {
     for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
       if (ignoredDirs.has(entry.name)) continue;
       // Accept symlinks to skill folders as well as normal directories.

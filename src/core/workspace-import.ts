@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ClientAdapter, ClientId, ClientPathsMap, McpServerDef } from '../types.js';
 import { parseFrontmatter } from './frontmatter.js';
-import { lstatOrNull } from './fs-utils.js';
+import { isDirectory, lstatOrNull } from './fs-utils.js';
 import { checkGitIgnore } from './git.js';
 import { isInside } from './names.js';
 
@@ -48,7 +48,7 @@ const VARIABLE = /\$\{|\{env:|\{file:/;
  * @returns Sorted file paths, or `[]` if `dir` does not exist.
  */
 function listFiles(dir: string, pattern: RegExp): string[] {
-  if (!fs.existsSync(dir)) return [];
+  if (!isDirectory(dir)) return [];
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -138,7 +138,7 @@ export function findWorkspaceConfig(args: {
 
   for (const dir of ['.claude/skills', '.cursor/skills', '.github/skills', '.claude/agents', '.cursor/agents']) {
     const full = path.join(workspace, dir);
-    if (!fs.existsSync(full)) continue;
+    if (!isDirectory(full)) continue;
     const count = fs.readdirSync(full, { withFileTypes: true }).filter((e) => !e.isSymbolicLink()).length;
     if (count === 0) continue;
     // Syncing replaces a shared skill with a link that only works on this machine, so moving a committed one is the user's choice.

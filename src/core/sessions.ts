@@ -35,7 +35,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { isSameLocation, realLocation } from './fs-utils.js';
+import { isDirectory, isSameLocation, realLocation } from './fs-utils.js';
 import { isObject, type JsonObject } from './jsonc.js';
 import { isInside } from './names.js';
 import { resolveAgentHomes, resolveAntigravityConversations, resolveHermesHome } from './paths.js';
@@ -163,7 +163,7 @@ function newestFirst(files: string[]): string[] {
 
 /** Returns names of immediate subdirectories inside `dir`, or `[]` if `dir` does not exist. */
 function subdirs(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
+  if (!isDirectory(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
 }
 
@@ -504,7 +504,7 @@ function geminiFiles({ root, home, env }: SessionLookup): string[] {
   const files = subdirs(base).flatMap((project) => {
     if (!geminiProjectRoot(path.join(base, project), root)) return [];
     const chats = path.join(base, project, 'chats');
-    if (!fs.existsSync(chats)) return [];
+    if (!isDirectory(chats)) return [];
     return fs.readdirSync(chats).filter((f) => /^session-.*\.jsonl?$/.test(f)).map((f) => path.join(chats, f));
   });
   return newestFirst(files);
@@ -618,7 +618,7 @@ function cursorFiles({ root, home }: SessionLookup): string[] {
   const base = path.join(home, '.cursor', 'projects');
   const files = subdirs(base).filter((name) => isCursorProject(path.join(base, name), root)).flatMap((name) => {
     const dir = path.join(base, name, 'agent-transcripts');
-    if (!fs.existsSync(dir)) return [];
+    if (!isDirectory(dir)) return [];
     const flat = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dir, f));
     const nested = subdirs(dir).flatMap((id) => [`${id}.jsonl`, 'transcript.jsonl'].map((f) => path.join(dir, id, f))).filter((f) => fs.existsSync(f));
     return [...flat, ...nested];
@@ -791,7 +791,7 @@ const ANTIGRAVITY_EDITS = new Set(['write_file', 'edit_file', 'write_to_file', '
 /** Antigravity conversation databases, newest first. Which folder each one belongs to is checked when it is read. */
 function antigravityFiles({ home }: SessionLookup): string[] {
   const dir = resolveAntigravityConversations(home);
-  if (!fs.existsSync(dir)) return [];
+  if (!isDirectory(dir)) return [];
   return newestFirst(fs.readdirSync(dir).filter((f) => f.endsWith('.db')).map((f) => path.join(dir, f)));
 }
 

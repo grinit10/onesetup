@@ -79,7 +79,7 @@ export { assertResolvesInside } from './core/plan.js';
 // Core detection, config parsing, safe file writes, and path helpers
 export { detectInstalledClients, detectWorkspaceClients } from './core/detect.js';
 export { parseFrontmatter, renderFrontmatter } from './core/frontmatter.js';
-export { atomicWriteFile, uniquePath } from './core/fs-utils.js';
+export { atomicWriteFile, isDirectory, readTextIfFile, uniquePath } from './core/fs-utils.js';
 export { findExecutable } from './core/exec.js';
 export { getConfigPath, isInitialized, resolveSettings } from './core/canonical.js';
 export { editJsonSection, readJsonFile } from './core/jsonc.js';

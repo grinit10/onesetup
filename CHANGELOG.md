@@ -4,6 +4,12 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- The desktop app opens a project whose `.agents/skills` or `.agents/subagents` is a file, which is how Git checks out a linked folder on Windows when symlinks are turned off. Home shows how to restore the link, and `onesetup audit` no longer stops at such a file ([#19](https://github.com/grinit10/onesetup/issues/19)).
+- `sync` and `init` never replace a folder that sits where a file such as `CLAUDE.md` belongs. They stop and name it instead.
+- A file where Onesetup or an agent keeps a folder no longer breaks the memory, sessions, and backups views. Where `sync` or `init` needs that folder, the error names the file and says what to do.
+- Undoing a failed sync restores a file that had just been replaced with a link to a folder.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

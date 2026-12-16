@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ClientId, ClientPathsMap, MemoryTargetId, SyncContext } from '../types.js';
 import { isGeneratedByOnesetup, isInitialized } from './canonical.js';
-import { isSameLocation } from './fs-utils.js';
+import { isDirectory, isSameLocation } from './fs-utils.js';
 import {
   claudeMemoryStore,
   claudeProjectDirs,
@@ -92,14 +92,14 @@ interface HermesHome {
 function hermesHomes(paths: ClientPathsMap): HermesHome[] {
   const p = paths.hermes.global;
   const homes: HermesHome[] = [{ id: 'hermes', label: 'Hermes', dir: p.home, config: p.config }];
-  if (fs.existsSync(p.profiles)) {
+  if (isDirectory(p.profiles)) {
     for (const e of fs.readdirSync(p.profiles, { withFileTypes: true })) {
       if (!e.isDirectory()) continue;
       const dir = path.join(p.profiles, e.name);
       homes.push({ id: `hermes:${e.name}`, label: `Hermes profile ${e.name}`, dir, config: path.join(dir, 'config.yaml') });
     }
   }
-  return homes.filter((h) => fs.existsSync(path.join(h.dir, 'memories')));
+  return homes.filter((h) => isDirectory(path.join(h.dir, 'memories')));
 }
 
 /**
@@ -179,7 +179,7 @@ export function planGlobalMemory(ctx: SyncContext, adapters: readonly ClientId[]
   const root = ctx.canonical.root;
   const oc = paths.openclaw.global;
   const hermes = targetOn(ctx, adapters, 'hermes', ['hermes']) ? hermesHomes(paths) : [];
-  const openclaw = targetOn(ctx, adapters, 'openclaw', ['openclaw']) && fs.existsSync(oc.workspace);
+  const openclaw = targetOn(ctx, adapters, 'openclaw', ['openclaw']) && isDirectory(oc.workspace);
   const antigravityRules = paths.antigravity.global.rules;
   const geminiRules = paths['gemini-cli'].global.rules;
   // Antigravity and Gemini CLI both target `~/.gemini/GEMINI.md` by default unless `GEMINI_CLI_HOME` overrides it.

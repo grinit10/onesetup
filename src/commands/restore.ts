@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sha256 } from '../core/fs-utils.js';
+import { isDirectory, sha256 } from '../core/fs-utils.js';
 import { isObject, readJsonFile, type JsonObject } from '../core/jsonc.js';
 import { isInside, isSafeFileName } from '../core/names.js';
 import { getClientPaths } from '../core/paths.js';
@@ -69,7 +69,7 @@ function isSafeBackupName(name: unknown): name is string {
  */
 export function listBackupSummaries(scope: ActiveScope, options: PathResolveOptions = {}): BackupSummary[] {
   const dir = path.join(canonicalRootFor(scope, options), '.backups');
-  if (!fs.existsSync(dir)) return [];
+  if (!isDirectory(dir)) return [];
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory())

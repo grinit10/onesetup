@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import JSON5 from 'json5';
+import { isDirectory } from './fs-utils.js';
 import { isObject } from './jsonc.js';
 import type { ClientPathsMap, PathResolveOptions } from '../types.js';
 
@@ -78,7 +79,7 @@ export function resolveClaudeDesktopConfig({
     const localAppData = envDir(env.LOCALAPPDATA, home, p) ?? p.join(home, 'AppData', 'Local');
     const claudeDataDir = p.join(localAppData, 'Claude-Data');
     const candidates: Array<{ path: string; mtimeMs: number }> = [];
-    if (fs.existsSync(claudeDataDir)) {
+    if (isDirectory(claudeDataDir)) {
       for (const entry of fs.readdirSync(claudeDataDir, { withFileTypes: true })) {
         if (entry.isDirectory() && entry.name.startsWith('claude_')) {
           const cfg = p.join(claudeDataDir, entry.name, 'claude_desktop_config.json');

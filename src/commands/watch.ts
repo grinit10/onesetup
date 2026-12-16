@@ -32,7 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfigPath, isInitialized } from '../core/canonical.js';
 import { findExecutable } from '../core/exec.js';
-import { atomicWriteFile, ensureDir, errorMessage, isSameLocation } from '../core/fs-utils.js';
+import { atomicWriteFile, ensureDir, errorMessage, isDirectory, isSameLocation } from '../core/fs-utils.js';
 import { editJsonSection, isObject, readJsonFile } from '../core/jsonc.js';
 import { claudeProjectDirs } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
@@ -188,7 +188,7 @@ export function watchedPaths(opts: PathResolveOptions = {}): string[] {
     paths.antigravity.global.rules,
     paths['gemini-cli'].global.rules,
   ];
-  if (fs.existsSync(hermes.profiles)) {
+  if (isDirectory(hermes.profiles)) {
     for (const name of fs.readdirSync(hermes.profiles)) out.push(path.join(hermes.profiles, name, 'memories'));
   }
   const claudeHome = path.dirname(paths['claude-code'].global.settings);

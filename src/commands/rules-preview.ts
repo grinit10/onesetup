@@ -15,13 +15,12 @@
  * console.log(previews.cursor); // Includes Cursor .mdc frontmatter + AGENTS.md content
  * ```
  */
-import fs from 'node:fs';
 import { renderClaudeRules } from '../adapters/claude-code.js';
 import { renderCopilotRules } from '../adapters/copilot.js';
 import { renderCursorRules } from '../adapters/cursor.js';
 import { renderWindsurfRules } from '../adapters/windsurf.js';
 import { getConfigPath, getRulesPath, resolveSettings } from '../core/canonical.js';
-import { normalizeEol } from '../core/fs-utils.js';
+import { normalizeEol, readTextIfFile } from '../core/fs-utils.js';
 import { readJsonFile } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import { composeGlobalInstructions } from '../core/profile.js';
@@ -41,11 +40,10 @@ export function getRulesPreview({ scope = 'global', ...options }: PathResolveOpt
   const { canonical } = getClientPaths(options);
   const root = scope === 'workspace' ? canonical.workspaceRoot : canonical.globalRoot;
   const filePath = getRulesPath(root, scope);
-  const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-  const content = normalizeEol(read(filePath) ?? '');
+  const content = normalizeEol(readTextIfFile(filePath) ?? '');
   const rules = content.trim();
   const claude = scope === 'workspace' ? rules : composeGlobalInstructions(
-    root, rules, resolveSettings(readJsonFile<OnesetupConfig>(getConfigPath(root), {})).profile.instructions, read
+    root, rules, resolveSettings(readJsonFile<OnesetupConfig>(getConfigPath(root), {})).profile.instructions, readTextIfFile
   );
   return {
     filePath,

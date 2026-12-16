@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFrontmatter, yamlScalar } from './frontmatter.js';
-import { normalizeEol } from './fs-utils.js';
+import { isDirectory, normalizeEol } from './fs-utils.js';
 import { isObject } from './jsonc.js';
 import type { Plan } from './plan.js';
 
@@ -514,7 +514,7 @@ export function readMarkdownSection(text: string | null, heading: string): strin
 export function claudeMemoryStore(plan: Plan, args: { id: string; label: string; dir: string }): MemoryStore {
   const { dir } = args;
   const index = path.join(dir, 'MEMORY.md');
-  const files = fs.existsSync(dir)
+  const files = isDirectory(dir)
     ? fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'MEMORY.md').sort()
     : [];
   const byKey = new Map<string, string>();
@@ -533,7 +533,7 @@ export function claudeMemoryStore(plan: Plan, args: { id: string; label: string;
     label: args.label,
     path: dir,
     codec,
-    entries: fs.existsSync(dir) ? entries : null,
+    entries: isDirectory(dir) ? entries : null,
     canCreate: false,
     write(next) {
       const wanted = new Set(next.map(entryKey));
@@ -598,13 +598,13 @@ function claudeEntry(text: string): MemoryEntry | null {
  */
 export function claudeProjectDirs(claudeHome: string, repo: string): string[] {
   const projects = path.join(claudeHome, 'projects');
-  if (!fs.existsSync(projects)) return [];
+  if (!isDirectory(projects)) return [];
   const slug = path.resolve(repo).replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
   return fs
     .readdirSync(projects, { withFileTypes: true })
     .filter((e) => e.isDirectory() && e.name.toLowerCase() === slug)
     .map((e) => path.join(projects, e.name, 'memory'))
-    .filter((dir) => fs.existsSync(dir));
+    .filter((dir) => isDirectory(dir));
 }
 
 /** Matches OpenClaw daily note filenames such as `2026-01-01.md` or `2026-01-01-deploy.md`. */
@@ -619,7 +619,7 @@ export const DAILY_NOTE = /^\d{4}-\d{2}-\d{2}(?:[-_][\w-]+)?\.md$/;
 export function dailyNoteNames(...dirs: string[]): string[] {
   const names = new Set<string>();
   for (const dir of dirs) {
-    if (!fs.existsSync(dir)) continue;
+    if (!isDirectory(dir)) continue;
     for (const name of fs.readdirSync(dir)) if (DAILY_NOTE.test(name)) names.add(name);
   }
   return [...names].sort();

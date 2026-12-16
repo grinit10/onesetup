@@ -13,9 +13,8 @@
  *   that every unrelated setting is untouched before returning it.
  */
 
-import fs from 'node:fs';
 import jsonc, { type ParseError } from 'jsonc-parser';
-import { deepEqual } from './fs-utils.js';
+import { deepEqual, readTextFile } from './fs-utils.js';
 
 /** A plain JSON object (`{ ... }`, never `null` and never an array). */
 export type JsonObject = Record<string, unknown>;
@@ -85,9 +84,8 @@ export function parseJsonObject(text: string | null, filePath: string): JsonObje
  * @throws {Error} If the file has content that is invalid JSONC or not a JSON object.
  */
 export function readJsonFile<T extends object>(filePath: string, fallback: T): T {
-  if (!fs.existsSync(filePath)) return fallback;
-  const text = fs.readFileSync(filePath, 'utf8');
-  if (!text.replace(/^\uFEFF/, '').trim()) return fallback;
+  const text = readTextFile(filePath);
+  if (!text?.replace(/^\uFEFF/, '').trim()) return fallback;
   return parseJsonObject(text, filePath) as T;
 }
 

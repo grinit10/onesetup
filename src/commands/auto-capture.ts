@@ -19,12 +19,11 @@
  * const status = runAutoCapture({ enable: true });
  * ```
  */
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isInitialized } from '../core/canonical.js';
 import { findExecutable } from '../core/exec.js';
-import { deepEqual, errorMessage, normalizeEol, sha256 } from '../core/fs-utils.js';
+import { deepEqual, errorMessage, normalizeEol, readTextIfFile, sha256 } from '../core/fs-utils.js';
 import { editJsonSection, readJsonFile } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import { readTemplate, SHIPPED_SESSION_SCRIPTS } from '../templates/index.js';
@@ -111,7 +110,7 @@ export function runAutoCapture({
     if (!manifest.some((h) => h.script === SESSION_SCRIPT && h.enabled !== false)) {
       problems.push('The session hook is turned off, so the next agent does not receive the note by itself.');
     }
-    const script = fs.existsSync(sessionScript) ? normalizeEol(fs.readFileSync(sessionScript, 'utf8')) : '';
+    const script = normalizeEol(readTextIfFile(sessionScript) ?? '');
     if (script !== readTemplate('session-memory-inject.mjs')) {
       problems.push(`${sessionScript} is not the current version. Sessions cut off halfway are missed, and an agent gets its own notes back. Replace it with "onesetup handoff auto on --force"; a backup is kept.`);
     }
