@@ -65,7 +65,9 @@ function syncHooks(ctx: SyncContext, filePath: string, buildCommand: (script: st
     const entry = { enabled: true, [h.event]: [isToolEvent ? { matcher, hooks: [handler] } : handler] };
     const current = existing[h.id];
     if (current !== undefined && !owned.has(h.id) && !ctx.adopt && !deepEqual(current, entry)) {
-      ctx.conflicts.push(`antigravity already has a different hook called "${h.id}" in ${filePath}`);
+      const message = `antigravity already has a different hook called "${h.id}" in ${filePath}`;
+      ctx.conflicts.push(message);
+      ctx.conflictDetails?.push({ message, kind: 'hook', clientPath: filePath, sourcePath: path.join(ctx.canonical.root, 'hooks.manifest.json') });
       continue;
     }
     managed.push(h.id);

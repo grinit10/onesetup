@@ -29,8 +29,8 @@ interface BackupsPageProps {
   backups: BackupEntry[];
   /** Shows a toast banner in the desktop app when reading or restoring fails or succeeds. */
   notify: (kind: 'success' | 'error', message: string) => void;
-  /** Rolls back an entire backup snapshot by ID; resolves to false when it failed. */
-  onRestoreSnapshot: (id: string) => Promise<boolean>;
+  /** Rolls back a snapshot by ID and returns skipped file messages, or null on failure. */
+  onRestoreSnapshot: (id: string) => Promise<string[] | null>;
   /** Copies a single backed-up file back to `targetPath`; resolves to false when it failed. */
   onRestoreBackup: (backupFilePath: string, targetPath: string) => Promise<boolean>;
 }
@@ -49,11 +49,24 @@ export function BackupsPage({ scope, workspace, backups, notify, onRestoreSnapsh
   const [previewText, setPreviewText] = useState('');
   /** Destination path where the user wants to restore `selectedFile`. */
   const [restoreTarget, setRestoreTarget] = useState('');
+  const [skipped, setSkipped] = useState<{ id: string; conflicts: string[] } | null>(null);
+  const [restoring, setRestoring] = useState(false);
   /**
    * Tracks the latest `fullPath` requested by the user so an older, slower file
    * read cannot overwrite the preview after the user clicks a different file.
    */
   const inspected = useRef('');
+
+  const undoSnapshot = async (id: string) => {
+    if (!window.confirm(`Undo the change of ${backupLabel(id)}? Your current setup is backed up first.`)) return;
+    setRestoring(true);
+    try {
+      const conflicts = await onRestoreSnapshot(id);
+      setSkipped(conflicts?.length ? { id, conflicts } : null);
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   /**
    * Selects a backed-up file, pre-fills its restore path, and reads its contents
@@ -86,6 +99,15 @@ export function BackupsPage({ scope, workspace, backups, notify, onRestoreSnapsh
         title="Undo & backups"
         about="Before Onesetup changes your files, it keeps a copy. Undo one whole change, or open it to bring back a single file."
       />
+      {skipped && (
+        <section aria-label="Skipped files" className={card}>
+          <h2 className="text-sm font-semibold text-warning">Files skipped while undoing {backupLabel(skipped.id)}</h2>
+          <p className="text-xs text-muted-foreground">Open that backup to compare a saved file with the current version before restoring it individually.</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-xs [overflow-wrap:anywhere]">
+            {skipped.conflicts.map((conflict, index) => <li key={index}>{conflict}</li>)}
+          </ul>
+        </section>
+      )}
 
       {ordered.length === 0 ? (
         <EmptyState>Nothing to undo yet. Backups appear here after the first change.</EmptyState>
@@ -102,9 +124,8 @@ export function BackupsPage({ scope, workspace, backups, notify, onRestoreSnapsh
                   {b.restorable && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm(`Undo the change of ${backupLabel(b.timestamp)}? Your current setup is backed up first.`)) void onRestoreSnapshot(b.timestamp);
-                      }}
+                      disabled={restoring}
+                      onClick={() => void undoSnapshot(b.timestamp)}
                       className={secondaryButton}
                     >
                       <RotateCcw className="h-3.5 w-3.5" />

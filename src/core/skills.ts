@@ -80,7 +80,11 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
     if (current.isSymbolicLink()) replaceable ||= !fs.existsSync(linkPath) || isInside(linkDestination(linkPath), skillsDir);
     else if (current.isDirectory()) replaceable ||= dirsEqual(linkPath, srcDir);
     if (replaceable) ctx.io.replace(linkPath, { kind: 'link', target: srcDir }, message);
-    else ctx.conflicts.push(`skill "${skillName}" at ${linkPath} differs from .agents/skills/${skillName}`);
+    else {
+      const conflict = `skill "${skillName}" at ${linkPath} differs from .agents/skills/${skillName}`;
+      ctx.conflicts.push(conflict);
+      ctx.conflictDetails?.push({ message: conflict, kind: 'skill', clientPath: linkPath, sourcePath: srcDir });
+    }
   }
 
   // Prune orphaned symlinks in `targetDir` that still point inside canonical `skillsDir` after a skill was removed.

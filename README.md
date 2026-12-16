@@ -90,6 +90,10 @@ For your personal setup, use `onesetup init --scope global --import` and replace
 
 Edit `AGENTS.md` for instructions, `.agents/skills/` for skills, and `.agents/mcp.json` for access to external tools and services. Hooks and subagents also live under `.agents/`. Onesetup writes the formats each agent understands. Use `--diff` to preview, then run sync again to apply. If Onesetup finds an existing file it cannot safely update, it reports a conflict and leaves the file alone.
 
+For conflicts in the desktop app, use the file or folder actions on Home to compare the agent and shared versions. Follow the guidance for that conflict, then choose **Update agents**. Home also shows sync warnings. **Memory & soul** links to the affected setups after a memory sync, and **Undo & backups** lists any files an undo skipped.
+
+For plain Markdown conflicts, **Merge and sync** appends the agent's text to the shared file, backs up changes, and updates the affected agent.
+
 For teams, commit the shared setup and generated files. Run `onesetup check --scope workspace` in CI to catch configuration drift. See the [configuration reference](./docs/architecture.md) and [hooks guide](./docs/hooks.md).
 
 ## Check or undo changes

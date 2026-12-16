@@ -40,6 +40,8 @@ import type { ActiveScope, ClientId, PathResolveOptions, SyncContext, SyncOption
 
 /** Planned sync result for a single scope (`'global'` or `'workspace'`) before disk writes happen. */
 export interface ScopePlan {
+  /** Conflicts that can be resolved by merging into a shared source file. */
+  conflictDetails?: SyncContext['conflictDetails'];
   /** Which scope this plan covers. */
   scope: ActiveScope;
   /** Batched filesystem operations (writes, replacements, deletes, backups). */
@@ -126,6 +128,7 @@ export function planScope(
       nextClients[client] = { ...nextClients[client]!, ...patch };
     },
     conflicts: [],
+    conflictDetails: [],
     warnings: [],
     notes: [],
     memory: { gemini: null },
@@ -140,8 +143,12 @@ export function planScope(
   }
   upgradeSessionHook(plan, canonicalRoot);
   for (const adapter of adapters) {
+    const firstConflict = ctx.conflictDetails?.length ?? 0;
     if (scope === 'global') adapter.syncGlobal(ctx);
     else adapter.syncWorkspace(ctx);
+    for (const conflict of ctx.conflictDetails?.slice(firstConflict) ?? []) {
+      if (conflict.autoMerge) conflict.clientId = adapter.id;
+    }
   }
 
   // State is bookkeeping, not configuration: a missing or old state file is not drift.
@@ -152,6 +159,7 @@ export function planScope(
     plan,
     adapters: adapters.map((a) => a.id),
     conflicts: ctx.conflicts,
+    conflictDetails: ctx.conflictDetails,
     warnings: ctx.warnings,
     notes: ctx.notes,
   };
@@ -223,6 +231,9 @@ export function runSync({
   const tagged = (pick: (p: ScopePlan) => string[]): string[] => plans.flatMap((p) => pick(p).map((m) => `[${p.scope}] ${m}`));
   const changes = tagged((p) => p.plan.messages);
   const conflicts = tagged((p) => p.conflicts);
+  const conflictDetails = plans.flatMap(({ scope, conflictDetails }) =>
+    (conflictDetails ?? []).map((conflict) => ({ ...conflict, message: `[${scope}] ${conflict.message}` }))
+  );
   const warnings = tagged((p) => p.warnings);
   const notes = tagged((p) => p.notes);
   const diffText = diff
@@ -258,6 +269,7 @@ export function runSync({
     inSync,
     changes,
     conflicts,
+    ...(conflictDetails.length > 0 ? { conflictDetails } : {}),
     warnings,
     notes,
     ...(diffText === undefined ? {} : { diff: diffText }),

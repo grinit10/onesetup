@@ -21,7 +21,7 @@ interface TopbarProps {
   /** Opens the OS folder picker to choose a different project directory. */
   onPickWorkspace: () => void;
   /** Null while loading, and when there is no setup yet. */
-  status: { changes: number; conflicts: number } | null;
+  status: { changes: number; conflicts: number; warnings: number } | null;
   /** `true` while a load, sync, or write operation is running; disables sync/refresh actions. */
   busy: boolean;
   /** Runs `syncNow` for the active scope. */
@@ -43,7 +43,7 @@ interface TopbarProps {
  *   onChangeScope={selectScope}
  *   workspace="C:\\Projects\\braid"
  *   onPickWorkspace={pickWorkspace}
- *   status={{ changes: 2, conflicts: 0 }}
+ *   status={{ changes: 2, conflicts: 0, warnings: 0 }}
  *   busy={false}
  *   onSync={syncNow}
  *   onRefresh={refresh}
@@ -89,11 +89,17 @@ export function Topbar({ scope, onChangeScope, workspace, onPickWorkspace, statu
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          {scope && status && status.changes === 0 && status.conflicts === 0 && (
+          {scope && status && status.changes === 0 && status.conflicts === 0 && status.warnings === 0 && (
             <span className="inline-flex items-center gap-1.5 px-1 text-success">
               <CheckCircle2 className="h-4 w-4" />
               Agents are up to date
             </span>
+          )}
+          {scope && status && status.warnings > 0 && (
+            <button type="button" onClick={onShowConflicts} className="inline-flex items-center gap-1.5 rounded-lg p-2 font-medium text-warning hover:underline">
+              <AlertTriangle className="h-4 w-4" />
+              {plural(status.warnings, 'warning')}
+            </button>
           )}
           {scope && status && status.conflicts > 0 && (
             <button type="button" onClick={onShowConflicts} className="inline-flex items-center gap-1.5 rounded-lg p-2 font-medium text-warning hover:underline">

@@ -239,6 +239,8 @@ export interface DetectedClient {
 
 /** Result of running a sync check (`dryRun: true`) or applying changes (`dryRun: false`). */
 export interface SyncResult {
+  /** Conflicts with a client path and a shared source the user can review. */
+  conflictDetails?: Array<{ message: string; clientPath: string; sourcePath: string; kind: 'text' | 'mcp' | 'hook' | 'skill' | 'subagent'; autoMerge?: boolean }>;
   /** `true` when all target files already match the canonical setup with no conflicts. */
   inSync: boolean;
   /** Paths written (or that would be written in dry-run mode). */
@@ -257,6 +259,14 @@ export interface SyncResult {
   syncedAdapters: Partial<Record<'global' | 'workspace', ClientId[]>>;
   /** `0` when clean; non-zero when conflicts or errors occurred. */
   exitCode: number;
+}
+
+/** Outcome of a manual memory sync across the global setup and watched projects. */
+export interface MemorySyncResult {
+  changes: string[];
+  conflicts: string[];
+  conflictGroups: Array<{ workspace: string | null; messages: string[] }>;
+  error: string | null;
 }
 
 /** Output of `onesetup doctor` checks verifying environment health and link integrity. */
@@ -528,6 +538,7 @@ export interface OnesetupApi {
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
   /** Applies (or previews with `dryRun: true`) canonical configuration to agent config files. */
   syncNow(opts: BaseOpts & { dryRun?: boolean; clientsArg?: string; scopeAll?: 'global' | 'workspace' | 'all' }): Promise<SyncResult>;
+  mergeTextConflict(opts: BaseOpts & { message: string }): Promise<{ resolved: boolean; warnings: string[] }>;
   /** Initializes the global or workspace `.agents` directory, optionally importing existing configs. */
   initScope(opts: BaseOpts & { importExisting?: boolean; clientsArg?: string; force?: boolean }): Promise<{
     created: string[];
@@ -623,7 +634,7 @@ export interface OnesetupApi {
   /** Saves edits to a canonical profile or memory document (`soul`, `identity`, `user`, `tools`, or `memory`). */
   saveProfileDoc(opts: { workspace?: string; id: ProfileDocKind; content: string }): Promise<SyncResult>;
   /** Triggers an immediate sync of shared memory documents across enabled agents. */
-  syncMemoryNow(opts: { workspace?: string }): Promise<{ changes: string[]; conflicts: string[]; error: string | null }>;
+  syncMemoryNow(opts: { workspace?: string }): Promise<MemorySyncResult>;
   /** Enables, disables, starts, or stops the background memory watcher service. */
   setWatcher(opts: { workspace?: string; action: 'enable' | 'disable' | 'start' | 'stop' }): Promise<WatchStatus>;
   /** Adds or removes the current workspace from the background memory watcher's list. */

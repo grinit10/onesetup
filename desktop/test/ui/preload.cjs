@@ -5,6 +5,19 @@ const calls = [];
 const capabilities = { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true };
 const check = { inSync: true, changes: [], conflicts: [], warnings: [], notes: [], backups: [], syncedAdapters: {}, exitCode: 0 };
 const pending = { ...check, inSync: false, changes: ['updated CLAUDE.md'] };
+const message = '[global] /home/.codex/AGENTS.md has its own instructions that are not in AGENTS.md';
+const mcpConflict = '[global] codex already has a different MCP server called "git" in /home/.codex/config.toml';
+const watchedConflict = '[workspace] /watched/.claude/CLAUDE.md has its own instructions that are not in AGENTS.md';
+const warning = '[workspace] Hermes MCP servers were not synced: invalid YAML';
+const conflicted = {
+  ...check,
+  inSync: false,
+  conflicts: [message, mcpConflict],
+  conflictDetails: [
+    { message, clientPath: '/home/.codex/AGENTS.md', sourcePath: '/home/.agents/AGENTS.md', kind: 'text', autoMerge: true },
+    { message: mcpConflict, clientPath: '/home/.codex/config.toml', sourcePath: '/home/.agents/mcp.json', kind: 'mcp' },
+  ],
+};
 
 let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
 let watcher = { running: false, pid: null, enabled: false, atLogin: false, lastSync: null, workspaces: [], logTail: [] };
@@ -22,13 +35,15 @@ const api = {
     clients: [{ id: 'codex', label: 'Codex', installed: true, scopeSupport: ['global', 'workspace'], primaryPath: '/p', detectedPaths: [] },
       { id: 'cursor', label: 'Cursor', installed: false, scopeSupport: ['global', 'workspace'], primaryPath: '/c', detectedPaths: [] }],
     capabilities: { codex: capabilities },
-    check: scope === 'workspace' ? pending : check,
+    check: scope === 'workspace' ? (workspace === '/watched' ? { ...check, warnings: [warning] } : pending) : conflicted,
     doctor: { ok: true, summary: [], issues: [], exitCode: 0 },
     counts: { rulesChars: 1, skills: scope === 'workspace' ? 0 : 1, mcpServers: 1, hooks: 0, subagents: 1 },
     inherited: scope === 'workspace' ? { rulesChars: 1, skills: 1, mcpServers: 1, hooks: 0, subagents: 1 } : null,
     configuredClients: [],
   }),
   syncNow: () => pending,
+  mergeTextConflict: () => ({ resolved: true, warnings: [] }),
+  openPathInExplorer: () => undefined,
   // The repository has a broken mcp.json, while the global one is fine.
   getMcpServers: ({ scope }) => {
     if (scope === 'workspace') throw new Error('Cannot parse mcp.json');
@@ -56,6 +71,7 @@ const api = {
     watcher,
     workspaceWatched: false,
   }),
+  syncMemoryNow: () => ({ changes: [], conflicts: [watchedConflict], conflictGroups: [{ workspace: '/watched', messages: [watchedConflict] }], error: null }),
   setWatcher: ({ action }) => {
     const running = action === 'start' && calls.filter((c) => c.name === 'setWatcher').length > 1;
     watcher = { ...watcher, running, pid: running ? 123 : null };
@@ -65,6 +81,7 @@ const api = {
     { timestamp: '20260101-000000', path: '/b', restorable: true, files: [{ name: 'a.md', relPath: 'a.md', fullPath: '/b/a.md', size: 1, mtime: '2026-01-01T00:00:00Z', guessedTarget: '/a.md' }] },
   ],
   readBackupFile: () => 'Backup text',
+  restoreSnapshot: () => ({ id: '20260101-000000', changes: [], conflicts: ['/repo/a.md was changed after this backup was made'] }),
   getTerminalCommand: () => terminal,
   installTerminalCommand: () => (terminal = { ...terminal, installed: '0.1.0' }),
   removeTerminalCommand: () => (terminal = { ...terminal, installed: null }),

@@ -96,6 +96,13 @@ test('watch helpers cover workspaces, signatures, syncEverything, autostart, cli
   s.write('code/repo/.claude/settings.json', '{}');
   assert.equal(syncEverything(s.opts).error, null);
 
+  s.write('.claude/CLAUDE.md', 'A local global instruction.');
+  s.write('code/repo/AGENTS.md', '# Project rules\n');
+  s.write('code/repo/CLAUDE.md', 'A local project instruction.');
+  const grouped = syncEverything(s.opts).conflictGroups;
+  assert.deepEqual(grouped.map(({ workspace, messages }) => [workspace, messages.length]), [[null, 1], [path.resolve(s.repo), 1]]);
+  assert.match(grouped[1]?.messages[0] ?? '', /\[workspace\].*CLAUDE\.md/);
+
   // Remove workspace
   assert.deepEqual(setWatchedWorkspace(s.repo, false, s.opts), []);
 
