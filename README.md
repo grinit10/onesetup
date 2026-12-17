@@ -13,7 +13,13 @@ Onesetup helps you **continue a coding task in another AI agent** and **share th
 
 [Watch or download the narrated desktop walkthrough (MP4)](./docs/assets/desktop-walkthrough.mp4) · [Read the transcript](./docs/desktop-walkthrough.md)
 
-Onesetup Desktop is experimental. It runs on Windows, macOS, and Linux. To start it from source, install [Node.js 20 or later](https://nodejs.org/) and Git, then run these commands in a terminal.
+Onesetup Desktop is experimental. It runs on Windows, macOS, and Linux. You can download an installer from the [releases page](https://github.com/grinit10/onesetup/releases/latest). The installers are not signed yet, so your system warns before opening them:
+
+- **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **macOS** says it cannot check the app. Click **Done**, open **System Settings** > **Privacy & Security**, and click **Open Anyway** next to the message about Onesetup.
+- **Linux** does not warn, but a downloaded AppImage cannot run until you make it executable with `chmod +x Onesetup-*.AppImage`. On Ubuntu 22.04 and later, AppImages also need FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` before 24.04). The `.deb` package needs neither: `sudo apt install ./Onesetup-*-linux-amd64.deb`.
+
+To start it from source instead, install [Node.js 20 or later](https://nodejs.org/) and Git, then run these commands in a terminal.
 
 ```bash
 git clone https://github.com/grinit10/onesetup.git
