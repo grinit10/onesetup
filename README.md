@@ -9,9 +9,9 @@ Onesetup helps you **continue a coding task in another AI agent** and **share th
 
 ## Use the desktop app
 
-[![Watch the Onesetup Desktop walkthrough](./docs/assets/desktop-walkthrough.png)](./docs/assets/desktop-walkthrough.mp4)
+https://github.com/user-attachments/assets/d4974688-d500-4fce-a782-09d5cb2c5d5c
 
-[Watch or download the narrated desktop walkthrough (MP4)](./docs/assets/desktop-walkthrough.mp4) · [Read the transcript](./docs/desktop-walkthrough.md)
+[Download the desktop walkthrough (MP4)](./docs/assets/desktop-walkthrough.mp4) · [Read the transcript](./docs/desktop-walkthrough.md)
 
 Onesetup Desktop is experimental. It runs on Windows, macOS, and Linux. To start it from source, install [Node.js 20 or later](https://nodejs.org/) and Git, then run these commands in a terminal.
 
@@ -57,9 +57,9 @@ onesetup switch codex
 
 The first command previews the handoff. The second captures the task from a local session, syncs any Onesetup configuration for Codex, and opens Codex in the same project. You can use the handoff even if you have yet to set up configuration sync.
 
-[![Watch the narrated CLI handoff demo](./docs/assets/cli-handoff.png)](./docs/assets/cli-handoff.mp4)
+https://github.com/user-attachments/assets/7bc7337b-2082-4bb9-8d19-e3489f2f7544
 
-[Watch or download the narrated CLI handoff demo (MP4)](./docs/assets/cli-handoff.mp4). It shows how to list earlier sessions, prepare a handoff with `--no-open`, and review the note before starting Codex.
+The demo ([download the MP4](./docs/assets/cli-handoff.mp4)) shows how to list earlier sessions, prepare a handoff with `--no-open`, and review the note before starting Codex.
 
 The handoff note gives the next agent your latest request, relevant earlier instructions, and the files that changed. Onesetup builds it from local session data, redacts known credential formats, and saves the note in a Git-ignored location.
 
