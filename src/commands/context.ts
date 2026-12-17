@@ -29,8 +29,9 @@ export async function runContext(
   if (action === 'status') {
     console.log(`Context optimization is ${config.enabled === true ? 'on' : 'off'}.`);
     if (config.enabled !== true) return 0;
-    const rtk = installedRtk(root, platform, process.arch, true);
-    console.log(`  Shell backend: ${config.shell === false ? 'disabled' : rtk ? `RTK OSS ${RTK_VERSION} (verified)` : 'unavailable; run onesetup context on to repair'}`);
+    const shellFiltering = config.shell === false ? 'disabled'
+      : installedRtk(root, platform, process.arch, true) ? 'available' : 'unavailable (run onesetup context on to repair)';
+    console.log(`  Shell filtering: ${shellFiltering}`);
     if (env.ONESETUP_CONTEXT_DISABLE === '1') console.log('  Context hooks are bypassed in this environment.');
     for (const client of CONTEXT_CLIENTS) {
       const hooks = registeredContextHooks({ paths, io: read }, client);

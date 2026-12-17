@@ -115,7 +115,11 @@ test('the npm package turns context savings on by default only for global instal
     assert.equal(s.exists(settings), false);
     s.global('--version');
     assert.equal(s.exists(settings), false);
-    assert.match(s.global('context', 'status'), /Context optimization is on/);
+    const status = s.global('context');
+    assert.match(status, /Context optimization is on/);
+    assert.ok(status.split(/\r?\n/).includes('  Shell filtering: available'));
+    assert.doesNotMatch(status, /RTK OSS/);
+    assert.equal(s.global('context', 'status'), status);
     assert.match(s.read(claude), /claude-code-native\.mjs/);
   });
 
