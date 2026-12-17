@@ -38,9 +38,13 @@ function installSandbox(t: TestContext) {
   const cli = npmExecPath && path.basename(npmExecPath) === 'npm-cli.js'
     ? npmExecPath : npm && windows ? path.join(path.dirname(npm), 'node_modules/npm/bin/npm-cli.js') : npm;
   assert.ok(cli, 'npm is required for the package lifecycle regression test');
-  const node = (args: string[], cwd = repo, input?: string) =>
-    execFileSync(process.execPath, args, { cwd, env, encoding: 'utf8', input, stdio: 'pipe', timeout: 30_000 });
-  const runNpm = (args: string[], cwd?: string) => node([cli, '--offline', '--no-audit', '--no-fund', ...args], cwd);
+  const node = (args: string[], stdin: number | 'ignore' = 'ignore') =>
+    execFileSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8', stdio: [stdin, 'pipe', 'pipe'], timeout: 30_000 });
+  // Unpacking bundled dependencies into a fresh cache can take over 30 seconds on Windows CI.
+  const runNpm = (args: string[], cwd = repo) =>
+    execFileSync(process.execPath, [cli, '--offline', '--no-audit', '--no-fund', ...args], {
+      cwd, env, encoding: 'utf8', stdio: 'pipe', timeout: 120_000,
+    });
   const prefix = path.join(home, 'prefix');
   const globalArgs = ['--global', '--prefix', prefix];
   const globalEntry = path.join(prefix, windows ? 'node_modules/onesetup/dist/bin/onesetup.js' : 'bin/onesetup');
@@ -87,12 +91,22 @@ test('the npm package turns context savings on by default only for global instal
     assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
     assert.match(s.read('.cursor/hooks.json'), /cursor-shell\.mjs/);
     const native = path.join(s.root, 'hooks/onesetup-context/claude-code-native.mjs');
-    const lines = Array.from({ length: 150 }, (_, i) => `Simulation event ${i} completed after the expected wait interval`);
-    const readLog = JSON.stringify({
+    const lines = Array.from({ length: 10_000 }, (_, i) => `Simulation event ${i} completed after the expected wait interval`);
+    const payload = 'read-hook-input.json';
+    s.write(payload, {
       hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: 'service.log' },
-      tool_response: { type: 'text', file: { content: lines.join('\n'), numLines: 150, totalLines: 150, startLine: 1 } },
+      tool_response: { type: 'text', file: { content: lines.join('\n'), numLines: lines.length, totalLines: lines.length, startLine: 1 } },
     });
-    assert.match(s.node([native], s.repo, readLog), /updatedToolOutput/);
+    const runNativeHook = () => {
+      // A disabled hook exits without reading stdin, so supply the payload without a pipe writer.
+      const stdin = fs.openSync(path.join(s.home, payload), 'r');
+      try {
+        return s.node([native], stdin);
+      } finally {
+        fs.closeSync(stdin);
+      }
+    };
+    assert.match(runNativeHook(), /updatedToolOutput/);
     const savings = await getContextSavings({ home: s.home, env: s.env });
     assert.equal(savings.collecting, true);
     assert.ok((savings.agents.find(({ client }) => client === 'claude-code')?.nativeBytesRemoved ?? 0) > 0);
@@ -105,7 +119,7 @@ test('the npm package turns context savings on by default only for global instal
     for (const file of [claude, '.codex/hooks.json', '.cursor/hooks.json']) {
       if (s.exists(file)) assert.doesNotMatch(s.read(file), /onesetup-context/);
     }
-    assert.equal(s.node([native], s.repo, readLog), '');
+    assert.equal(runNativeHook(), '');
     assert.equal((await getContextSavings({ home: s.home, env: s.env })).collecting, false);
   });
 
