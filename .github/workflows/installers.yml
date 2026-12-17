@@ -51,7 +51,14 @@ jobs:
         working-directory: desktop
       - run: npm run build
         working-directory: desktop
-      - run: npx --no-install electron-builder ${{ matrix.args }} --publish never
+      - name: Build installers and verify the application icon
+        run: |
+          build_log=$(mktemp)
+          npx --no-install electron-builder ${{ matrix.args }} --publish never 2>&1 | tee "$build_log"
+          if grep -Fq 'default Electron icon is used' "$build_log"; then
+            echo '::error::The packaged app is missing its Onesetup icon.'
+            exit 1
+          fi
         working-directory: desktop
         env:
           # The local macOS signature uses no certificate, so it is safe to add in pull requests too.

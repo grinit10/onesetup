@@ -30,6 +30,22 @@ const HELPERS = `
 `;
 
 const TESTS = {
+  'Home shows local context savings separately from provider usage': async (run) => {
+    const result = await run(`
+      const panel = await element('section[aria-labelledby="context-savings"]');
+      const table = await element('section[aria-labelledby="context-savings"] table');
+      const provider = await element('section[aria-label="Provider-reported usage"]');
+      const rows = Array.from(table.tBodies[0].rows).map((row) => row.cells[0].textContent);
+      const actual = provider.textContent.includes('950 input');
+      const separate = !table.textContent.includes('950 input');
+      const estimate = panel.textContent.includes('Estimated input tokens saved');
+      await click('Refresh savings');
+      const reads = testCalls.of('getContextSavings').length;
+      await click('Only repo');
+      await until(() => !document.getElementById('context-savings'), 'global savings leave the workspace view');
+      return { rows, actual, separate, estimate, reads };`);
+    assert.deepEqual(result, { rows: ['Claude Code', 'Codex'], actual: true, separate: true, estimate: true, reads: 2 });
+  },
   'New Subagent starts with an empty form': async (run) => {
     assert.equal(await run(`await click('Hooks'); await click('New subagent'); return (await element('input[placeholder="security-auditor"]')).value;`), '');
   },

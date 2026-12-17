@@ -45,11 +45,13 @@ export {
   type AdoptionConsent, type AdoptionFeature, type AdoptionState, type PostHogConfig,
 } from './core/adoption.js';
 export { getAdoptionConsentPath } from './core/paths.js';
+export { getContextSavings, type ContextAgentSavings, type ContextSavingsReport } from './core/context-savings.js';
 
 // Top-level command runners
 export { runAudit } from './commands/audit.js';
 export { runAutoCapture } from './commands/auto-capture.js';
 export { runDetect } from './commands/detect.js';
+export { enableDefaultContext } from './commands/context.js';
 export { runDoctor } from './commands/doctor.js';
 export { runHandoff } from './commands/handoff.js';
 export { runInit } from './commands/init.js';

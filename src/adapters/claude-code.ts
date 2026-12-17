@@ -33,6 +33,12 @@ import {
 /** Tool matcher passed to Claude Code hooks so shell guardrails catch both Bash and PowerShell. */
 const SHELL_MATCHER = 'Bash|PowerShell';
 
+function syncGlobalHooks(ctx: SyncContext): void {
+  const command = (script: string): string => globalHookCommand(ctx, script);
+  syncEventHooks(ctx, 'claude-code', ctx.paths['claude-code'].global.settings, command,
+    buildMatcherHooks(ctx, 'claude-code', command, SHELL_MATCHER), 'Claude Code global settings.json hooks');
+}
+
 /**
  * Builds the `CLAUDE.md` file contents for either global or workspace scope.
  *
@@ -75,15 +81,15 @@ export const claudeCodeAdapter: ClientAdapter = {
   id: 'claude-code',
   label: 'Claude Code',
   capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  syncGlobalHooks,
 
   /** Syncs global `~/.claude/CLAUDE.md`, skills, `~/.claude.json`, `settings.json` hooks, and subagents. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths['claude-code'].global;
-    const command = (script: string): string => globalHookCommand(ctx, script);
     syncRules(ctx, p.rules, renderClaudeRules('global', ctx.canonical.rulesContent), 'Claude Code global CLAUDE.md');
     syncSkillsDirectory(ctx, 'claude-code', p.skills);
     syncMcpJson(ctx, 'claude-code', p.mcp, 'mcpServers', 'Claude Code ~/.claude.json mcpServers');
-    syncEventHooks(ctx, 'claude-code', p.settings, command, buildMatcherHooks(ctx, 'claude-code', command, SHELL_MATCHER), 'Claude Code global settings.json hooks');
+    syncGlobalHooks(ctx);
     syncAgents(ctx, 'claude-code', p.agents, '.md', renderAgent);
   },
 

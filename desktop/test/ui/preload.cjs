@@ -41,6 +41,14 @@ const api = {
     inherited: scope === 'workspace' ? { rulesChars: 1, skills: 1, mcpServers: 1, hooks: 0, subagents: 1 } : null,
     configuredClients: [],
   }),
+  getContextSavings: () => ({
+    enabled: true, collecting: true, days: 7,
+    agents: [
+      { client: 'claude-code', nativeBytesRemoved: 2000, shellEstimatedTokensSaved: 0, toolResults: 2, provider: null },
+      { client: 'codex', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 1000, toolResults: 1,
+        provider: { requests: 1, inputTokens: 950, outputTokens: 80, cachedInputTokens: 700 } },
+    ],
+  }),
   syncNow: () => pending,
   mergeTextConflict: () => ({ resolved: true, warnings: [] }),
   openPathInExplorer: () => undefined,

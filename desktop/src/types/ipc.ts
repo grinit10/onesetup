@@ -7,6 +7,8 @@
  * without importing Node.js or Electron APIs into browser code.
  */
 
+import type { ContextSavingsReport } from 'onesetup';
+
 /** Identifiers for all AI coding clients supported by Onesetup. */
 export type ClientId =
   | 'antigravity'
@@ -534,6 +536,8 @@ export type DesktopAnalytics = { id: string; token: string; host: string; versio
  * All methods invoke IPC handlers in the main process and return Promises.
  */
 export interface OnesetupApi {
+  /** Reads local context savings and available provider token counts across agents. */
+  getContextSavings(): Promise<ContextSavingsReport>;
   /** Reads overall setup status, detected clients, counts, and pending sync/doctor checks. */
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
   /** Applies (or previews with `dryRun: true`) canonical configuration to agent config files. */

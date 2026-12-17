@@ -57,6 +57,13 @@ At the top you choose which setup you see. The command line calls these the glob
 | **Security check** | The findings of `onesetup audit` for both setups, with the affected files. |
 | **Undo & backups** | Undo one whole change, or bring back a single file. |
 
+### Context savings
+
+On **Home**, choose **All projects** to see the last seven days of local savings
+by agent. Use **Refresh savings** after running an agent. The panel shows
+estimated savings from shorter tool output and lists token counts reported by
+Codex separately. [How savings are measured](./context.md#view-savings-in-the-desktop-app)
+
 ### Light and dark
 
 The app follows the light or dark setting of your computer. Choose **Light** or **Dark** at the bottom left to keep one.
@@ -93,6 +100,7 @@ npm run desktop:dev
 
 The app includes the CLI. Choose **Install command** to use `onesetup` in your terminal without installing it from npm. No administrator rights are needed.
 
+- Installing the command enables context optimization and local savings tracking for detected Claude Code, Codex, and Cursor installations. `onesetup context off` saves your opt-out across reinstalls. [Setup and controls](./context.md)
 - **Where it goes:** `%LOCALAPPDATA%\onesetup-cli` on Windows, `~/.local/share/onesetup-cli` on macOS and Linux. That folder is added to the end of your PATH: in your Windows account, or in your shell's startup file.
 - **With an npm copy:** the npm copy is the one that runs. If it is already there, the app does not add another.
 - **Updates:** the command is updated the next time you open a newer version of the app.

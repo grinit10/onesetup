@@ -163,7 +163,8 @@ export function runRestore({
     }
     const saved = entry.backup === undefined ? null : path.join(backupDir, entry.backup);
     if (entry.before === 'file' && saved) {
-      if (nodeKind(entry.path) === 'file' || nodeKind(entry.path) === 'none') {
+      const current = nodeKind(entry.path);
+      if (current === 'file' || current === 'none' || (current === 'link' && entry.after === 'link')) {
         planFileRestore(plan, saved, entry.path, path.join(root, '.backups'));
       } else {
         conflicts.push(`${entry.path} is no longer a file`);

@@ -31,7 +31,9 @@ import {
   readAdoptionState, reportAdoption, resolvePostHogConfig,
 } from '../core/adoption.js';
 import { errorMessage } from '../core/fs-utils.js';
+import { isGlobalNpmCli } from '../core/global-cli.js';
 import { getAdoptionConsentPath } from '../core/paths.js';
+import { enableDefaultContext, runContext } from '../commands/context.js';
 
 /** Commands that are counted: real work, not previews, help, long-running watchers, or hook-driven captures. */
 function isCounted(opts: ReturnType<typeof parseCliArgs>): boolean {
@@ -65,6 +67,18 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const opts = parseCliArgs(argv);
+  const setupEligible = opts.command !== 'context' || (!opts.clientsArg && ['', 'status'].includes(opts.subcommand));
+  if (setupEligible && opts.scope !== 'workspace' && !opts.check && !opts.list && isCounted(opts) && isGlobalNpmCli(process.argv[1])) {
+    try {
+      for (const warning of await enableDefaultContext({ firstRunOnly: true })) console.error(`onesetup context: ${warning}`);
+    } catch (error) {
+      console.error(`onesetup context: ${errorMessage(error)}`);
+    }
+  }
+  if (opts.command === 'context') {
+    process.exitCode = await runContext(opts, opts.workspace === undefined ? {} : { workspace: opts.workspace });
+    return;
+  }
   // Decide before the command runs, so the one-time notice comes before the command's own output.
   const reporting = config && isCounted(opts) && !adoptionDisabledByEnv(process.env) ? ensureDefaultAdoption(file) : undefined;
   if (reporting?.created) console.error(`${ADOPTION_NOTICE}\n`);

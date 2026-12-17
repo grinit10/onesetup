@@ -83,6 +83,22 @@ test('a different skill with the same name is a conflict, and --adopt replaces i
   assert.equal(s.read('.claude/skills/deploy/SKILL.md'), 'user version');
 });
 
+test('restore puts back a file that skill adoption replaced with a link', (t) => {
+  const s = createSandbox(t);
+  const scope = { ...s.opts, scope: 'workspace', clientsArg: 'claude-code' } as const;
+  s.write('code/repo/.agents/skills/deploy/SKILL.md', 'canonical');
+  const skillFile = 'code/repo/.claude/skills/deploy';
+  s.write(skillFile, 'user file\r\n');
+
+  const { backups } = runSync({ ...scope, adopt: true });
+  const id = path.basename(backups[0]!);
+  assert.ok(fs.lstatSync(path.join(s.home, skillFile)).isSymbolicLink());
+  assert.ok(runRestore({ ...scope, id, dryRun: true }).changes.some((change) => change.includes(path.join(s.home, skillFile))));
+  assert.equal(runRestore({ ...scope, id }).exitCode, 0);
+  assert.equal(s.read(skillFile), 'user file\r\n');
+  assert.equal(s.read('code/repo/.agents/skills/deploy/SKILL.md'), 'canonical');
+});
+
 test('only links that point inside .agents/skills are pruned', (t) => {
   const s = createSandbox(t);
   s.write('.agents/onesetup.config.json', { clients: ['claude-code'] });

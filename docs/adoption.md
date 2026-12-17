@@ -7,6 +7,9 @@ Onesetup sends anonymous usage counts to [PostHog](https://posthog.com), so the 
 
 Nothing is sent in CI, when `DO_NOT_TRACK` is set (to anything but `0` or `false`), or when `ONESETUP_ADOPTION_DISABLED=1`.
 
+Context savings and Codex-reported token counts stay on your computer.
+[Local savings and collection controls](./context.md#view-savings-in-the-desktop-app)
+
 ## CLI
 
 The first command that is counted creates a random installation ID and prints a short notice on stderr. After that, the CLI sends one count for each selected command that exits successfully, such as `init`, `sync`, `switch`, `check`, `detect`, and `doctor`. Help, version, `watch`, dry runs, diffs, and automatic handoff capture are not counted. Each report gets up to 1.5 seconds and is dropped if it is not delivered.

@@ -346,7 +346,7 @@ export function runSwitch({
       if (!launcher.withPrompt) log(`       ${ask}`);
       opened = true;
       if (open === 'window') openTerminal(command, env);
-      else exitCode = runHere(command, env);
+      else exitCode = runHere(command, env) || exitCode;
       if (launcher.withPrompt) nextStep = '';
     }
   }

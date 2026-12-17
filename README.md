@@ -46,6 +46,20 @@ onesetup detect
 
 `onesetup detect` lists the agents Onesetup finds on your computer. If you already cloned the repository for the desktop app, start with `npm run build` from the same folder.
 
+## Reduce context automatically
+
+Global npm installs and the desktop app's **Install command** enable context
+optimization and local savings tracking for detected Claude Code, Codex, and
+Cursor installations. Restart running agents and review the Onesetup hooks in
+Codex with `/hooks` to trust them. Onesetup uses RTK OSS to shorten supported
+Git output. Claude Code can also preview long logs and fold repeated lines in
+plain-text MCP results.
+
+Run `onesetup context status` to check which hooks are registered. Run
+`onesetup context off` to opt out across upgrades and reinstalls. To see recent
+savings, open **Home** under **All projects** in the desktop app.
+[Context settings and coverage](./docs/context.md)
+
 ## Continue a task in another agent
 
 If you reach a usage limit in Claude Code, open a terminal in the project where you were working. Preview the handoff, then run the second command to continue in Codex.

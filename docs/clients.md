@@ -45,6 +45,13 @@ On Linux, `$XDG_CONFIG_HOME` is used instead of `~/.config` when it is set. Open
 
 The Hermes home defaults to `~/.hermes` on macOS and Linux and `%LOCALAPPDATA%\hermes` for the native Windows install. `HERMES_HOME` overrides it. OpenClaw normally uses `~/.openclaw` and its `workspace/` subdirectory. OpenClaw profiles and path overrides can change these locations.
 
+## Context optimization
+
+Global npm installs and **Install command** in the desktop app register
+user-level context hooks for detected Claude Code, Codex, and Cursor installations.
+Codex users review and trust the hooks before they run.
+[Context optimization setup and coverage](./context.md)
+
 ## How a repository's clients are chosen
 
 `onesetup init --scope workspace` looks for files that belong to a client, such as `CLAUDE.md`, `.cursor/`, or `.codex/`, and selects those clients. If there are none it selects the clients installed on your machine, and if there are none of those either, Antigravity, Claude Code, and Codex. The choice is saved in `.agents/onesetup.config.json`, where you can change it. `--clients` overrides it.
