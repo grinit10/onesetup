@@ -1,19 +1,27 @@
-# Publishes the CLI package of a GitHub release to npm, exactly as it was built for that release.
-# Run it from the Actions tab, or with: gh workflow run npm.yml -f tag=v0.2.0
+# Publishes or stages the exact CLI tarball attached to a published GitHub release.
+# Trusted publishing: gh workflow run npm.yml -f tag=v0.3.1
+# Staged publishing:  gh workflow run npm.yml -f tag=v0.3.1 -f mode=stage
 #
-# Before the first run:
-#   1. Make the repository public. npm provenance requires it.
-#   2. Publish the first version by hand (npm login, then npm publish), because a package must exist for step 3.
-#   3. Configure this workflow as a trusted publisher for the package on npmjs.com. No token is needed.
-#   4. Create the "npm" environment in the repository settings and add a required reviewer.
+# Use the npm GitHub environment with a required reviewer for both modes.
+# For trusted publishing, authorize npm.yml and the npm environment in the package's npm settings.
+# For staged publishing, add a stage-only granular token for onesetup as the npm environment's
+# NPM_STAGE_TOKEN secret. Approve the staged version on npmjs.com with 2FA after the workflow runs.
 name: Publish to npm
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release to take the package from, such as v0.2.0
+        description: Published release tag, such as v0.3.1
         required: true
+        type: string
+      mode:
+        description: Publish with npm Trusted Publishing or stage for npm maintainer approval
+        type: choice
+        default: trusted
+        options:
+          - trusted
+          - stage
 
 permissions:
   contents: read
@@ -30,9 +38,39 @@ jobs:
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
-      - run: gh release download "$TAG" --pattern 'onesetup-*.tgz' --dir package
+          package-manager-cache: false
+      - name: Download and verify the published release tarball
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo '::error::Use a version tag such as v0.3.1.'
+            exit 1
+          fi
+          if [[ "$(gh release view --json isDraft --jq .isDraft -- "$TAG")" != false ]]; then
+            echo '::error::Publish the GitHub release before distributing its npm package.'
+            exit 1
+          fi
+          archive="onesetup-${TAG#v}.tgz"
+          gh release download --pattern "$archive" --pattern SHA256SUMS.txt --dir package -- "$TAG"
+          (
+            cd package
+            awk -v archive="$archive" '$2 == archive' SHA256SUMS.txt | sha256sum --check --strict
+          )
+          printf 'NPM_ARCHIVE=package/%s\n' "$archive" >> "$GITHUB_ENV"
         env:
           TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-      - run: npm publish ./package/*.tgz --provenance --access public --ignore-scripts
+      - name: Publish with npm Trusted Publishing
+        if: inputs.mode == 'trusted'
+        run: npm publish "./$NPM_ARCHIVE" --provenance --access public --ignore-scripts
+      - name: Stage for npm maintainer approval
+        if: inputs.mode == 'stage'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          if [[ -z "$NODE_AUTH_TOKEN" ]]; then
+            echo '::error::Set NPM_STAGE_TOKEN in the npm environment to a stage-only npm token for onesetup.'
+            exit 1
+          fi
+          npm stage publish "./$NPM_ARCHIVE" --provenance --access public --ignore-scripts
+          echo 'Approve the staged package on npmjs.com with 2FA to publish it.' >> "$GITHUB_STEP_SUMMARY"
