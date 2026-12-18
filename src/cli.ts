@@ -47,6 +47,7 @@ import { runSwitch } from './commands/switch.js';
 import { runSync } from './commands/sync.js';
 import { runMemory } from './commands/memory.js';
 import { runPlugins } from './commands/plugins.js';
+import { runSkills } from './commands/skills.js';
 import { getWatchStatus, runWatchLoop, setWatchedWorkspace, setWatchEnabled, startBackgroundWatcher, stopBackgroundWatcher } from './commands/watch.js';
 import type { ActiveScope, CliOptions, Scope } from './types.js';
 
@@ -138,6 +139,8 @@ One setup for every agent:
   detect     Detect installed AI coding clients and show resolved config paths
   plugins    Bring Claude Code plugins into .agents/ so every agent gets their skills, commands, subagents, and
              MCP servers: list | import [name...]
+  skills     Take skills from another git repository into .agents/skills/: add <owner/repo[@ref]> [name...] |
+             list | update [name...]
   audit      Look for leaked keys, risky MCP servers, and unsafe hooks (exits 1 if it finds a serious one)
   adoption   Anonymous usage counts, on by default: status | off | on
   context    Automatic context optimization: on | off | status | enable <name>... | disable <name>...
@@ -150,8 +153,8 @@ Options:
   --workspace <path>               Workspace repository path (defaults to current directory)
   --import, --no-import            init: bring in existing instructions, skills and MCP servers, or do not
                                    (on by default the first time a repository is initialized)
-  --force                          init: reset canonical files to the templates; plugins import: replace what .agents/
-                                   already has; restore: overwrite later edits;
+  --force                          init: reset canonical files to the templates; plugins import, skills add/update: replace
+                                   what .agents/ already has; restore: overwrite later edits;
                                    handoff auto on: replace a session hook you edited, keeping a backup
   --adopt                          Let sync replace conflicting content that Onesetup did not create
   --dry-run                        Show planned changes without writing
@@ -251,12 +254,13 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   // Read leading non-flag words first: <command> [subcommand] [value].
   if (args[0] && !args[0].startsWith('-')) opts.command = args.shift()!;
-  if (['handoff', 'context', 'plugins'].includes(opts.command) && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift()!;
+  if (['handoff', 'context', 'plugins', 'skills'].includes(opts.command) && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift()!;
   // `plugins import supabase sales` takes every following word as a plugin name.
-  if (opts.command === 'plugins') {
+  // `skills add owner/repo name...` does too, and a source or ref can hold commas, so those words are split on newlines.
+  if (opts.command === 'plugins' || opts.command === 'skills') {
     const names: string[] = [];
     while (args[0] && !args[0].startsWith('-')) names.push(args.shift()!);
-    opts.value = names.join(',');
+    opts.value = names.join(opts.command === 'plugins' ? ',' : '\n');
   }
   // Bare `onesetup watch` runs the watcher in the foreground until Ctrl+C.
   if (opts.command === 'watch') opts.subcommand = args[0] && !args[0].startsWith('-') ? args.shift()! : 'run';
@@ -457,6 +461,17 @@ export function runCli(argv: readonly string[] = process.argv.slice(2)): number 
         force: opts.force,
         workspace: opts.workspace,
         watch: opts.watch,
+      });
+      return 0;
+    case 'skills':
+      runSkills({
+        subcommand: opts.subcommand || 'list',
+        args: opts.value ? opts.value.split('\n') : [],
+        scope: opts.scope === 'workspace' ? 'workspace' : 'global',
+        force: opts.force,
+        dryRun: opts.dryRun,
+        diff: opts.diff,
+        workspace: opts.workspace,
       });
       return 0;
     case 'plugins':
