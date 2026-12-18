@@ -7,7 +7,7 @@
  * without importing Node.js or Electron APIs into browser code.
  */
 
-import type { ContextSavingsReport } from 'onesetup';
+import type { ContextSavingsReport, ContextSettingsView } from 'onesetup';
 
 /** Identifiers for all AI coding clients supported by Onesetup. */
 export type ClientId =
@@ -538,6 +538,10 @@ export type DesktopAnalytics = { id: string; token: string; host: string; versio
 export interface OnesetupApi {
   /** Reads local context savings and available provider token counts across agents. */
   getContextSavings(): Promise<ContextSavingsReport>;
+  /** Reads the main context-optimization switch, its parts, and which command groups are on. */
+  getContextSettings(): Promise<ContextSettingsView>;
+  /** Turns one context setting on or off: `enabled` for the main switch, or `shell`, `native`, `metrics`, or a command group such as `tests`. */
+  setContextSetting(opts: { name: string; enabled: boolean }): Promise<{ settings: ContextSettingsView; messages: string[] }>;
   /** Reads overall setup status, detected clients, counts, and pending sync/doctor checks. */
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
   /** Applies (or previews with `dryRun: true`) canonical configuration to agent config files. */

@@ -177,6 +177,8 @@ function isAllowedExplorerPath(targetPath: string): boolean {
 function registerIpc(): void {
   handle('onesetup:getDashboard', (_e, opts) => service.getDashboard(sanitizeOpts(opts)));
   handle('onesetup:getContextSavings', () => service.getContextSavings());
+  handle('onesetup:getContextSettings', () => service.getContextSettings());
+  handle('onesetup:setContextSetting', (_e, opts) => service.setContextSetting({ name: String(opts?.name), enabled: opts?.enabled }));
   handle('onesetup:syncNow', (_e, opts) => {
     const result = service.syncNow(sanitizeOpts(opts));
     if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('sync');

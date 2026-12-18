@@ -29,6 +29,8 @@ import {
   canMergeMarkdown,
   createScopePlan,
   getClientPaths,
+  changeContext,
+  contextSwitchNames,
   getContextSavings as readContextSavings,
   isDirectory,
   isInitialized,
@@ -36,6 +38,7 @@ import {
   listSwitchTargets,
   isSafeFileName,
   parseFrontmatter,
+  readContextSettings,
   readBackupManifest,
   restoreBackupFile as restoreFile,
   readJsonFile,
@@ -101,6 +104,30 @@ import { setTimeout as delay } from 'node:timers/promises';
 /** Only local counts are returned to the renderer. The app never accepts a stats file path. */
 export function getContextSavings(opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> = {}) {
   return readContextSavings(opts);
+}
+
+/** Reads which context optimization parts and command groups are on. Context settings are user-level only. */
+export function getContextSettings(opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> = {}) {
+  return readContextSettings({ ...opts, workspace: opts.home ?? os.homedir() });
+}
+
+/**
+ * Turns one context setting on or off. `name` is `enabled` for the main switch, or one of the names that
+ * `onesetup context enable` accepts. Anything else is rejected before it reaches the settings file.
+ */
+export async function setContextSetting(
+  opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> & { name: string; enabled: boolean },
+) {
+  const { name, enabled, ...paths } = opts;
+  if (typeof enabled !== 'boolean') throw new Error('Choose on or off.');
+  const master = name === 'enabled';
+  if (!master && !contextSwitchNames().includes(name)) throw new Error(`Unknown context setting: ${String(name)}`);
+  const pathOptions = { ...paths, workspace: paths.home ?? os.homedir() };
+  const result = await changeContext({
+    subcommand: master ? (enabled ? 'on' : 'off') : (enabled ? 'enable' : 'disable'),
+    value: master ? '' : name, clientsArg: '', dryRun: false, diff: false, scope: 'global',
+  }, pathOptions);
+  return { settings: readContextSettings(pathOptions), messages: result.lines };
 }
 
 /**

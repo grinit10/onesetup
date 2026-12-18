@@ -137,7 +137,7 @@ One setup for every agent:
   detect     Detect installed AI coding clients and show resolved config paths
   audit      Look for leaked keys, risky MCP servers, and unsafe hooks (exits 1 if it finds a serious one)
   adoption   Anonymous usage counts, on by default: status | off | on
-  context    Automatic context optimization: on | off | status
+  context    Automatic context optimization: on | off | status | enable <name>... | disable <name>...
 
 Options:
   --scope <global|workspace|all>   Target scope (init defaults to global; sync defaults to all)
@@ -151,7 +151,7 @@ Options:
                                    handoff auto on: replace a session hook you edited, keeping a backup
   --adopt                          Let sync replace conflicting content that Onesetup did not create
   --dry-run                        Show planned changes without writing
-  --diff                           Show a diff of every planned file change (implies --dry-run for switch, sync, restore, and context on/off)
+  --diff                           Show a diff of every planned file change (implies --dry-run for switch, sync, restore, and context on/off/enable/disable)
   --check                          Check drift without writing (same as "onesetup check")
   --list                           List backups for "onesetup restore"
   --id <backup>                    Backup to restore (defaults to the most recent)
@@ -250,6 +250,12 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (['handoff', 'context'].includes(opts.command) && args[0] && !args[0].startsWith('-')) opts.subcommand = args.shift()!;
   // Bare `onesetup watch` runs the watcher in the foreground until Ctrl+C.
   if (opts.command === 'watch') opts.subcommand = args[0] && !args[0].startsWith('-') ? args.shift()! : 'run';
+  // `context enable tests build` takes every following word as a setting name.
+  if (opts.command === 'context' && ['enable', 'disable'].includes(opts.subcommand)) {
+    const names: string[] = [];
+    while (args[0] && !args[0].startsWith('-')) names.push(args.shift()!);
+    opts.value = names.join(',');
+  }
   if (opts.subcommand === 'auto' && args[0] && !args[0].startsWith('-')) opts.value = args.shift()!;
   if (opts.command === 'switch') {
     if (!args[0] || args[0].startsWith('-')) throw new Error('Say where to continue, for example "onesetup switch codex".');
@@ -261,6 +267,11 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   while (args.length > 0) {
     const flag = args.shift()!;
+    // Setting names may also follow a flag, as in `context disable --diff tests`.
+    if (!flag.startsWith('-') && opts.command === 'context' && ['enable', 'disable'].includes(opts.subcommand)) {
+      opts.value = [opts.value, flag].filter(Boolean).join(',');
+      continue;
+    }
     // Reject missing values or values starting with `--` so `onesetup sync --scope --dry-run` fails clearly.
     const value = (): string => {
       const v = args.shift();

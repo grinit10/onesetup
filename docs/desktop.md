@@ -100,6 +100,7 @@ npm run desktop:dev
 
 The app includes the CLI. Choose **Install command** to use `onesetup` in your terminal without installing it from npm. No administrator rights are needed.
 
+- **Shorter tool output** on Home (All projects) switches context optimization on or off, and turns each part and each group of commands on or off. [Setup and controls](./context.md)
 - Installing the command enables context optimization and local savings tracking for detected Claude Code, Codex, and Cursor installations. `onesetup context off` saves your opt-out across reinstalls. [Setup and controls](./context.md)
 - **Where it goes:** `%LOCALAPPDATA%\onesetup-cli` on Windows, `~/.local/share/onesetup-cli` on macOS and Linux. That folder is added to the end of your PATH: in your Windows account, or in your shell's startup file.
 - **With an npm copy:** the npm copy is the one that runs. If it is already there, the app does not add another.

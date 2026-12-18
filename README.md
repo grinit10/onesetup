@@ -51,12 +51,14 @@ onesetup detect
 Global npm installs and the desktop app's **Install command** enable context
 optimization and local savings tracking for detected Claude Code, Codex, and
 Cursor installations. Restart running agents and review the Onesetup hooks in
-Codex with `/hooks` to trust them. Onesetup uses RTK OSS to shorten supported
-Git output. Claude Code can also preview long logs and fold repeated lines in
-plain-text MCP results.
+Codex with `/hooks` to trust them. Onesetup uses RTK OSS to shorten the output of
+Git, test runners, build tools, linters, and container and cloud commands in
+Claude Code, and of read-only Git commands in Codex and Cursor. Claude Code can
+also preview long logs and fold repeated lines in plain-text MCP results.
 
 Run `onesetup context status` to check which hooks are registered. Run
-`onesetup context off` to opt out across upgrades and reinstalls. To see recent
+`onesetup context disable tests build` to stop shortening one kind of command,
+or `onesetup context off` to opt out across upgrades and reinstalls. To see recent
 savings, open **Home** under **All projects** in the desktop app.
 [Context settings and coverage](./docs/context.md)
 

@@ -2,22 +2,128 @@
 import os from 'node:os';
 import path from 'node:path';
 import { CONTEXT_CLIENTS, getContextConfigPath, parseContextSettings, registeredContextHooks, writeContextPreference } from '../core/context.js';
+import {
+  CONTEXT_COMMAND_CATEGORIES, CONTEXT_FEATURES, contextSwitchNames, isContextCommandCategory, unavailableOnName, type ContextCommandCategoryId,
+} from '../core/context-commands.js';
 import { installedRtk, installRtk, RTK_VERSION } from '../core/context-rtk.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { findExecutable } from '../core/exec.js';
 import { errorMessage, readTextIfFile } from '../core/fs-utils.js';
-import { parseJsonObject } from '../core/jsonc.js';
+import { editJsonSection, parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import type { Plan } from '../core/plan.js';
 import type { CliOptions, PathResolveOptions } from '../types.js';
 import { createScopePlan, planScope } from './sync.js';
 
-export async function runContext(
-  opts: Pick<CliOptions, 'subcommand' | 'clientsArg' | 'dryRun' | 'diff' | 'scope'>,
+type ContextClient = (typeof CONTEXT_CLIENTS)[number];
+
+/** One command group as the CLI and the desktop app show it. */
+export interface ContextCommandGroupView {
+  id: ContextCommandCategoryId;
+  label: string;
+  description: string;
+  /** False when the user switched it off. */
+  enabled: boolean;
+  /** False when the group cannot work on this computer, whatever the setting says. */
+  available: boolean;
+  /** The platform that stops the group from working, such as "Windows", or null when it can run here. */
+  unavailableOn: string | null;
+}
+
+/** Everything the settings screen needs, read from `~/.agents/context.json` and the registered hooks. */
+export interface ContextSettingsView {
+  enabled: boolean;
+  shell: boolean;
+  native: boolean;
+  metrics: boolean;
+  /** `ONESETUP_CONTEXT_DISABLE=1` is set, so the hooks do nothing in this environment. */
+  bypassed: boolean;
+  /** Whether the RTK OSS program that shortens shell output is installed. */
+  shellBackend: 'ready' | 'missing';
+  commands: ContextCommandGroupView[];
+  clients: { client: ContextClient; hooks: string[] }[];
+}
+
+export type ContextChangeResult = { exitCode: number; lines: string[] };
+
+/** The one outside action these commands take: downloading the pinned RTK OSS program. Tests replace it. */
+export interface ContextDeps {
+  installRtk: typeof installRtk;
+}
+const REAL_DEPS: ContextDeps = { installRtk };
+
+/** Read the current settings without changing anything. */
+export function readContextSettings(
   { home = os.homedir(), workspace = process.cwd(), platform = process.platform, env = process.env }: PathResolveOptions = {},
+): ContextSettingsView {
+  const paths = getClientPaths({ home, platform, env, workspace });
+  const root = paths.canonical.globalRoot;
+  const file = getContextConfigPath(root);
+  const read = { read: readTextIfFile };
+  const config = parseContextSettings(read.read(file), file);
+  return {
+    enabled: config.enabled === true,
+    shell: config.shell !== false,
+    native: config.native !== false,
+    metrics: config.metrics !== false,
+    bypassed: env.ONESETUP_CONTEXT_DISABLE === '1',
+    shellBackend: installedRtk(root, platform, process.arch, true) ? 'ready' : 'missing',
+    commands: CONTEXT_COMMAND_CATEGORIES.map(({ id, label, description }) => {
+      const unavailableOn = unavailableOnName(id, platform) ?? null;
+      return { id, label, description, enabled: config.commands?.[id] !== false, available: unavailableOn === null, unavailableOn };
+    }),
+    clients: CONTEXT_CLIENTS.map((client) => ({ client, hooks: registeredContextHooks({ paths, io: read }, client) })),
+  };
+}
+
+function statusLines(view: ContextSettingsView): string[] {
+  const lines = [`Context optimization is ${view.enabled ? 'on' : 'off'}.`];
+  if (!view.enabled) return lines;
+  const shellFiltering = !view.shell ? 'disabled' : view.shellBackend === 'ready' ? 'available' : 'unavailable (run onesetup context on to repair)';
+  lines.push(`  Shell filtering: ${shellFiltering}`);
+  lines.push(`  Native result trimming: ${view.native ? 'on' : 'off'}`);
+  lines.push(`  Savings tracking: ${view.metrics ? 'on' : 'off'}`);
+  if (view.bypassed) lines.push('  Context hooks are bypassed in this environment.');
+  for (const { client, hooks } of view.clients) {
+    lines.push(`  ${client}: ${hooks.length ? hooks.join(', ') + ' hooks registered' : 'no Onesetup context hooks registered'}`);
+  }
+  lines.push('  Command groups (Claude Code uses all; Codex and Cursor use only git):');
+  for (const group of view.commands) {
+    const state = group.unavailableOn !== null ? `unavailable on ${group.unavailableOn}` : group.enabled ? 'on' : 'off';
+    lines.push(`    ${group.id.padEnd(7)} ${state.padEnd(24)} ${group.description}`);
+  }
+  return lines;
+}
+
+/** Turn a list of names such as `tests,build` into settings changes, rejecting anything unknown. */
+function parseSwitchNames(value: string, action: string): string[] {
+  const valid = contextSwitchNames();
+  const names = value.split(/[,\s]+/u).filter(Boolean).flatMap((name) => name === 'commands' ? CONTEXT_COMMAND_CATEGORIES.map((category) => category.id) : [name]);
+  if (names.length === 0) throw new Error(`Usage: onesetup context ${action} <name>... where a name is one of: ${valid.join(', ')} (or "commands" for every command group)`);
+  const unknown = names.filter((name) => !valid.includes(name));
+  if (unknown.length > 0) throw new Error(`Unknown context setting: ${unknown.join(', ')}. Choose from: ${valid.join(', ')}.`);
+  return [...new Set(names)];
+}
+
+export async function runContext(
+  opts: Pick<CliOptions, 'subcommand' | 'clientsArg' | 'dryRun' | 'diff' | 'scope'> & { value?: string },
+  pathOptions: PathResolveOptions = {},
+  deps: ContextDeps = REAL_DEPS,
 ): Promise<number> {
+  const result = await changeContext(opts, pathOptions, deps);
+  for (const line of result.lines) console.log(line);
+  return result.exitCode;
+}
+
+/** Runs one context action and returns what to tell the user, so the CLI and desktop app share it. */
+export async function changeContext(
+  opts: Pick<CliOptions, 'subcommand' | 'clientsArg' | 'dryRun' | 'diff' | 'scope'> & { value?: string },
+  { home = os.homedir(), workspace = process.cwd(), platform = process.platform, env = process.env }: PathResolveOptions = {},
+  deps: ContextDeps = REAL_DEPS,
+): Promise<ContextChangeResult> {
   const action = opts.subcommand || 'status';
-  if (!['on', 'off', 'status'].includes(action)) throw new Error('Usage: onesetup context on | off | status');
+  const lines: string[] = [];
+  if (!['on', 'off', 'status', 'enable', 'disable'].includes(action)) throw new Error('Usage: onesetup context on | off | status | enable <name>... | disable <name>...');
   if (opts.scope === 'workspace') throw new Error('Context optimization is configured at user level. Use --scope global or omit --scope.');
   if (opts.clientsArg && action !== 'on') throw new Error('--clients applies to "onesetup context on".');
   const paths = getClientPaths({ home, platform, env, workspace });
@@ -27,17 +133,53 @@ export async function runContext(
   const config = action === 'off' ? {} : parseContextSettings(read.read(file), file);
 
   if (action === 'status') {
-    console.log(`Context optimization is ${config.enabled === true ? 'on' : 'off'}.`);
-    if (config.enabled !== true) return 0;
-    const shellFiltering = config.shell === false ? 'disabled'
-      : installedRtk(root, platform, process.arch, true) ? 'available' : 'unavailable (run onesetup context on to repair)';
-    console.log(`  Shell filtering: ${shellFiltering}`);
-    if (env.ONESETUP_CONTEXT_DISABLE === '1') console.log('  Context hooks are bypassed in this environment.');
-    for (const client of CONTEXT_CLIENTS) {
-      const hooks = registeredContextHooks({ paths, io: read }, client);
-      console.log(`  ${client}: ${hooks.length ? hooks.join(', ') + ' hooks registered' : 'no Onesetup context hooks registered'}`);
+    return { exitCode: 0, lines: statusLines(readContextSettings({ home, workspace, platform, env })) };
+  }
+
+  if (action === 'enable' || action === 'disable') {
+    const names = parseSwitchNames(opts.value ?? '', action);
+    const turnOn = action === 'enable';
+    const patch: Record<string, unknown> = {};
+    const commands: Record<string, boolean> = { ...config.commands };
+    for (const name of names) {
+      if ((CONTEXT_FEATURES as readonly string[]).includes(name)) patch[name] = turnOn;
+      else commands[name] = turnOn;
     }
-    return 0;
+    if (names.some((name) => !(CONTEXT_FEATURES as readonly string[]).includes(name))) patch.commands = commands;
+    const preview = opts.dryRun || opts.diff;
+    const existing = read.read(file);
+    const plan = createScopePlan({ scope: 'global', command: `context ${action}`, canonicalRoot: root, workspace, platform });
+    plan.writeText(file, editJsonSection(existing, file, { section: [], set: patch, remove: [] }), 'context settings');
+    if (!preview) plan.apply();
+    lines.push(`${preview ? 'Previewing' : 'Turned'} ${turnOn ? 'on' : 'off'}: ${names.join(', ')}.`);
+    if (opts.diff) {
+      const diff = plan.diff();
+      if (diff) lines.push(diff);
+    }
+    for (const name of names) {
+      const where = isContextCommandCategory(name) ? unavailableOnName(name, platform) : undefined;
+      if (where) lines.push(`  ${name} is saved but cannot run on ${where}: RTK needs the real Unix tools.`);
+    }
+    const touchesHooks = names.some((name) => (CONTEXT_FEATURES as readonly string[]).includes(name));
+    if (!config.enabled) {
+      lines.push('  Context optimization itself is off. Run "onesetup context on" to use these settings.');
+    } else if (touchesHooks && !preview) {
+      // Turning something off only touches agents that have hooks. Turning something on also reaches detected agents,
+      // because the last hook of an agent may be the one that was just turned off.
+      const registered = CONTEXT_CLIENTS.filter((client) => registeredContextHooks({ paths, io: read }, client).length > 0);
+      const targets = turnOn ? CONTEXT_CLIENTS.filter((client) => registered.includes(client) || detectContextClients({ home, platform, env, workspace }).includes(client)) : registered;
+      if (targets.length > 0) {
+        try {
+          const refreshed = await changeContext({ ...opts, subcommand: 'on', clientsArg: targets.join(','), dryRun: false, diff: false }, { home, workspace, platform, env }, deps);
+          lines.push(...refreshed.lines.slice(1));
+        } catch (error) {
+          // The setting is already saved, so say so instead of leaving the user to guess.
+          throw new Error(`Turned ${turnOn ? 'on' : 'off'}: ${names.join(', ')} (saved), but the agents' hooks could not be refreshed: ${error instanceof Error ? error.message : String(error)}\nRun "onesetup context on" to retry.`, { cause: error });
+        }
+      } else lines.push('  No agent has Onesetup context hooks yet. Run "onesetup context on" to register them.');
+    } else if (touchesHooks) lines.push('  The agents\' hooks would also be refreshed.');
+    else if (!preview) lines.push('  Takes effect on the next command an agent runs. No restart needed.');
+    return { exitCode: 0, lines };
   }
 
   const enable = action === 'on';
@@ -50,25 +192,25 @@ export async function runContext(
   let prepared = prepare();
   const needsShell = enable && config.shell !== false && prepared.adapters.length > 0 && !installedRtk(root, platform, process.arch, true);
   if (needsShell && !preview) {
-    if (await installRtk(root, platform, process.arch, env, home)) prepared = prepare();
-    else console.log(`RTK OSS has no pinned build for ${platform}/${process.arch}. Only native result hooks are available.`);
+    if (await deps.installRtk(root, platform, process.arch, env, home)) prepared = prepare();
+    else lines.push(`RTK OSS has no pinned build for ${platform}/${process.arch}. Only native result hooks are available.`);
   }
   const { plan, warnings, adapters } = prepared;
   writePendingSetup(plan, pendingSetupPath(root), []);
   if (!preview) plan.apply();
-  console.log(preview ? `Previewing context ${action}.` : `Context optimization is ${enable ? 'on' : 'off'}.`);
-  for (const message of plan.messages) console.log(`  ${message}`);
-  for (const warning of warnings) console.log(`  ${warning}`);
+  lines.push(preview ? `Previewing context ${action}.` : `Context optimization is ${enable ? 'on' : 'off'}.`);
+  for (const message of plan.messages) lines.push(`  ${message}`);
+  for (const warning of warnings) lines.push(`  ${warning}`);
   if (opts.diff) {
     const diff = plan.diff();
-    if (diff) console.log(diff);
+    if (diff) lines.push(diff);
   }
-  if (needsShell && preview) console.log(`  Enabling would install the pinned RTK OSS ${RTK_VERSION} build where available and add the shell hooks.`);
+  if (needsShell && preview) lines.push(`  Enabling would install the pinned RTK OSS ${RTK_VERSION} build where available and add the shell hooks.`);
   if (enable && !preview) {
-    if (adapters.length === 0) console.log('  No selected agents support context optimization. Select Claude Code, Codex, or Cursor with --clients.');
-    else console.log('  Restart your agents. Codex users can review and trust the hook through /hooks.');
+    if (adapters.length === 0) lines.push('  No selected agents support context optimization. Select Claude Code, Codex, or Cursor with --clients.');
+    else lines.push('  Restart your agents. Codex users can review and trust the hook through /hooks.');
   }
-  return 0;
+  return { exitCode: 0, lines };
 }
 
 const CONTEXT_EXECUTABLES = {
@@ -76,8 +218,6 @@ const CONTEXT_EXECUTABLES = {
   codex: ['codex'],
   cursor: ['cursor', 'cursor-agent'],
 } as const;
-
-type ContextClient = (typeof CONTEXT_CLIENTS)[number];
 
 function detectContextClients(options: Required<PathResolveOptions>): ContextClient[] {
   const { env, home } = options;
@@ -108,7 +248,7 @@ export async function enableDefaultContext({
   platform = process.platform,
   env = process.env,
   firstRunOnly = false,
-}: Pick<PathResolveOptions, 'home' | 'platform' | 'env'> & { firstRunOnly?: boolean } = {}): Promise<string[]> {
+}: Pick<PathResolveOptions, 'home' | 'platform' | 'env'> & { firstRunOnly?: boolean } = {}, deps: ContextDeps = REAL_DEPS): Promise<string[]> {
   if (env.ONESETUP_CONTEXT_DISABLE === '1') return [];
   const options = { home, platform, env, workspace: home };
   const root = getClientPaths(options).canonical.globalRoot;
@@ -129,7 +269,7 @@ export async function enableDefaultContext({
   const warnings: string[] = [];
   if (clients.length > 0 && config.shell !== false) {
     try {
-      if (!(await installRtk(root, platform, process.arch, env, home, 10_000))) warnings.push('RTK OSS has no pinned build for this platform.');
+      if (!(await deps.installRtk(root, platform, process.arch, env, home, 10_000))) warnings.push('RTK OSS has no pinned build for this platform.');
     } catch (error) {
       warnings.push(`Shell filtering could not be installed. ${errorMessage(error)} Run "onesetup context on" to retry.`);
     }

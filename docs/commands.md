@@ -52,9 +52,11 @@
 
 | Command | What it does |
 | :--- | :--- |
-| `onesetup context status` | Show the current setting, RTK OSS availability, and registered hooks. Can set up the feature on first use of a global npm install that skipped install scripts |
+| `onesetup context status` | Show the current setting, each part and command group, RTK OSS availability, and registered hooks. Can set up the feature on first use of a global npm install that skipped install scripts |
 | `onesetup context on` | Enable or repair optimization for supported agents. Use `--clients <list>` to choose among `claude-code`, `codex`, and `cursor` |
 | `onesetup context off` | Remove Onesetup's context hook registrations and save the opt-out across upgrades and reinstalls |
+| `onesetup context enable <name>...` | Turn on a part (`shell`, `native`, `metrics`) or a group of commands (`git`, `github`, `files`, `tests`, `build`, `lint`, `infra`, or `commands` for all groups) |
+| `onesetup context disable <name>...` | Turn the same names off. For example, `onesetup context disable tests build` |
 
 These commands use your user-level setup. Run `context on` or `context off`
 with `--diff` or `--dry-run` to preview changes without downloading RTK OSS.
@@ -64,8 +66,8 @@ with `--diff` or `--dry-run` to preview changes without downloading RTK OSS.
 
 | Option | What it does |
 | :--- | :--- |
-| `--diff` | Show every change line by line and write nothing. For `switch`, `sync`, `restore`, `context on`, and `context off` |
-| `--dry-run` | Show what would happen and write nothing. For `switch`, `sync`, `restore`, `handoff capture`, `context on`, and `context off` |
+| `--diff` | Show every change line by line and write nothing. For `switch`, `sync`, `restore`, `context on`, `context off`, `context enable`, and `context disable` |
+| `--dry-run` | Show what would happen and write nothing. For `switch`, `sync`, `restore`, `handoff capture`, `context on`, `context off`, `context enable`, and `context disable` |
 | `--workspace <path>` | Use this repository instead of the current folder |
 | `-h`, `--help` | Show the help |
 | `-v`, `--version` | Show the version |
