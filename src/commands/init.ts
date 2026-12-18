@@ -162,7 +162,7 @@ function importProfile(plan: Plan, root: string, paths: ClientPathsMap, home: st
 }
 
 /** Add servers to mcp.json, keeping what is there unless `force` is set. Returns what was added. */
-function importServers(args: {
+export function importServers(args: {
   plan: Plan;
   mcpPath: string;
   found: Array<{ client: ClientId; id: string; def: McpServerDef }>;

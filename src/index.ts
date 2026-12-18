@@ -59,6 +59,7 @@ export { CONTEXT_COMMAND_CATEGORIES, contextSwitchNames, type ContextCommandCate
 export { runDoctor } from './commands/doctor.js';
 export { runHandoff } from './commands/handoff.js';
 export { runInit } from './commands/init.js';
+export { runPlugins, type PluginsOptions, type PluginsResult } from './commands/plugins.js';
 export { listBackupSummaries, readBackupManifest, restoreBackupFile, runRestore } from './commands/restore.js';
 export { runSessions } from './commands/sessions.js';
 export { getRulesPreview } from './commands/rules-preview.js';
