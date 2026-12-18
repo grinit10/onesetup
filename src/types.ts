@@ -530,6 +530,8 @@ export interface ClientPathsMap {
       mcp: string;
       hooks: string;
       agents: string;
+      /** Cursor CLI settings file, where its `permissions` live. */
+      cliConfig: string;
     };
     workspace: {
       rules: string;
@@ -537,6 +539,8 @@ export interface ClientPathsMap {
       mcp: string;
       hooks: string;
       agents: string;
+      /** Cursor CLI project settings file (only `permissions` can be set here). */
+      cliConfig: string;
     };
   };
   /** Windsurf global MCP and workspace rules paths. */

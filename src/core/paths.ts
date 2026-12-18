@@ -118,6 +118,23 @@ function resolvePluginDir(plugins: string, kind: 'agents' | 'workspace', p: type
 }
 
 /**
+ * Picks the Cursor CLI settings file: `$CURSOR_CONFIG_DIR/cli-config.json`, then `$XDG_CONFIG_HOME/cursor/cli-config.json`
+ * on Linux and BSD, otherwise `~/.cursor/cli-config.json`.
+ *
+ * @param home - Home folder.
+ * @param platform - Platform the paths are built for.
+ * @param env - Environment variables.
+ * @param p - Path flavour (`win32` or `posix`) matching `platform`.
+ * @returns Path to the global `cli-config.json`.
+ */
+function resolveCursorCliConfig(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv, p: typeof path.posix): string {
+  const custom = envDir(env.CURSOR_CONFIG_DIR, home, p);
+  if (custom) return p.join(custom, 'cli-config.json');
+  const xdg = platform === 'linux' || platform === 'freebsd' ? envDir(env.XDG_CONFIG_HOME, home, p) : undefined;
+  return xdg ? p.join(xdg, 'cursor', 'cli-config.json') : p.join(home, '.cursor', 'cli-config.json');
+}
+
+/**
  * Picks OpenCode's config file (`opencode.json` or `opencode.jsonc`).
  * Uses `opencode.jsonc` if it already exists without `opencode.json`; otherwise defaults to `opencode.json`.
  *
@@ -331,6 +348,7 @@ export function getClientPaths({
         mcp: p.join(home, '.cursor', 'mcp.json'),
         hooks: p.join(home, '.cursor', 'hooks.json'),
         agents: p.join(home, '.cursor', 'agents'),
+        cliConfig: resolveCursorCliConfig(home, platform, env, p),
       },
       workspace: {
         rules: p.join(ws, '.cursor', 'rules', 'agents.mdc'),
@@ -338,6 +356,7 @@ export function getClientPaths({
         mcp: p.join(ws, '.cursor', 'mcp.json'),
         hooks: p.join(ws, '.cursor', 'hooks.json'),
         agents: p.join(ws, '.cursor', 'agents'),
+        cliConfig: p.join(ws, '.cursor', 'cli.json'),
       },
     },
     windsurf: {

@@ -462,6 +462,52 @@ export function syncCommands(ctx: SyncContext, client: ClientId, extension: stri
 }
 
 /**
+ * Merges permission rules into a client's `permissions.allow` / `permissions.ask` / `permissions.deny` lists.
+ *
+ * Only rules Onesetup wrote before (recorded in `owned.permissions` as `<decision>:<rule>`) are ever removed. A rule
+ * the user already has stays theirs, so deleting it from `permissions.json` later never takes it away.
+ *
+ * @param ctx - Active sync context.
+ * @param client - Client ID used for ownership checks and state recording.
+ * @param filePath - Client JSON/JSONC file that holds a top-level `permissions` object.
+ * @param rules - Rules to write, already in the client's own syntax.
+ * @param label - Short description shown in dry-run/plan output.
+ * @throws {Error} If `permissions` or one of its lists has the wrong type, so a hand-edited file is never overwritten.
+ */
+export function syncPermissionRules(
+  ctx: SyncContext,
+  client: ClientId,
+  filePath: string,
+  rules: { allow: string[]; ask: string[]; deny: string[] },
+  label: string
+): void {
+  const owned = new Set(ctx.owned(client).permissions ?? []);
+  // Leave the file alone, even if it is unreadable, when permissions are not in use here.
+  if (owned.size === 0 && rules.allow.length + rules.ask.length + rules.deny.length === 0) return;
+  const document = parseJsonObject(ctx.io.read(filePath), filePath);
+  const existing = document.permissions ?? {};
+  if (!isObject(existing)) throw new Error(`Cannot use ${filePath}: "permissions" must be an object.`);
+  const set: JsonObject = {};
+  const remove: string[] = [];
+  const managed: string[] = [];
+  for (const decision of ['allow', 'ask', 'deny'] as const) {
+    const raw = existing[decision];
+    if (raw !== undefined && !Array.isArray(raw)) throw new Error(`Cannot use ${filePath}: "permissions.${decision}" must be a list.`);
+    const current: unknown[] = raw ?? [];
+    const wanted = rules[decision];
+    const stale = current.filter((r) => typeof r === 'string' && owned.has(`${decision}:${r}`) && !wanted.includes(r));
+    const missing = wanted.filter((r) => !current.includes(r));
+    managed.push(...wanted.filter((r) => owned.has(`${decision}:${r}`) || missing.includes(r)).map((r) => `${decision}:${r}`));
+    if (stale.length === 0 && missing.length === 0) continue;
+    const next = [...current.filter((r) => !stale.includes(r)), ...missing];
+    if (next.length > 0) set[decision] = next;
+    else remove.push(decision);
+  }
+  editJson(ctx, filePath, { section: ['permissions'], set, remove }, label);
+  ctx.record(client, { permissions: managed });
+}
+
+/**
  * Renders a slash command as a Markdown prompt with `description` (and `argument-hint`) frontmatter.
  * Used by Claude Code, Cursor, OpenCode, Codex, and Copilot, which all read prompts in this shape.
  *

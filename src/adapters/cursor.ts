@@ -13,6 +13,7 @@
  */
 import { renderFrontmatter } from '../core/frontmatter.js';
 import { parseJsonObject, type JsonObject } from '../core/jsonc.js';
+import { toCursorPermissions } from '../core/permissions.js';
 import { findImportableSkills, syncSkillsDirectory } from '../core/skills.js';
 import type { ClientAdapter, HookManifestEntry, SubagentDef, SyncContext } from '../types.js';
 import {
@@ -23,6 +24,7 @@ import {
   renderMarkdownCommand,
   syncAgents,
   syncCommands,
+  syncPermissionRules,
   syncEventHooks,
   syncMcpJson,
   syncRules,
@@ -122,6 +124,13 @@ function syncGlobalHooks(ctx: SyncContext): void {
   syncHooks(ctx, ctx.paths.cursor.global.hooks, (script) => globalHookCommand(ctx, script), 'Cursor global hooks.json');
 }
 
+/** Writes the shared permission rules into Cursor's CLI settings, reporting rules that could not be carried over exactly. */
+function syncPermissions(ctx: SyncContext, filePath: string, label: string): void {
+  const { warnings, ...rules } = toCursorPermissions(ctx.canonical.permissions);
+  ctx.warnings.push(...warnings);
+  syncPermissionRules(ctx, 'cursor', filePath, rules, label);
+}
+
 /**
  * Cursor client adapter for Onesetup.
  * Syncs workspace `.mdc` rules, global/workspace skills, `mcp.json`, `hooks.json`, and subagents.
@@ -129,7 +138,7 @@ function syncGlobalHooks(ctx: SyncContext): void {
 export const cursorAdapter: ClientAdapter = {
   id: 'cursor',
   label: 'Cursor',
-  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, commands: true, global: true, workspace: true },
+  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, commands: true, permissions: true, global: true, workspace: true },
   syncGlobalHooks,
 
   /** Syncs global `~/.cursor/skills`, `mcp.json`, `hooks.json`, and `.md` subagents. */
@@ -140,6 +149,7 @@ export const cursorAdapter: ClientAdapter = {
     syncGlobalHooks(ctx);
     syncAgents(ctx, 'cursor', p.agents, '.md', renderAgent);
     syncCommands(ctx, 'cursor', '.md', (c) => renderMarkdownCommand(c, { hint: false }));
+    syncPermissions(ctx, p.cliConfig, 'Cursor global cli-config.json permissions');
   },
 
   /** Syncs workspace `.cursor/rules/agents.mdc`, `.cursor/skills`, `mcp.json`, `hooks.json`, and subagents. */
@@ -151,6 +161,7 @@ export const cursorAdapter: ClientAdapter = {
     syncHooks(ctx, p.hooks, workspaceHookCommand, 'Cursor workspace .cursor/hooks.json');
     syncAgents(ctx, 'cursor', p.agents, '.md', renderAgent);
     syncCommands(ctx, 'cursor', '.md', (c) => renderMarkdownCommand(c, { hint: false }));
+    syncPermissions(ctx, p.cliConfig, 'Cursor workspace .cursor/cli.json permissions');
   },
 
   /** Returns `.cursor/rules/agents.mdc` in a workspace (Cursor global rules aren't file-based). */
