@@ -45,6 +45,19 @@ On Linux, `$XDG_CONFIG_HOME` is used instead of `~/.config` when it is set. Open
 
 The Hermes home defaults to `~/.hermes` on macOS and Linux and `%LOCALAPPDATA%\hermes` for the native Windows install. `HERMES_HOME` overrides it. OpenClaw normally uses `~/.openclaw` and its `workspace/` subdirectory. OpenClaw profiles and path overrides can change these locations.
 
+## Slash commands and permissions
+
+Slash commands from `.agents/commands/` and permission rules from `.agents/permissions.json` are synced to the agents below. A blank means the agent is not synced for that yet. [How each is translated](./architecture.md#commandsnamemd)
+
+| Client | Slash commands | Permissions |
+| :--- | :--- | :--- |
+| Claude Code | `commands/*.md` (global and repository) | `permissions` in `settings.json` |
+| Cursor | `commands/*.md` (global and repository) | `~/.cursor/cli-config.json`, or `.cursor/cli.json` in a repository (`CURSOR_CONFIG_DIR` and, on Linux, `XDG_CONFIG_HOME` move the global file) |
+| Codex | `~/.codex/prompts/*.md` (global only) | — |
+| OpenCode | `commands/*.md`, or `.opencode/commands/` in a repository | — |
+| Copilot | `.github/prompts/*.prompt.md` (repository only) | — |
+| Gemini CLI | `commands/*.toml`, or `.gemini/commands/` in a repository | — |
+
 ## Context optimization
 
 Global npm installs and **Install command** in the desktop app register

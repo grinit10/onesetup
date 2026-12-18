@@ -41,21 +41,21 @@ CC Switch shows and searches earlier sessions, and resumes them in the same agen
 
 | | Onesetup | [ruler](https://github.com/intellectronica/ruler) | [rulesync](https://github.com/dyoshikawa/rulesync) | [ai-rulez](https://github.com/Goldziher/ai-rulez) | [agents](https://github.com/amtiYo/agents) | [agentsync](https://github.com/dallay/agentsync) | [dotagents](https://github.com/getsentry/dotagents) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Supported agents | 10 | 30+ | 50+ | 52 | 18 | 30+, MCP for 10 | 10 |
+| Supported agents | 12 | 30+ | 50+ | 52 | 18 | 30+, MCP for 10 | 10 |
 | Instructions | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | Skills | ✓ | ✓ (experimental) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | MCP servers | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hooks | ✓ | — | ✓ | ✓ | — | — | ✓ |
 | Subagents | ✓ | ✓ (opt-in) | ✓ | ✓ | — | — | ✓ |
-| Slash commands | — | — | ✓ | ✓ | — | ✓ | — |
-| Permissions | — | — | ✓ | ✓ | — | — | — |
+| Slash commands | ✓ | — | ✓ | ✓ | — | ✓ | — |
+| Permissions | ✓ | — | ✓ | ✓ | — | — | — |
 | Personal setup for all repositories | ✓ | — | ✓ | ✓ | ✓ | Claude Desktop only | ✓ |
 | Imports what you already have | ✓ | — | ✓ | ✓ | MCP servers | ✓ (wizard) | Skills |
 | Preview | ✓ | ✓ | ✓ | ✓ | ✓ (which files) | ✓ | — |
 | Check for CI | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ (`doctor`) |
 | Undo | ✓ | ✓ | — | Removes its files | Removes its files | ✓ | — |
 | Looks for risks and leaked keys | ✓ | — | — | ✓ | Leaked keys | ✓ | — |
-| Skills or rules from other repositories | — | — | ✓ | ✓ | — | ✓ | ✓ |
+| Skills or rules from other repositories | Skills only | — | ✓ | ✓ | — | ✓ | ✓ |
 | Desktop app | Experimental | — | — | — | — | — | — |
 | Install from npm | Not yet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 

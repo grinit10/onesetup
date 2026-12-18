@@ -104,7 +104,7 @@ onesetup sync --scope workspace
 
 For your personal setup, use `onesetup init --scope global --import` and replace `workspace` with `global` in the sync commands.
 
-Edit `AGENTS.md` for instructions, `.agents/skills/` for skills, and `.agents/mcp.json` for access to external tools and services. Hooks and subagents also live under `.agents/`. Onesetup writes the formats each agent understands. Use `--diff` to preview, then run sync again to apply. If Onesetup finds an existing file it cannot safely update, it reports a conflict and leaves the file alone.
+Edit `AGENTS.md` for instructions, `.agents/skills/` for skills, and `.agents/mcp.json` for access to external tools and services. Slash commands go in `.agents/commands/`, permission rules in `.agents/permissions.json`, and hooks and subagents also live under `.agents/`. `onesetup plugins import` brings in what your Claude Code plugins offer, and `onesetup skills add owner/repo` takes skills from another repository. Onesetup writes the formats each agent understands. Use `--diff` to preview, then run sync again to apply. If Onesetup finds an existing file it cannot safely update, it reports a conflict and leaves the file alone.
 
 For conflicts in the desktop app, use the file or folder actions on Home to compare the agent and shared versions. Follow the guidance for that conflict, then choose **Update agents**. Home also shows sync warnings. **Memory & soul** links to the affected setups after a memory sync, and **Undo & backups** lists any files an undo skipped.
 
