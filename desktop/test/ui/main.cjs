@@ -46,6 +46,22 @@ const TESTS = {
       return { rows, actual, separate, estimate, reads };`);
     assert.deepEqual(result, { rows: ['Claude Code', 'Codex'], actual: true, separate: true, estimate: true, reads: 2 });
   },
+  'Home lets the user switch context optimization parts and command groups on and off': async (run) => {
+    const result = await run(`
+      const panel = await element('section[aria-labelledby="context-settings"]');
+      const state = (label) => panel.querySelector('[role=switch][aria-label="' + label + '"]');
+      await until(() => state('Test runners'), 'the settings load');
+      const before = { main: state('Shorter tool output').getAttribute('aria-checked'), tests: state('Test runners').getAttribute('aria-checked'), files: state('Files and search').disabled };
+      state('Test runners').click();
+      await until(() => state('Test runners').getAttribute('aria-checked') === 'false', 'tests switch turns off');
+      const calls = testCalls.of('setContextSetting');
+      state('Shorter command output').click();
+      await until(() => !panel.querySelector('section[aria-label="Command groups"]'), 'groups hide when shell is off');
+      state('Shorter tool output').click();
+      await until(() => !panel.querySelector('[aria-label="Parts"]'), 'parts hide when the main switch is off');
+      return { before, calls, off: panel.textContent.includes('Turned off') };`);
+    assert.deepEqual(result, { before: { main: 'true', tests: 'true', files: true }, calls: [{ name: 'tests', enabled: false }], off: true });
+  },
   'New Subagent starts with an empty form': async (run) => {
     assert.equal(await run(`await click('Hooks'); await click('New subagent'); return (await element('input[placeholder="security-auditor"]')).value;`), '');
   },

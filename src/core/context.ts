@@ -5,6 +5,7 @@ import type { ClientId, HookManifestEntry, SyncContext } from '../types.js';
 import { errorMessage } from './fs-utils.js';
 import { editJsonSection, isObject, parseJsonObject } from './jsonc.js';
 import { installedRtk, RTK_VERSION } from './context-rtk.js';
+import { isContextCommandCategory, type ContextCommandCategoryId } from './context-commands.js';
 
 export const CONTEXT_CLIENTS = ['claude-code', 'codex', 'cursor'] as const;
 const DIRECTORY = 'hooks/onesetup-context';
@@ -31,8 +32,19 @@ export function getContextConfigPath(root: string): string {
   return path.join(root, 'context.json');
 }
 
-/** Context settings are global, and shell and native reducers can be enabled independently. */
-export function parseContextSettings(raw: string | null, file: string) {
+/** The settings in `~/.agents/context.json`. Every field is optional, and a part or group is on unless it is `false`. */
+export interface ContextSettings {
+  enabled?: boolean;
+  shell?: boolean;
+  native?: boolean;
+  metrics?: boolean;
+  commands?: Partial<Record<ContextCommandCategoryId, boolean>>;
+  minBytes?: number;
+  logPreviewLines?: number;
+}
+
+/** Context settings are global. The shell, native and metrics parts and each command group can be switched independently. */
+export function parseContextSettings(raw: string | null, file: string): ContextSettings {
   if (raw === null) return {};
   let parsed: unknown;
   try {
@@ -43,6 +55,13 @@ export function parseContextSettings(raw: string | null, file: string) {
   if (!isObject(parsed)) throw new Error(`Cannot use ${file}: expected a JSON object.`);
   for (const name of ['enabled', 'shell', 'native', 'metrics']) {
     if (parsed[name] !== undefined && typeof parsed[name] !== 'boolean') throw new Error(`${file}: "${name}" must be true or false.`);
+  }
+  if (parsed.commands !== undefined) {
+    if (!isObject(parsed.commands)) throw new Error(`${file}: "commands" must be an object such as {"tests": false}.`);
+    for (const [name, value] of Object.entries(parsed.commands)) {
+      if (!isContextCommandCategory(name)) throw new Error(`${file}: "commands.${name}" is not a command group.`);
+      if (typeof value !== 'boolean') throw new Error(`${file}: "commands.${name}" must be true or false.`);
+    }
   }
   if (parsed.minBytes !== undefined && (!Number.isSafeInteger(parsed.minBytes) || Number(parsed.minBytes) < 4096)) {
     throw new Error(`${file}: "minBytes" must be an integer of at least 4096.`);

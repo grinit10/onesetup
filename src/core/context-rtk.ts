@@ -60,10 +60,11 @@ async function download(url: string, expectedBytes: number, timeoutMs: number): 
 /** Returns false on unsupported platforms so native result optimization can still run. */
 export async function installRtk(
   root: string, platform: NodeJS.Platform, arch: string, env: NodeJS.ProcessEnv, home: string, downloadTimeoutMs = 60_000,
+  assets: Readonly<Record<string, readonly [target: string, sha256: string, bytes: number]>> = ASSETS,
 ): Promise<boolean> {
   if (installedRtk(root, platform, arch, true)) return true;
   const key = `${platform}-${arch}`;
-  const asset = Object.hasOwn(ASSETS, key) ? ASSETS[key as keyof typeof ASSETS] : undefined;
+  const asset = Object.hasOwn(assets, key) ? assets[key] : undefined;
   if (!asset) return false;
   const files = rtkPaths(root, platform, arch);
   assertOwnedRtkFiles(files);
@@ -78,10 +79,11 @@ export async function installRtk(
   let binary: Buffer;
   let license: string;
   try {
-    // Windows tar needs a seekable ZIP. Read only the named entries to stdout.
+    // Read only the named entries to stdout. Run inside the staging folder with a bare file name: GNU tar (Git for
+    // Windows) reads "C:\..." as a remote host named "C" and fails.
     fs.writeFileSync(archivePath, archive, { flag: 'wx', mode: 0o600 });
     const extract = (name: string): Buffer => {
-      const result = spawnSync(tar, ['-xOf', archivePath, name], { cwd: home, env, timeout: 10_000, maxBuffer: 30_000_000, windowsHide: true });
+      const result = spawnSync(tar, ['-xOf', target, name], { cwd: staging, env, timeout: 10_000, maxBuffer: 30_000_000, windowsHide: true });
       if (result.status !== 0 || !result.stdout?.length) throw new Error(`Could not extract ${name} from the verified RTK OSS archive.`);
       return result.stdout;
     };

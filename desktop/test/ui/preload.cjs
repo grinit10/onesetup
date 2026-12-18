@@ -22,6 +22,14 @@ const conflicted = {
 let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
 let watcher = { running: false, pid: null, enabled: false, atLogin: false, lastSync: null, workspaces: [], logTail: [] };
 
+const context = { enabled: true, shell: true, native: true, metrics: true, groups: { git: true, github: true, files: true, tests: true, build: true, lint: true, infra: true } };
+const groupInfo = [['git', 'Git'], ['github', 'GitHub and GitLab'], ['files', 'Files and search'], ['tests', 'Test runners'], ['build', 'Build and package tools'], ['lint', 'Linters and formatters'], ['infra', 'Containers, cloud and network']];
+const contextSettings = () => ({
+  enabled: context.enabled, shell: context.shell, native: context.native, metrics: context.metrics, bypassed: false, shellBackend: 'ready',
+  commands: groupInfo.map(([id, label]) => ({ id, label, description: label, enabled: context.groups[id], available: id !== 'files', unavailableOn: id === 'files' ? 'Windows' : null })),
+  clients: [],
+});
+
 const api = {
   setTheme: () => undefined,
   getDashboard: ({ scope, workspace }) => ({
@@ -49,6 +57,13 @@ const api = {
         provider: { requests: 1, inputTokens: 950, outputTokens: 80, cachedInputTokens: 700 } },
     ],
   }),
+  getContextSettings: () => contextSettings(),
+  setContextSetting: ({ name, enabled }) => {
+    if (name === 'enabled') context.enabled = enabled;
+    else if (['shell', 'native', 'metrics'].includes(name)) context[name] = enabled;
+    else context.groups[name] = enabled;
+    return { settings: contextSettings(), messages: [] };
+  },
   syncNow: () => pending,
   mergeTextConflict: () => ({ resolved: true, warnings: [] }),
   openPathInExplorer: () => undefined,

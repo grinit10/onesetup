@@ -51,7 +51,11 @@ export { getContextSavings, type ContextAgentSavings, type ContextSavingsReport 
 export { runAudit } from './commands/audit.js';
 export { runAutoCapture } from './commands/auto-capture.js';
 export { runDetect } from './commands/detect.js';
-export { enableDefaultContext } from './commands/context.js';
+export {
+  changeContext, enableDefaultContext, readContextSettings,
+  type ContextChangeResult, type ContextCommandGroupView, type ContextSettingsView,
+} from './commands/context.js';
+export { CONTEXT_COMMAND_CATEGORIES, contextSwitchNames, type ContextCommandCategory } from './core/context-commands.js';
 export { runDoctor } from './commands/doctor.js';
 export { runHandoff } from './commands/handoff.js';
 export { runInit } from './commands/init.js';

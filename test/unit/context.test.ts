@@ -70,6 +70,16 @@ test('context activation is global, repeatable, and removes only its own hooks',
   assert.equal(call('claude-code-shell.mjs', { ...bash, tool_input: { command: 'git status | wc -l' } }), '');
   assert.equal(call('claude-code-shell.mjs', { ...bash, tool_input: { command: 'git push' } }), '');
   assert.equal(call('claude-code-shell.mjs', bash, { ONESETUP_CONTEXT_DISABLE: '1' }), '');
+  // Everything beyond the vetted git commands needs RTK to answer. A backend that cannot run leaves the command alone.
+  assert.equal(call('claude-code-shell.mjs', { ...bash, tool_input: { command: 'npm run build' } }), '');
+  assert.equal(call('codex-shell.mjs', { ...bash, tool_input: { command: 'npm run build' } }), '');
+  const settingsFile = path.join(root, 'context.json');
+  const settingsText = fs.readFileSync(settingsFile, 'utf8');
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(settingsText), commands: { git: false } }));
+  assert.equal(call('claude-code-shell.mjs', bash), '');
+  assert.equal(call('codex-shell.mjs', bash), '');
+  fs.writeFileSync(settingsFile, settingsText);
+  assert.ok(call('claude-code-shell.mjs', bash));
   fs.writeFileSync(backend.executable, 'changed');
   assert.equal(call('claude-code-shell.mjs', bash), '');
   const runner = path.join(root, 'hooks', 'onesetup-context', 'shell-runner.mjs');
@@ -78,7 +88,11 @@ test('context activation is global, repeatable, and removes only its own hooks',
   const fallback = run('git', 'status');
   assert.equal(fallback.status, rawGit.status);
   assert.equal(fallback.stderr, rawGit.stderr);
-  assert.equal(run('git', 'push').status, 2);
+  // Only Claude Code may run more than the read-only git display commands, and only known programs.
+  const otherClient = (client: string, ...args: string[]) => spawnSync(process.execPath, [runner, client, ...args], { cwd: workspace, env, encoding: 'utf8' });
+  assert.equal(otherClient('codex', 'git', 'push').status, 2);
+  assert.equal(otherClient('cursor', 'npm', 'run', 'build').status, 2);
+  assert.equal(run('rm', '-rf', 'x').status, 2);
 
   const lines = Array.from({ length: 150 }, (_, i) => `Simulation event ${i} completed after the expected wait interval`);
   const log = {

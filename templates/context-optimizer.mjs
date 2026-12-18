@@ -6,16 +6,28 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, URL } from 'node:url';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
+/** Where the hook runs. Generated hooks use the defaults. Tests call `useRuntime` to use a sandbox and fake processes. */
+const runtime = {
+  root: fileURLToPath(new URL('../../', import.meta.url)),
+  spawn: spawnSync,
+  platform: process.platform,
+  arch: process.arch,
+  execPath: process.execPath,
+  write: (text) => process.stdout.write(text),
+  read: (buffer, offset, length) => fs.readSync(0, buffer, offset, length, null),
+};
+export function useRuntime(overrides) {
+  Object.assign(runtime, overrides);
+}
 const maxPayload = 4 * 1024 * 1024;
 const clients = ['claude-code', 'codex', 'cursor'];
 
 function settings() {
-  return JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8').replace(/^\uFEFF/u, ''));
+  return JSON.parse(fs.readFileSync(path.join(runtime.root, 'context.json'), 'utf8').replace(/^\uFEFF/u, ''));
 }
 
 function metricsDir() {
-  let dir = fs.realpathSync(root);
+  let dir = fs.realpathSync(runtime.root);
   for (const section of ['.state', 'context', 'savings']) {
     dir = path.join(dir, section);
     if (!fs.lstatSync(dir, { throwIfNoEntry: false })) {
@@ -57,8 +69,8 @@ function recordUsage(client, request) {
 }
 
 function rtkExecutable(version) {
-  const binary = process.platform === 'win32' ? 'rtk.exe' : 'rtk';
-  const dir = path.join(root, '.state', 'context', `rtk-oss-${version}-${process.platform}-${process.arch}`);
+  const binary = runtime.platform === 'win32' ? 'rtk.exe' : 'rtk';
+  const dir = path.join(runtime.root, '.state', 'context', `rtk-oss-${version}-${runtime.platform}-${runtime.arch}`);
   const [header, digest] = fs.readFileSync(path.join(dir, 'sha256'), 'utf8').trim().split(/\r?\n/u);
   if (header !== 'Onesetup verified RTK OSS SHA-256' || !/^[a-f0-9]{64}$/.test(digest ?? '')) return null;
   const executable = path.join(dir, binary);
@@ -77,7 +89,77 @@ function quotePath(file, powershell) {
   return powershell ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** Only simple display commands are accepted by either the hook or the shell runner. */
+/** Which Onesetup command group each RTK subcommand belongs to. Anything not listed is never rewritten. */
+const CATEGORY_OF = Object.freeze({
+  git: 'git', gt: 'git',
+  gh: 'github', glab: 'github',
+  ls: 'files', tree: 'files', read: 'files', find: 'files', grep: 'files', rg: 'files', wc: 'files', diff: 'files', 'ast-grep': 'files',
+  jest: 'tests', vitest: 'tests', pytest: 'tests', playwright: 'tests', ctest: 'tests', phpunit: 'tests', pest: 'tests',
+  paratest: 'tests', phpt: 'tests', rspec: 'tests', rake: 'tests',
+  tsc: 'build', next: 'build', ng: 'build', npm: 'build', npx: 'build', pnpm: 'build', bun: 'build', bunx: 'build', cargo: 'build',
+  go: 'build', dotnet: 'build', mvn: 'build', mvnd: 'build', gradlew: 'build', sbt: 'build', deno: 'build', uv: 'build',
+  pip: 'build', prisma: 'build', nix: 'build', php: 'build',
+  lint: 'lint', prettier: 'lint', format: 'lint', ruff: 'lint', mypy: 'lint', 'golangci-lint': 'lint', rubocop: 'lint',
+  phpstan: 'lint', ecs: 'lint', pint: 'lint', sqlfluff: 'lint',
+  docker: 'infra', kubectl: 'infra', oc: 'infra', aws: 'infra', psql: 'infra', curl: 'infra', wget: 'infra',
+});
+export const commandCategories = [...new Set(Object.values(CATEGORY_OF))];
+
+/** RTK subcommands that are not programs people run, so they never start a command. */
+const NOT_PROGRAMS = new Set(['read', 'lint', 'format']);
+/** Programs RTK rewrites into one of the subcommands above, such as `cat` into `read`. */
+const REWRITTEN_PROGRAMS = ['cat', 'head', 'tail', 'python', 'python3', 'pip3', 'eslint'];
+/** Commands worth asking RTK about. Anything else skips the check, so ordinary commands cost nothing. */
+const FIRST_WORDS = new Set([...Object.keys(CATEGORY_OF).filter((word) => !NOT_PROGRAMS.has(word)), ...REWRITTEN_PROGRAMS]);
+
+const UNQUOTED = /[A-Za-z0-9_./:@+=,-]/u;
+const FLAG_FOR_MACHINES = /^-{1,2}[a-z-]*(?:json|porcelain|junit|xml|csv|template|format|pretty|output|null|raw|name-only|name-status|numstat|shortstat|message-format|reporter)[a-z-]*(?:=|$)|^-z$|^-o(?:=|json|yaml|wide|name)/iu;
+const FLAG_THAT_RUNS_OR_DELETES = /^-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)$|^--pre(?:-glob)?(?:=|$)/u;
+const OUTPUT_VALUE = /^(?:json|yaml|jsonpath|go-template|custom-columns|template|wide|name)/iu;
+/** Flags such as `-o json` or `--output yaml` ask for output that a program will read, so it must stay exact. */
+function wantsMachineOutput(tokens) {
+  return tokens.some((token, index) => FLAG_FOR_MACHINES.test(token) || FLAG_THAT_RUNS_OR_DELETES.test(token) ||
+    (/^-[oO]$/u.test(token) && OUTPUT_VALUE.test(tokens[index + 1] ?? '')));
+}
+
+/**
+ * Splits one plain command into words, or returns null. Pipes, redirects, variables, globs, backslashes and anything
+ * else a shell would interpret make this fail, so the command runs as written. Quotes are accepted only around
+ * plain text, and the words are quoted again for the target shell, so the meaning cannot change.
+ */
+export function parseSimpleCommand(raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 400 || [...raw].some((ch) => ch.charCodeAt(0) === 127 || (ch.charCodeAt(0) < 32 && ch !== '\t'))) return null;
+  const tokens = [];
+  let current = null;
+  for (let i = 0; i < raw.length;) {
+    const ch = raw[i];
+    if (ch === ' ' || ch === '\t') {
+      if (current !== null) tokens.push(current);
+      current = null;
+      i += 1;
+    } else if (ch === "'" || ch === '"') {
+      const end = raw.indexOf(ch, i + 1);
+      if (end < 0) return null;
+      const body = raw.slice(i + 1, end);
+      if (!/^[\u0020-\u007e]*$/u.test(body) || /['"]/u.test(body) || (ch === '"' && /[$`\\!]/u.test(body))) return null;
+      current = (current ?? '') + body;
+      i = end + 1;
+    } else if (UNQUOTED.test(ch) || ((ch === '~' || ch === '^') && current)) {
+      current = (current ?? '') + ch;
+      i += 1;
+    } else return null;
+  }
+  if (current !== null) tokens.push(current);
+  return tokens.length > 0 && tokens.every((token) => token.length > 0) && /^[A-Za-z][A-Za-z0-9._-]*$/u.test(tokens[0]) ? tokens : null;
+}
+
+/** Quote one word for bash/zsh or PowerShell. Words that could be read as numbers, arrays or variables get quotes. */
+function quoteArgument(value, powershell) {
+  if (/^[A-Za-z0-9_./:=-]+$/u.test(value) && !/^(?:0x[0-9a-f]+|[0-9]+(?:\.[0-9]*)?(?:e[+-]?[0-9]+)?|\.[0-9]+)$/iu.test(value)) return value;
+  return powershell ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** Plain display commands that Onesetup approves without asking. They only read the current repository. */
 function gitArguments(raw) {
   if (typeof raw !== 'string' || raw.length > 120 || /[\r\n]/u.test(raw)) return null;
   const command = raw.trim();
@@ -85,10 +167,54 @@ function gitArguments(raw) {
     ? command.split(/[ \t]+/u) : null;
 }
 
-/** Set RTK's environment for a single child process without editing the user's RTK settings. */
+/** A group is on unless the user turned it off. The files group needs Unix tools, so Windows never uses it. */
+function categoryEnabled(config, category, platform) {
+  if (category === 'files' && platform === 'win32') return false;
+  return config?.commands?.[category] !== false;
+}
+
+/** Ask RTK itself how it would rewrite the command. RTK also checks the user's Claude Code permission rules. */
+function askRtk(executable, command) {
+  const answer = runtime.spawn(executable, ['rewrite', '--', command], {
+    encoding: 'utf8', timeout: 1500, windowsHide: true, maxBuffer: 65_536,
+    env: { ...process.env, RTK_SUPPRESS_HOOK_WARNING: '1', RTK_TELEMETRY_DISABLED: '1' },
+  });
+  // 0: allow rules cover it. 3: rewritten, let the client decide. 1 and 2: no rewrite, or a deny rule matched.
+  return answer.error || (answer.status !== 0 && answer.status !== 3) ? null : { status: answer.status, text: answer.stdout.trim() };
+}
+
+/**
+ * Decide whether to rewrite one command. Returns the RTK arguments, the original words, and whether to approve it.
+ * Codex and Cursor only get the read-only git display commands above, because their hooks cannot defer to the user's
+ * approval rules. Claude Code gets every group, because RTK checks the user's permission rules before it rewrites.
+ */
+export function planShell({ client, command, config, platform, executable, ask = askRtk }) {
+  const tokens = parseSimpleCommand(command);
+  if (!tokens || !FIRST_WORDS.has(tokens[0])) return null;
+  const git = gitArguments(command);
+  if (git) return categoryEnabled(config, 'git', platform) ? { args: git, original: git, category: 'git', allow: client !== 'claude-code' } : null;
+  if (client !== 'claude-code') return null;
+  if (wantsMachineOutput(tokens.slice(1))) return null;
+  const exe = executable();
+  const answer = exe ? ask(exe, command) : null;
+  const rewritten = answer ? parseSimpleCommand(answer.text) : null;
+  if (!rewritten || rewritten.length < 2 || rewritten[0] !== 'rtk') return null;
+  const category = CATEGORY_OF[rewritten[1]];
+  if (!category || !categoryEnabled(config, category, platform)) return null;
+  return { args: rewritten.slice(1), original: tokens, category, allow: answer.status === 0 };
+}
+
+const STRICT_WORD = /^[A-Za-z0-9_./:@+=,-]+$/u;
+
+/** The runner only accepts what a hook of this client could have produced, and falls back to the original command. */
 export function runShell(version, client, rawArgs) {
-  const args = gitArguments(rawArgs.join(' '));
-  if (!args || !clients.includes(client)) {
+  const split = rawArgs.indexOf('--');
+  const args = split < 0 ? rawArgs : rawArgs.slice(0, split);
+  const original = split < 0 ? args : rawArgs.slice(split + 1);
+  const category = CATEGORY_OF[args[0]];
+  const printable = (words) => words.length > 0 && words.every((word) => /^[\u0020-\u007e]{1,300}$/u.test(word) && !/['"]/u.test(word));
+  const permitted = client === 'claude-code' ? FIRST_WORDS.has(original[0]) : gitArguments(args.join(' ')) !== null && original.join(' ') === args.join(' ');
+  if (!clients.includes(client) || !category || !printable(args) || !printable(original) || !permitted) {
     process.exitCode = 2;
     return;
   }
@@ -96,7 +222,7 @@ export function runShell(version, client, rawArgs) {
   let database;
   try {
     const config = settings();
-    if (config.enabled === true && config.shell !== false && process.env.ONESETUP_CONTEXT_DISABLE !== '1') {
+    if (config.enabled === true && config.shell !== false && process.env.ONESETUP_CONTEXT_DISABLE !== '1' && categoryEnabled(config, category, runtime.platform)) {
       executable = rtkExecutable(version);
       if (executable && config.metrics !== false) {
         const dir = metricsDir();
@@ -105,42 +231,55 @@ export function runShell(version, client, rawArgs) {
       }
     }
   } catch {
-    // Configuration or RTK may have changed after the hook returned. Run plain Git.
+    // Configuration or RTK may have changed after the hook returned. Run the original command.
   }
   const options = { stdio: 'inherit', windowsHide: true };
-  const filtered = executable ? spawnSync(executable, args, {
+  const filtered = executable ? runtime.spawn(executable, args, {
     ...options,
     env: { ...process.env, RTK_SUPPRESS_HOOK_WARNING: '1', RTK_TELEMETRY_DISABLED: '1',
       ...(database ? { RTK_DB_PATH: database } : {}) },
   }) : null;
-  const result = filtered && !filtered.error ? filtered : spawnSync('git', args.slice(1), options);
-  if (result.error) console.error(`Onesetup could not run Git: ${result.error.message}`);
+  if (filtered && !filtered.error) {
+    process.exitCode = filtered.status ?? 1;
+    return;
+  }
+  // Windows needs a shell for .cmd launchers such as npm, so only plain words are allowed there.
+  const shell = runtime.platform === 'win32' && original[0] !== 'git';
+  if (shell && !original.every((word) => STRICT_WORD.test(word))) {
+    console.error('Onesetup could not run this command through its optimizer. Run it again.');
+    process.exitCode = 1;
+    return;
+  }
+  const result = runtime.spawn(original[0], original.slice(1), { ...options, shell });
+  if (result.error) console.error(`Onesetup could not run ${original[0]}: ${result.error.message}`);
   process.exitCode = result.status ?? 1;
 }
 
-/** Rewrite only simple display commands. Shell operators and machine-readable flags stay raw. */
-function shellResult(client, input, version) {
+/** Rewrite only plain single commands. Shell operators and machine-readable flags stay raw. */
+function shellResult(client, input, version, config) {
   const cursor = client === 'cursor';
   const event = cursor ? 'preToolUse' : 'PreToolUse';
   const tool = input?.tool_name;
   if (input?.hook_event_name !== event || !(cursor ? tool === 'Shell' : tool === 'Bash' || (client === 'claude-code' && tool === 'PowerShell'))) return null;
   const args = input.tool_input;
-  const git = gitArguments(args?.command);
-  if (!git) return null;
   if (client === 'codex' && !['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'].includes(input.permission_mode)) return null;
   if (client === 'claude-code' && input.permission_mode === 'auto') return null;
-
-  if (!rtkExecutable(version)) return null;
-  const powershell = tool === 'PowerShell' || (process.platform === 'win32' && client !== 'claude-code' && !/(?:ba|z|fi)sh(?:\.exe)?$/iu.test(process.env.SHELL ?? ''));
-  const node = quotePath(process.execPath, powershell);
+  let executable;
+  const lookup = () => (executable ??= rtkExecutable(version) ?? null);
+  const plan = planShell({ client, command: args?.command, config, platform: runtime.platform, executable: lookup });
+  if (!plan || !lookup()) return null;
+  const powershell = tool === 'PowerShell' || (runtime.platform === 'win32' && client !== 'claude-code' && !/(?:ba|z|fi)sh(?:\.exe)?$/iu.test(process.env.SHELL ?? ''));
+  const node = quotePath(runtime.execPath, powershell);
   const runner = quotePath(fileURLToPath(new URL('./shell-runner.mjs', import.meta.url)), powershell);
   if (!node || !runner) return null;
   const invoke = powershell && node.startsWith("'") ? '& ' : '';
-  const updatedInput = { ...args, command: `${invoke}${node} ${runner} ${client} ${git.join(' ')}` };
+  const words = (list) => list.map((word) => quoteArgument(word, powershell)).join(' ');
+  const same = plan.args.join(' ') === plan.original.join(' ');
+  const updatedInput = { ...args, command: `${invoke}${node} ${runner} ${client} ${words(plan.args)}${same ? '' : ` -- ${words(plan.original)}`}` };
   if (cursor) return { permission: 'allow', updated_input: updatedInput };
   return { hookSpecificOutput: {
     hookEventName: 'PreToolUse', updatedInput,
-    ...(client === 'codex' ? { permissionDecision: 'allow' } : {}),
+    ...(plan.allow ? { permissionDecision: 'allow' } : {}),
   } };
 }
 
@@ -216,13 +355,13 @@ export function runOptimizer(client, event, rtkVersion) {
       const input = Buffer.allocUnsafe(maxPayload + 1);
       let bytes = 0;
       while (bytes < input.length) {
-        const count = fs.readSync(0, input, bytes, input.length - bytes, null);
+        const count = runtime.read(input, bytes, input.length - bytes);
         if (count === 0) break;
         bytes += count;
       }
       if (bytes <= maxPayload) {
         const request = JSON.parse(input.toString('utf8', 0, bytes));
-        if (event === 'shell' && config.shell !== false) result = shellResult(client, request, rtkVersion);
+        if (event === 'shell' && config.shell !== false) result = shellResult(client, request, rtkVersion, config);
         if (event === 'native' && config.native !== false) {
           const minBytes = Number.isSafeInteger(config.minBytes) && config.minBytes >= 4096 ? config.minBytes : 8192;
           const logPreviewLines = Number.isSafeInteger(config.logPreviewLines) && config.logPreviewLines >= 20 ? config.logPreviewLines : 80;
@@ -239,5 +378,5 @@ export function runOptimizer(client, event, rtkVersion) {
   } catch {
     // Any unsupported payload, stale settings, or missing backend leaves the client's tool call alone.
   }
-  if (result || client === 'cursor') process.stdout.write(JSON.stringify(result ?? {}));
+  if (result || client === 'cursor') runtime.write(JSON.stringify(result ?? {}));
 }

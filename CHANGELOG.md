@@ -4,6 +4,15 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-18
+
+### Fixed
+- When refreshing agent hooks fails after `context enable` or `disable` saved a setting, the error now says the setting was saved and how to retry.
+
+### Added
+- Claude Code now shortens output from much more than Git: test runners, build and package tools, linters, containers, cloud and network tools, and on macOS and Linux file and search commands. Onesetup asks RTK OSS how to rewrite each plain command, and RTK checks your Claude Code permission rules first. Codex and Cursor still shorten only the read-only Git display commands.
+- Turn each part and each group of commands on or off. `onesetup context enable|disable <name>...` accepts `shell`, `native`, `metrics`, and the groups `git`, `github`, `files`, `tests`, `build`, `lint`, and `infra`. **Shorter tool output** on desktop Home has the same switches. Group changes apply to the next command with no restart. [Context settings and coverage](./docs/context.md)
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

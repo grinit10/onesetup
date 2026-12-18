@@ -21,18 +21,63 @@ explicitly. `--diff` previews local changes without downloading RTK OSS.
 
 | Client | Shell filtering | Native tool results | Hook reference |
 | --- | --- | --- | --- |
-| Claude Code | Supported Git commands in Bash or PowerShell | Long `.log` reads and repetitive plain-text MCP results | [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
-| Codex | Supported Git commands in the Bash tool | — | [Codex hooks and trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) |
-| Cursor | Supported Git commands in the Shell tool through `preToolUse` | — | [Cursor hooks](https://cursor.com/docs/agent/hooks) |
+| Claude Code | Plain commands from every group below, in Bash or PowerShell | Long `.log` reads and repetitive plain-text MCP results | [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
+| Codex | Read-only Git display commands in the Bash tool | — | [Codex hooks and trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) |
+| Cursor | Read-only Git display commands in the Shell tool through `preToolUse` | — | [Cursor hooks](https://cursor.com/docs/agent/hooks) |
 
-The shell filter covers plain `git status`, `git diff`, `git diff --stat`,
-and `git log --oneline` with an optional count from `-1` to `-99`. Compound
-commands, redirected output, and machine-readable Git flags pass through.
+## What gets shortened
+
+RTK OSS knows how to shorten the output of many tools. Onesetup groups them so
+you can switch each group on or off on its own.
+
+| Group | Name | Commands |
+| --- | --- | --- |
+| Git | `git` | `git status`, `diff`, `log`, `show`, `branch`, and the other Git commands RTK supports |
+| GitHub and GitLab | `github` | `gh` and `glab`, such as `gh pr list` |
+| Files and search | `files` | `ls`, `tree`, `cat`, `head`, `tail`, `find`, `grep`, `rg`, `wc`, and `diff`. Not available on Windows, because RTK runs the real Unix tools |
+| Test runners | `tests` | `jest`, `vitest`, `pytest`, `playwright`, `ctest`, `rspec`, `phpunit`, and `pest` |
+| Build and package tools | `build` | `tsc`, `next`, `npm run`, `pnpm`, `bun`, `cargo`, `go`, `dotnet`, `mvn`, `gradlew`, `pip`, and `uv`, including their `test` commands |
+| Linters and formatters | `lint` | `eslint`, `prettier`, `ruff`, `mypy`, `golangci-lint`, `rubocop`, and `phpstan` |
+| Containers, cloud and network | `infra` | `docker`, `kubectl`, `aws`, `psql`, `curl`, and `wget` |
+
+For each plain command that Claude Code is about to run, Onesetup asks RTK how
+it would rewrite it. RTK checks your Claude Code permission rules first. A deny
+rule means no rewrite. An allow rule that covers the command lets it run without
+a prompt, and anything else is left to Claude Code, which asks as it would
+have. A command is never rewritten when it has a pipe, a redirect, `&&`, a
+variable, a glob, a backslash, or any other shell syntax, or when a flag asks
+for output a program will read, such as `--json`, `--porcelain`, `--format`, or
+`-o json`. `find -delete` and `-exec`, and `rg --pre`, are also left alone. A
+quoted word is kept exactly, so `grep "two words" src` still works.
+
+Onesetup can't confirm that Codex and Cursor ask you before running a rewritten
+command, so they get only the Git display commands below. These only read the
+repository.
+
+The Git display commands are plain `git status`, `git diff`, `git diff --stat`,
+and `git log --oneline` with an optional count from `-1` to `-99`.
 Use `git --no-pager diff` when you want the original diff output.
 Agent permission rules still apply, and a client may ask for confirmation
 on the rewritten command. Claude Code auto mode receives the original command.
 If a client already has a user-level RTK rewrite hook, Onesetup skips registering
 its shell hook for that client.
+
+## Turn parts and groups on or off
+
+```sh
+onesetup context disable tests build     # stop shortening test and build output
+onesetup context enable tests            # shorten test output again
+onesetup context disable native          # keep log previews and MCP folding off
+onesetup context disable commands        # turn every command group off
+onesetup context status                  # see what is on
+```
+
+The names are `shell`, `native`, and `metrics`, plus the group names above.
+`commands` stands for every group. A group change is read the next time an agent
+runs a command, so nothing needs a restart. Turning `shell`, `native`, or `metrics`
+on or off also updates the agents' hooks, so restart your agents afterwards.
+Add `--diff` to preview. In the desktop app, **Shorter tool output** on Home has the
+same switches.
 
 Claude Code log previews apply to whole-file reads. Use a Read offset and limit
 to get the original lines. A log passes through if its omitted section contains
@@ -53,10 +98,12 @@ The defaults after enabling are equivalent to:
   "native": true,
   "metrics": true,
   "minBytes": 8192,
-  "logPreviewLines": 80
+  "logPreviewLines": 80,
+  "commands": { "git": true, "github": true, "files": true, "tests": true, "build": true, "lint": true, "infra": true }
 }
 ```
 
+You can edit the file or use `onesetup context enable|disable`. A group left out of `commands` is on.
 Change `shell` or `native` to turn off one reducer. The minimum accepted
 `minBytes` is 4096 and the minimum preview length is 20 lines. Run
 `onesetup context on` to refresh the registered hooks after changing

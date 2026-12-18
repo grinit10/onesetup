@@ -13,6 +13,7 @@ import {
   deleteSubagent,
   getDashboard,
   getContextSavings,
+  getContextSettings,
   getHandoffAndMemory,
   getHooksAndSubagents,
   getMcpServers,
@@ -28,6 +29,7 @@ import {
   readSkill,
   restoreBackupFile,
   restoreSnapshot,
+  setContextSetting,
   saveMemoryFile,
   saveRules,
   saveSubagent,
@@ -64,6 +66,29 @@ test('desktop context savings use recent local counters and omit malformed recor
       provider: { inputTokens: 1200, outputTokens: 100, cachedInputTokens: 250, requests: 1 } },
     { client: 'cursor', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0, provider: null },
   ]);
+});
+
+test('desktop context settings change one switch at a time and reject names the CLI does not accept', async (t) => {
+  const { root, home, env } = sandbox(t);
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'context.json'), '{"enabled":true,"shell":false,"minBytes":9000}');
+  const opts = { home, env };
+  const first = getContextSettings(opts);
+  assert.deepEqual([first.enabled, first.shell, first.native, first.metrics], [true, false, true, true]);
+  assert.ok(first.commands.every((group) => group.enabled));
+
+  const turnedOff = await setContextSetting({ ...opts, name: 'tests', enabled: false });
+  assert.equal(turnedOff.settings.commands.find((group) => group.id === 'tests')?.enabled, false);
+  assert.equal(turnedOff.settings.commands.find((group) => group.id === 'build')?.enabled, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')), { enabled: true, shell: false, minBytes: 9000, commands: { tests: false } });
+
+  const off = await setContextSetting({ ...opts, name: 'enabled', enabled: false });
+  assert.equal(off.settings.enabled, false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')).enabled, false);
+
+  await assert.rejects(setContextSetting({ ...opts, name: '../escape', enabled: true }), /Unknown context setting/);
+  await assert.rejects(setContextSetting({ ...opts, name: 'tests', enabled: 'yes' as unknown as boolean }), /Choose on or off/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')).commands.tests, false);
 });
 
 test('saving a subagent updates its own file, whatever that file is called', (t) => {
