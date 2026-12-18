@@ -1,6 +1,6 @@
 {
   "name": "onesetup",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Continue unfinished work in another AI coding agent with one command, and keep one setup for all of them: Claude, Codex, Cursor, Antigravity, Copilot, OpenCode, and Devin.",
   "type": "module",
   "license": "MIT",
