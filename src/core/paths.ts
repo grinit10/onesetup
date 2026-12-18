@@ -26,7 +26,7 @@ import path from 'node:path';
 import JSON5 from 'json5';
 import { isDirectory } from './fs-utils.js';
 import { isObject } from './jsonc.js';
-import type { ClientPathsMap, PathResolveOptions } from '../types.js';
+import type { ActiveScope, ClientId, ClientPathsMap, PathResolveOptions } from '../types.js';
 
 /** Personal consent is kept outside repository-controlled configuration. */
 export function getAdoptionConsentPath(home: string, surface: 'cli' | 'desktop' = 'cli'): string {
@@ -421,4 +421,45 @@ export function getClientPaths({
       workspace: null,
     },
   };
+}
+
+/**
+ * Returns the folder where a client looks for slash commands, or `null` if it has none in that scope
+ * (or Onesetup does not sync them for it).
+ *
+ * Each folder sits next to a file Onesetup already knows about, so overrides such as `CLAUDE_CONFIG_DIR`,
+ * `CODEX_HOME`, and `XDG_CONFIG_HOME` apply without being resolved a second time.
+ *
+ * - Claude Code: `commands/` beside `settings.json`.
+ * - Cursor: `commands/` beside `hooks.json`.
+ * - Codex: custom prompts in `prompts/` beside `hooks.json` (global only, Codex has no repository prompts).
+ * - OpenCode: `commands/` beside the global config, or `.opencode/commands/` in a repository.
+ * - Gemini CLI: `commands/*.toml` beside `settings.json`, or `.gemini/commands/` in a repository.
+ * - Copilot: prompt files in `.github/prompts/` (repository only).
+ *
+ * @param paths - Paths from {@link getClientPaths}.
+ * @param client - Client to look up.
+ * @param scope - `'global'` or `'workspace'`.
+ * @param platform - Platform the paths were built for, so Windows and POSIX paths are joined correctly.
+ * @returns Folder path, or `null`.
+ */
+export function getCommandsDir(paths: ClientPathsMap, client: ClientId, scope: ActiveScope, platform: NodeJS.Platform): string | null {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const ws = p.dirname(paths.canonical.workspaceRoot);
+  switch (client) {
+    case 'claude-code':
+      return p.join(p.dirname(paths['claude-code'][scope].settings), 'commands');
+    case 'cursor':
+      return p.join(p.dirname(paths.cursor[scope].hooks), 'commands');
+    case 'codex':
+      return scope === 'global' ? p.join(p.dirname(paths.codex.global.hooks), 'prompts') : null;
+    case 'opencode':
+      return scope === 'global' ? p.join(p.dirname(paths.opencode.global.config), 'commands') : p.join(ws, '.opencode', 'commands');
+    case 'gemini-cli':
+      return scope === 'global' ? p.join(p.dirname(paths['gemini-cli'].global.settings), 'commands') : p.join(ws, '.gemini', 'commands');
+    case 'copilot':
+      return scope === 'workspace' ? p.join(p.dirname(paths.copilot.workspace.rules), 'prompts') : null;
+    default:
+      return null;
+  }
 }

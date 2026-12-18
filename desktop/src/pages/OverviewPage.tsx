@@ -212,7 +212,7 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
                           {conflict.kind === 'skill' ? 'Locate agent skill folder' : 'Locate agent file'}
                         </button>
                         <button type="button" className={secondaryButton} onClick={() => void showFile(conflict.sourcePath)}>
-                          {conflict.kind === 'skill' || conflict.kind === 'subagent' ? 'Locate shared folder' : 'Locate shared file'}
+                          {conflict.kind === 'skill' || conflict.kind === 'subagent' || conflict.kind === 'command' ? 'Locate shared folder' : 'Locate shared file'}
                         </button>
                       </div>
                     </>

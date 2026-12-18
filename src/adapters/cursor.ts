@@ -20,7 +20,9 @@ import {
   editJson,
   globalHookCommand,
   importMcpJson,
+  renderMarkdownCommand,
   syncAgents,
+  syncCommands,
   syncEventHooks,
   syncMcpJson,
   syncRules,
@@ -127,7 +129,7 @@ function syncGlobalHooks(ctx: SyncContext): void {
 export const cursorAdapter: ClientAdapter = {
   id: 'cursor',
   label: 'Cursor',
-  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, commands: true, global: true, workspace: true },
   syncGlobalHooks,
 
   /** Syncs global `~/.cursor/skills`, `mcp.json`, `hooks.json`, and `.md` subagents. */
@@ -137,6 +139,7 @@ export const cursorAdapter: ClientAdapter = {
     syncMcpJson(ctx, 'cursor', p.mcp, 'mcpServers', 'Cursor global mcp.json');
     syncGlobalHooks(ctx);
     syncAgents(ctx, 'cursor', p.agents, '.md', renderAgent);
+    syncCommands(ctx, 'cursor', '.md', (c) => renderMarkdownCommand(c, { hint: false }));
   },
 
   /** Syncs workspace `.cursor/rules/agents.mdc`, `.cursor/skills`, `mcp.json`, `hooks.json`, and subagents. */
@@ -147,6 +150,7 @@ export const cursorAdapter: ClientAdapter = {
     syncMcpJson(ctx, 'cursor', p.mcp, 'mcpServers', 'Cursor workspace .cursor/mcp.json');
     syncHooks(ctx, p.hooks, workspaceHookCommand, 'Cursor workspace .cursor/hooks.json');
     syncAgents(ctx, 'cursor', p.agents, '.md', renderAgent);
+    syncCommands(ctx, 'cursor', '.md', (c) => renderMarkdownCommand(c, { hint: false }));
   },
 
   /** Returns `.cursor/rules/agents.mdc` in a workspace (Cursor global rules aren't file-based). */

@@ -9,7 +9,7 @@
  */
 import { findImportableSkills, syncSkillsDirectory } from '../core/skills.js';
 import type { ClientAdapter, SyncContext } from '../types.js';
-import { importMcpJson, renderRules, syncMcpJson, syncRules, WORKSPACE_RULES_HEADER } from './_helpers.js';
+import { importMcpJson, renderMarkdownCommand, renderRules, syncCommands, syncMcpJson, syncRules, WORKSPACE_RULES_HEADER } from './_helpers.js';
 
 /**
  * Formats repository rules for GitHub Copilot's `.github/copilot-instructions.md`.
@@ -28,7 +28,7 @@ export function renderCopilotRules(rules: string): string {
 export const copilotAdapter: ClientAdapter = {
   id: 'copilot',
   label: 'GitHub Copilot',
-  capabilities: { rules: true, skills: true, mcp: true, hooks: false, subagents: false, global: true, workspace: true },
+  capabilities: { rules: true, skills: true, mcp: true, hooks: false, subagents: false, commands: true, global: true, workspace: true },
 
   /** Syncs global `~/.copilot/skills`. */
   syncGlobal(ctx: SyncContext): void {
@@ -46,6 +46,7 @@ export const copilotAdapter: ClientAdapter = {
     );
     syncSkillsDirectory(ctx, 'copilot-ws', p.skills);
     syncMcpJson(ctx, 'copilot', p.mcp, 'servers', 'GitHub Copilot / VS Code .vscode/mcp.json');
+    syncCommands(ctx, 'copilot', '.prompt.md', (c) => renderMarkdownCommand(c, { hint: false }));
   },
 
   /** Returns `.github/copilot-instructions.md` in a workspace (Copilot has no global rules file). */

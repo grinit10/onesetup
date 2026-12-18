@@ -11,7 +11,7 @@
  */
 import { findImportableSkills, syncSkillsDirectory } from '../core/skills.js';
 import type { ClientAdapter, SyncContext } from '../types.js';
-import { importMcpJson, syncMcpJson } from './_helpers.js';
+import { importMcpJson, renderMarkdownCommand, syncCommands, syncMcpJson } from './_helpers.js';
 
 /**
  * OpenCode client adapter for Onesetup.
@@ -20,18 +20,20 @@ import { importMcpJson, syncMcpJson } from './_helpers.js';
 export const opencodeAdapter: ClientAdapter = {
   id: 'opencode',
   label: 'OpenCode',
-  capabilities: { rules: true, skills: true, mcp: true, hooks: false, subagents: false, global: true, workspace: true },
+  capabilities: { rules: true, skills: true, mcp: true, hooks: false, subagents: false, commands: true, global: true, workspace: true },
 
   /** Syncs OpenCode's global `skills` folder and global config `'mcp'` section. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.opencode.global;
     syncSkillsDirectory(ctx, 'opencode', p.skills);
     syncMcpJson(ctx, 'opencode', p.config, 'mcp', 'OpenCode global config');
+    syncCommands(ctx, 'opencode', '.md', (c) => renderMarkdownCommand(c, { hint: false }));
   },
 
   /** Syncs OpenCode's workspace config `'mcp'` section. */
   syncWorkspace(ctx: SyncContext): void {
     syncMcpJson(ctx, 'opencode', ctx.paths.opencode.workspace.config, 'mcp', 'OpenCode workspace config');
+    syncCommands(ctx, 'opencode', '.md', (c) => renderMarkdownCommand(c, { hint: false }));
   },
 
   /** Collects existing OpenCode global skills and `'mcp'` servers for `onesetup init --import`. */

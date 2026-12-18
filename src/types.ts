@@ -233,6 +233,52 @@ export interface SubagentDef {
   body: string;
 }
 
+/**
+ * One slash command loaded from a markdown file inside `commands/` (with YAML frontmatter at the top).
+ *
+ * @example
+ * A file `commands/review.md`:
+ * ```markdown
+ * ---
+ * description: Review the staged changes
+ * argument-hint: [focus area]
+ * ---
+ * Review the staged changes, paying attention to $ARGUMENTS.
+ * ```
+ */
+export interface CommandDef {
+  /** Command name, taken from its filename without `.md` (so `review.md` becomes `/review`). */
+  name: string;
+  /** One-line summary shown in the client's command picker. */
+  description: string;
+  /** Optional hint about the arguments the command takes (for example `[focus area]`). */
+  argumentHint?: string;
+  /** The prompt below the frontmatter. `$ARGUMENTS` stands for whatever the user types after the command. */
+  body: string;
+}
+
+/**
+ * Shape of `~/.agents/permissions.json` or `<repo>/.agents/permissions.json`.
+ *
+ * Rules use Claude Code's syntax: `Tool` or `Tool(specifier)`, with the tools `Bash`, `Read`, `Edit`
+ * and `WebFetch`. For a command prefix write `Bash(npm test:*)`; for a path write `Read(./.env)`.
+ *
+ * @example
+ * ```json
+ * { "version": 1, "allow": ["Bash(npm test:*)"], "ask": ["Bash(git push:*)"], "deny": ["Read(./.env)"] }
+ * ```
+ */
+export interface PermissionsDef {
+  /** Config format version number. */
+  version?: number;
+  /** Rules the agent may use without asking. */
+  allow: string[];
+  /** Rules the agent must ask about first. */
+  ask: string[];
+  /** Rules the agent must never use. */
+  deny: string[];
+}
+
 /** Central profile files in `~/.agents/` (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`) describing the agent and who it works for. */
 export type ProfileDocId = 'soul' | 'identity' | 'user' | 'tools';
 
@@ -329,6 +375,10 @@ export interface CanonicalRootData {
   hooksManifest: HooksManifest;
   /** Parsed subagents from `subagents/*.md`. */
   subagents: SubagentDef[];
+  /** Parsed slash commands from `commands/*.md`. */
+  commands: CommandDef[];
+  /** Parsed permission rules from `permissions.json`. */
+  permissions: PermissionsDef;
 }
 
 /**
@@ -344,6 +394,10 @@ export interface ClientState {
   agents: string[];
   /** Exact hook command strings, used for clients whose hook format has no ID field. */
   hookCommands: string[];
+  /** Names of slash command files Onesetup wrote to this client. */
+  commands?: string[];
+  /** Permission rules Onesetup wrote to this client, as `<decision>:<rule>` (for example `deny:Read(.env)`). */
+  permissions?: string[];
 }
 
 /**
@@ -383,6 +437,10 @@ export interface ClientCapabilities {
   hooks: boolean;
   /** Client supports subagent definitions. */
   subagents: boolean;
+  /** Client supports slash commands. Left out by adapters that do not sync them. */
+  commands?: boolean;
+  /** Client supports permission rules. Left out by adapters that do not sync them. */
+  permissions?: boolean;
   /** Adapter can sync user-wide (`global`) configuration. */
   global: boolean;
   /** Adapter can sync repository-level (`workspace`) configuration. */
@@ -779,7 +837,7 @@ export interface SyncConflictDetail {
   message: string;
   clientPath: string;
   sourcePath: string;
-  kind: 'text' | 'mcp' | 'hook' | 'skill' | 'subagent';
+  kind: 'text' | 'mcp' | 'hook' | 'skill' | 'subagent' | 'command';
   /** True for text that can be appended as plain Markdown. */
   autoMerge?: boolean;
   /** Adapter that reported the conflict. */

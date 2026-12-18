@@ -23,7 +23,9 @@ import {
   readIfExists,
   renderRules,
   reportMcpConflicts,
+  renderMarkdownCommand,
   syncAgents,
+  syncCommands,
   syncEventHooks,
   syncRules,
   workspaceHookCommand,
@@ -100,7 +102,7 @@ function syncConfigToml(ctx: SyncContext, filePath: string, label: string): void
 export const codexAdapter: ClientAdapter = {
   id: 'codex',
   label: 'Codex CLI & Desktop',
-  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, commands: true, global: true, workspace: true },
   syncGlobalHooks,
 
   /** Syncs global `~/.codex/AGENTS.md`, skills, `config.toml` MCP servers, `hooks.json`, and `.toml` subagents. */
@@ -111,6 +113,8 @@ export const codexAdapter: ClientAdapter = {
     syncConfigToml(ctx, p.configToml, 'Codex global config.toml MCP block');
     syncGlobalHooks(ctx);
     syncAgents(ctx, 'codex', p.agents, '.toml', renderAgent);
+    // Codex reads custom prompts only from its home folder, so there is no repository equivalent.
+    syncCommands(ctx, 'codex', '.md', renderMarkdownCommand);
   },
 
   /** Syncs workspace `.codex/hooks.json`, `.codex/agents/*.toml`, and `.codex/config.toml` MCP servers. */
