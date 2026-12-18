@@ -1,6 +1,6 @@
 {
   "name": "onesetup-desktop",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Cross-platform Electron desktop UI for Onesetup — manage rules, skills, MCP servers, hooks, subagents, handoffs, and backups across AI coding agents.",
   "private": true,
   "homepage": "https://github.com/grinit10/onesetup#readme",
