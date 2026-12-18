@@ -27,6 +27,11 @@ function installFakeRtk(s: Sandbox, platform = process.platform): void {
   fs.writeFileSync(files.license, 'test fixture');
 }
 
+/** Where settings live as seen by a pretend platform. The folder differs per platform, so tests must not assume the host's. */
+function settingsFileFor(s: Sandbox, platform: NodeJS.Platform): string {
+  return path.join(getClientPaths({ home: s.home, platform, env: s.opts.env, workspace: s.repo }).canonical.globalRoot, 'context.json');
+}
+
 const download = (outcome: boolean | Error): { deps: ContextDeps; calls: unknown[][] } => {
   const calls: unknown[][] = [];
   return {
@@ -72,6 +77,9 @@ test('status explains each part, the backend, bypassing and the hooks each agent
   assert.match(off, /bypassed in this environment/);
   assert.match(off, /git\s+off/);
 
+  const winFile = settingsFileFor(s, 'win32');
+  fs.mkdirSync(path.dirname(winFile), { recursive: true });
+  fs.writeFileSync(winFile, JSON.stringify({ enabled: true }));
   assert.match(await status(s.opts, 'win32'), /files\s+unavailable on Windows/);
   assert.equal(readContextSettings({ ...s.opts, platform: 'win32' }).commands.find((group) => group.id === 'files')?.unavailableOn, 'Windows');
   assert.equal(readContextSettings({ ...s.opts, platform: 'linux' }).commands.find((group) => group.id === 'files')?.unavailableOn, null);
@@ -97,11 +105,13 @@ test('changing a part with no agent set up says so, and a preview explains what 
 
 test('a group that cannot run on this platform is saved with a plain explanation', async (t) => {
   const s = createSandbox(t);
-  s.write('.agents/context.json', { enabled: true });
+  const file = settingsFileFor(s, 'win32');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ enabled: true }));
   const result = await changeContext({ ...base, subcommand: 'enable', value: 'files,tests' }, { ...s.opts, platform: 'win32' });
   assert.match(result.lines.join('\n'), /files is saved but cannot run on Windows: RTK needs the real Unix tools\./);
   assert.doesNotMatch(result.lines.join('\n'), /tests is saved but cannot run/);
-  assert.deepEqual(s.readJson('.agents/context.json').commands, { files: true, tests: true });
+  assert.deepEqual((JSON.parse(fs.readFileSync(file, 'utf8')) as { commands: unknown }).commands, { files: true, tests: true });
 });
 
 test('turning shell filtering on installs the backend once and registers hooks for detected agents', async (t) => {
