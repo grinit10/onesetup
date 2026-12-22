@@ -10,6 +10,9 @@ All notable changes to Onesetup are documented in this file.
 - `onesetup plugins list` and `onesetup plugins import [name...]` take the Claude Code plugins you have installed apart into `.agents/`: their skills, commands, subagents, and MCP servers. The next sync carries them to every agent. Hooks and anything that runs a file inside the plugin folder are not imported, and sync says which.
 - `onesetup skills add <owner/repo[@ref]> [name...]`, `skills list`, and `skills update` take skills from another git repository into `.agents/skills/`. Only `owner/repo` and `https://` sources are accepted. Each skill is recorded in `.agents/skills-lock.json`, and `update` never replaces a skill you edited unless you pass `--force`.
 
+### Fixed
+- A `.agents/skills` that Git checked out as a text file (symlinks turned off on Windows) is now followed to the folder it names, instead of stopping sync. The folder must be inside the repository. Skills added by `skills add`, `plugins import`, and `init` go into that folder. Other linked folders, such as `.agents/subagents`, still stop with the existing message.
+
 ## [0.3.2] - 2026-12-18
 
 ### Fixed
