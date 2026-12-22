@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ALL_ADAPTERS } from '../adapters/index.js';
-import { isInitialized, loadMcpRegistry } from '../core/canonical.js';
+import { isInitialized, loadMcpRegistry, skillsFolder } from '../core/canonical.js';
 import { errorMessage, isDirectory, isSameLocation, statOrNull } from '../core/fs-utils.js';
 import { git, isGitIgnored } from '../core/git.js';
 import { isObject, parseJsonObject, type JsonObject } from '../core/jsonc.js';
@@ -344,7 +344,7 @@ export function runAudit({
       inspect(path.join(root, 'mcp.json'), () => {
         for (const [id, def] of Object.entries(loadMcpRegistry(root).servers)) checkServer(s, null, id, def, path.join(root, 'mcp.json'));
       });
-      for (const dir of ['hooks', 'skills', 'subagents', 'memory']) checkTextDir(s, path.join(root, dir));
+      for (const dir of ['hooks', 'skills', 'subagents', 'memory']) checkTextDir(s, dir === 'skills' ? skillsFolder(root) : path.join(root, dir));
       if (s === 'global') {
         for (const id of PROFILE_IDS) checkText(s, path.join(root, PROFILE_FILES[id]));
       }

@@ -28,7 +28,7 @@ import path from 'node:path';
 import { rulesBody } from '../adapters/_helpers.js';
 import { meaningfulText, PROFILE_FILES, PROFILE_IDS, PROFILE_TEMPLATES } from '../core/profile.js';
 import { ALL_ADAPTERS, DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
-import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath, isGeneratedByOnesetup } from '../core/canonical.js';
+import { DEFAULT_IGNORED_SKILL_DIRS, getConfigPath, getRulesPath, isGeneratedByOnesetup, skillsFolder } from '../core/canonical.js';
 import { detectInstalledClients, detectWorkspaceClients } from '../core/detect.js';
 import { deepEqual, errorMessage, isDirectory, isSameLocation, normalizeEol } from '../core/fs-utils.js';
 import { parseJsonObject, readJsonFile } from '../core/jsonc.js';
@@ -217,7 +217,7 @@ function importGlobalAssets(args: {
     const found = adapter.importExisting!({ paths, ignoredDirs });
 
     for (const s of found.skills) {
-      const dest = path.join(root, 'skills', s.name);
+      const dest = path.join(skillsFolder(root), s.name);
       if (plannedSkills.has(s.name) || (fs.existsSync(dest) && !force)) continue;
       plannedSkills.add(s.name);
       plan.replace(dest, { kind: 'dir', from: s.sourceDir }, `IMPORT skill ${s.name} (${dest})`);

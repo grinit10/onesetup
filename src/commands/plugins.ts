@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isInitialized } from '../core/canonical.js';
+import { isInitialized, skillsFolder } from '../core/canonical.js';
 import { getClientPaths } from '../core/paths.js';
 import { applyPlans } from '../core/plan.js';
 import { listInstalledPlugins, type PluginBundle } from '../core/plugins.js';
@@ -142,7 +142,7 @@ export function runPlugins({
   for (const p of chosen) {
     for (const w of p.warnings) result.warnings.push(`${p.id}: ${w}.`);
     for (const skill of p.skills) {
-      const dest = path.join(root, 'skills', skill.name);
+      const dest = path.join(skillsFolder(root), skill.name);
       const exists = plan.read(path.join(dest, 'SKILL.md')) !== null;
       if (exists && sameFolder(dest, skill.sourceDir)) continue;
       if (exists && !force) result.kept.push(`skill:${skill.name}`);

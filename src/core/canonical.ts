@@ -32,7 +32,7 @@ import type {
   CommandDef,
 } from '../types.js';
 import { parseFrontmatter } from './frontmatter.js';
-import { assertFolderPath, isDirectory, normalizeEol, readTextFile } from './fs-utils.js';
+import { assertFolderPath, followFolderPointer, isDirectory, normalizeEol, readTextFile } from './fs-utils.js';
 import { isObject, readJsonFile } from './jsonc.js';
 import { isRemoteServer } from './mcp.js';
 import { assertSafeFileName, isInside, normalizeHookScript } from './names.js';
@@ -164,6 +164,17 @@ function assertReadInside(target: string, workspace: string): void {
  * @returns `true` if the folder exists, or `false` if nothing is there.
  * @throws {Error} If `dir` is a file.
  */
+/**
+ * Finds the skills folder, following a text file that Git left in place of a linked folder
+ * (see {@link followFolderPointer}).
+ *
+ * @param canonicalRoot - Path to the `.agents` folder.
+ * @returns The folder to read and write skills in; `<canonicalRoot>/skills` if that is not a pointer file.
+ */
+export function skillsFolder(canonicalRoot: string): string {
+  return followFolderPointer(path.join(canonicalRoot, 'skills'));
+}
+
 function sharedFolderExists(dir: string): boolean {
   if (!fs.existsSync(dir)) return false;
   assertFolderPath(dir);
@@ -419,8 +430,10 @@ export function loadCanonicalRoot(
   if (workspaceBoundary) assertReadInside(rulesPath, workspaceBoundary);
   const rulesContent = normalizeEol(readTextFile(rulesPath) ?? '').trim();
 
-  const skillsDir = path.join(canonicalRoot, 'skills');
+  const skillsDir = skillsFolder(canonicalRoot);
   const skills = new Map<string, string>();
+  // A pointer file must lead to a folder inside the repository, like a real link would have to.
+  if (workspaceBoundary && skillsDir !== path.join(canonicalRoot, 'skills')) assertReadInside(skillsDir, workspaceBoundary);
   if (sharedFolderExists(skillsDir)) {
     for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
       if (ignoredDirs.has(entry.name)) continue;

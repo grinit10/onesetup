@@ -71,6 +71,28 @@ for (const name of ['skills', 'subagents']) {
   });
 }
 
+test('a .agents/skills text file that leads to a folder is read as that folder, even when git has it as a link', (t) => {
+  const s = createSandbox(t);
+  writeSetup(s);
+  s.write('code/repo/shared-skills/demo/SKILL.md', '---\nname: demo\ndescription: d\n---\nBody\n');
+  s.write('code/repo/.agents/skills', '../shared-skills');
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: s.repo, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('update-index', '--add', '--cacheinfo', `120000,${git('hash-object', '-w', '.agents/skills')},.agents/skills`);
+  const result = runSync({ ...s.opts, scope: 'workspace' });
+  assert.deepEqual(result.conflicts, []);
+  assert.ok(s.exists('code/repo/.claude/skills/demo/SKILL.md'));
+  assert.equal(s.read('code/repo/.agents/skills'), '../shared-skills');
+});
+
+test('a .agents/skills text file that leads outside the repository is refused', (t) => {
+  const s = createSandbox(t);
+  writeSetup(s);
+  s.write('code/outside/demo/SKILL.md', '---\nname: demo\ndescription: d\n---\nBody\n');
+  s.write('code/repo/.agents/skills', '../../outside');
+  assert.throws(() => runSync({ ...s.opts, scope: 'workspace' }), /resolves outside/);
+});
+
 for (const rel of ['.agents/skills', '.agents/subagents', '.claude/skills']) {
   test(`sync explains how to restore ${rel} when git has it as a link`, (t) => {
     const s = createSandbox(t);

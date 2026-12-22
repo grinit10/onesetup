@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isInitialized } from '../core/canonical.js';
+import { isInitialized, skillsFolder } from '../core/canonical.js';
 import { isObject, parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import { applyPlans, type Plan } from '../core/plan.js';
@@ -113,7 +113,7 @@ function install(args: {
 }): void {
   const { plan, root, source, commit, skills, lock, mode, force, result } = args;
   for (const skill of skills) {
-    const dest = path.join(root, 'skills', skill.name);
+    const dest = path.join(skillsFolder(root), skill.name);
     const exists = plan.read(path.join(dest, 'SKILL.md')) !== null;
     const fresh = hashFolder(skill.sourceDir);
     const known = lock[skill.name];
