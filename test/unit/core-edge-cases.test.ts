@@ -390,6 +390,8 @@ test('profile, redact, skills, toml, and templates cover remaining edge branches
       mcpRegistry: { version: 1, servers: {} },
       hooksManifest: { version: 1, hooks: [] },
       subagents: [],
+      commands: [],
+      permissions: { allow: [], ask: [], deny: [] },
     },
     adopt: false,
     check: false,

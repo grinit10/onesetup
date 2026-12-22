@@ -242,7 +242,7 @@ export interface DetectedClient {
 /** Result of running a sync check (`dryRun: true`) or applying changes (`dryRun: false`). */
 export interface SyncResult {
   /** Conflicts with a client path and a shared source the user can review. */
-  conflictDetails?: Array<{ message: string; clientPath: string; sourcePath: string; kind: 'text' | 'mcp' | 'hook' | 'skill' | 'subagent'; autoMerge?: boolean }>;
+  conflictDetails?: Array<{ message: string; clientPath: string; sourcePath: string; kind: 'text' | 'mcp' | 'hook' | 'skill' | 'subagent' | 'command'; autoMerge?: boolean }>;
   /** `true` when all target files already match the canonical setup with no conflicts. */
   inSync: boolean;
   /** Paths written (or that would be written in dry-run mode). */

@@ -27,10 +27,12 @@ import type {
   ClientId,
   HooksManifest,
   McpRegistry,
+  PermissionsDef,
   SubagentDef,
+  CommandDef,
 } from '../types.js';
 import { parseFrontmatter } from './frontmatter.js';
-import { assertFolderPath, isDirectory, normalizeEol, readTextFile } from './fs-utils.js';
+import { assertFolderPath, followFolderPointer, isDirectory, normalizeEol, readTextFile } from './fs-utils.js';
 import { isObject, readJsonFile } from './jsonc.js';
 import { isRemoteServer } from './mcp.js';
 import { assertSafeFileName, isInside, normalizeHookScript } from './names.js';
@@ -162,6 +164,17 @@ function assertReadInside(target: string, workspace: string): void {
  * @returns `true` if the folder exists, or `false` if nothing is there.
  * @throws {Error} If `dir` is a file.
  */
+/**
+ * Finds the skills folder, following a text file that Git left in place of a linked folder
+ * (see {@link followFolderPointer}).
+ *
+ * @param canonicalRoot - Path to the `.agents` folder.
+ * @returns The folder to read and write skills in; `<canonicalRoot>/skills` if that is not a pointer file.
+ */
+export function skillsFolder(canonicalRoot: string): string {
+  return followFolderPointer(path.join(canonicalRoot, 'skills'));
+}
+
 function sharedFolderExists(dir: string): boolean {
   if (!fs.existsSync(dir)) return false;
   assertFolderPath(dir);
@@ -193,6 +206,83 @@ export function loadSubagents(canonicalRoot: string, workspaceBoundary: string |
         body: parsed.body,
       };
     });
+}
+
+/**
+ * Finds and parses every slash command under `<canonicalRoot>/commands/*.md`.
+ *
+ * The command name is the filename without `.md` and must be a safe filename that is unique
+ * ignoring upper/lowercase. `description` and `argument-hint` come from the frontmatter; the
+ * description falls back to the first line of the prompt.
+ *
+ * @param canonicalRoot - Path to the `.agents` folder.
+ * @param workspaceBoundary - Repository root; a command file that links outside it is refused. `null` for the global root.
+ * @returns Alphabetically sorted commands, or `[]` if `commands/` does not exist.
+ * @throws {Error} If a command name is unsafe or two files share the same name (ignoring case).
+ */
+export function loadCommands(canonicalRoot: string, workspaceBoundary: string | null = null): CommandDef[] {
+  const dir = path.join(canonicalRoot, 'commands');
+  if (!sharedFolderExists(dir)) return [];
+  const seen = new Map<string, string>();
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((file) => {
+      const filePath = path.join(dir, file);
+      if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
+      const parsed = parseFrontmatter(readTextFile(filePath) ?? '');
+      const name = file.replace(/\.md$/, '');
+      assertSafeFileName(name, `command (${filePath})`);
+      const other = seen.get(name.toLowerCase());
+      if (other) throw new Error(`Commands ${other} and ${file} in ${dir} both use the name "${name}".`);
+      seen.set(name.toLowerCase(), file);
+      const hint = parsed.meta['argument-hint'];
+      const firstLine = parsed.body.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 100);
+      return {
+        name,
+        description: String(parsed.meta.description || firstLine || `${name} command`),
+        ...(hint ? { argumentHint: String(hint) } : {}),
+        body: parsed.body,
+      };
+    });
+}
+
+/** Tools a permission rule may name. Anything else is refused, so a typo cannot silently allow nothing. */
+const PERMISSION_TOOLS = new Set(['Bash', 'Read', 'Edit', 'WebFetch']);
+
+/**
+ * Loads and validates `<canonicalRoot>/permissions.json` into a {@link PermissionsDef}.
+ *
+ * Returns empty lists if the file is missing. Every rule must be `Tool` or `Tool(specifier)` for
+ * one of `Bash`, `Read`, `Edit`, or `WebFetch`, and the same rule may not appear under two decisions.
+ *
+ * @param canonicalRoot - Path to the `.agents` folder.
+ * @returns Validated permission rules.
+ * @throws {Error} If a list is not an array of strings, or a rule is malformed or contradicts another.
+ */
+export function loadPermissions(canonicalRoot: string): PermissionsDef {
+  const filePath = path.join(canonicalRoot, 'permissions.json');
+  const raw = readJsonFile<Record<string, unknown>>(filePath, {});
+  const list = (key: 'allow' | 'ask' | 'deny'): string[] => {
+    const value = raw[key] ?? [];
+    if (!Array.isArray(value) || value.some((r) => typeof r !== 'string')) {
+      throw new Error(`Cannot use ${filePath}: "${key}" must be a list of rule strings.`);
+    }
+    for (const rule of value as string[]) {
+      const match = /^([A-Za-z]+)(?:\((.+)\))?$/.exec(rule.trim());
+      if (!match || !PERMISSION_TOOLS.has(match[1]!)) {
+        throw new Error(`Cannot use ${filePath}: "${rule}" is not a rule. Use Bash, Read, Edit, or WebFetch, such as "Bash(npm test:*)".`);
+      }
+    }
+    return [...new Set((value as string[]).map((r) => r.trim()))];
+  };
+  const def: PermissionsDef = { version: 1, allow: list('allow'), ask: list('ask'), deny: list('deny') };
+  for (const [a, b] of [['allow', 'ask'], ['allow', 'deny'], ['ask', 'deny']] as const) {
+    const clash = def[a].find((r) => def[b].includes(r));
+    if (clash) throw new Error(`Cannot use ${filePath}: "${clash}" is in both "${a}" and "${b}".`);
+  }
+  return def;
 }
 
 /**
@@ -340,8 +430,10 @@ export function loadCanonicalRoot(
   if (workspaceBoundary) assertReadInside(rulesPath, workspaceBoundary);
   const rulesContent = normalizeEol(readTextFile(rulesPath) ?? '').trim();
 
-  const skillsDir = path.join(canonicalRoot, 'skills');
+  const skillsDir = skillsFolder(canonicalRoot);
   const skills = new Map<string, string>();
+  // A pointer file must lead to a folder inside the repository, like a real link would have to.
+  if (workspaceBoundary && skillsDir !== path.join(canonicalRoot, 'skills')) assertReadInside(skillsDir, workspaceBoundary);
   if (sharedFolderExists(skillsDir)) {
     for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
       if (ignoredDirs.has(entry.name)) continue;
@@ -373,5 +465,7 @@ export function loadCanonicalRoot(
     mcpRegistry: loadMcpRegistry(canonicalRoot),
     hooksManifest: loadHooksManifest(canonicalRoot),
     subagents: loadSubagents(canonicalRoot, workspaceBoundary),
+    commands: loadCommands(canonicalRoot, workspaceBoundary),
+    permissions: loadPermissions(canonicalRoot),
   };
 }

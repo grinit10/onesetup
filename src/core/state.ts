@@ -60,6 +60,8 @@ function parseClientState(raw: JsonObject): ClientState {
     hooks: strings(raw.hooks),
     agents: strings(raw.agents).filter(isSafeFileName),
     hookCommands: strings(raw.hookCommands),
+    ...(raw.commands === undefined ? {} : { commands: strings(raw.commands).filter(isSafeFileName) }),
+    ...(raw.permissions === undefined ? {} : { permissions: strings(raw.permissions) }),
   };
 }
 
@@ -120,6 +122,9 @@ export function renderState(state: ManagedState): string {
     hooks: [...new Set(s.hooks)].sort(),
     agents: [...new Set(s.agents)].sort(),
     hookCommands: [...new Set(s.hookCommands)].sort(),
+    // Written only when used, so setups without these features keep their existing state file unchanged.
+    ...(s.commands?.length ? { commands: [...new Set(s.commands)].sort() } : {}),
+    ...(s.permissions?.length ? { permissions: [...new Set(s.permissions)].sort() } : {}),
   });
   const clients = Object.fromEntries(
     Object.entries(state.clients)

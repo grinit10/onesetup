@@ -11,6 +11,8 @@
  * - Hooks: Merged into `settings.json` under `hooks.<event>[]` via `syncEventHooks`, using
  *   `'Bash|PowerShell'` for shell hooks so Windows PowerShell tool calls are guarded too.
  * - Subagents: Markdown files with comma-separated Claude Code tool names in `agents/*.md`.
+ * - Slash commands: Markdown prompts in `commands/*.md`.
+ * - Permissions: `permissions.allow` / `ask` / `deny` in `settings.json`, merged without touching your own rules.
  */
 import { renderFrontmatter } from '../core/frontmatter.js';
 import { findImportableSkills, syncSkillsDirectory } from '../core/skills.js';
@@ -20,10 +22,13 @@ import {
   globalHookCommand,
   GLOBAL_RULES_HEADER,
   importMcpJson,
+  renderMarkdownCommand,
   renderRules,
   syncAgents,
+  syncCommands,
   syncEventHooks,
   syncMcpJson,
+  syncPermissionRules,
   syncRules,
   WORKSPACE_RULES_HEADER,
   workspaceHookCommand,
@@ -80,7 +85,7 @@ function renderAgent(a: SubagentDef): string {
 export const claudeCodeAdapter: ClientAdapter = {
   id: 'claude-code',
   label: 'Claude Code',
-  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, commands: true, permissions: true, global: true, workspace: true },
   syncGlobalHooks,
 
   /** Syncs global `~/.claude/CLAUDE.md`, skills, `~/.claude.json`, `settings.json` hooks, and subagents. */
@@ -91,6 +96,8 @@ export const claudeCodeAdapter: ClientAdapter = {
     syncMcpJson(ctx, 'claude-code', p.mcp, 'mcpServers', 'Claude Code ~/.claude.json mcpServers');
     syncGlobalHooks(ctx);
     syncAgents(ctx, 'claude-code', p.agents, '.md', renderAgent);
+    syncCommands(ctx, 'claude-code', '.md', renderMarkdownCommand);
+    syncPermissionRules(ctx, 'claude-code', p.settings, ctx.canonical.permissions, 'Claude Code global settings.json permissions');
   },
 
   /** Syncs workspace `CLAUDE.md` (`@AGENTS.md`), `.claude/skills`, `.mcp.json`, `.claude/settings.json` hooks, and subagents. */
@@ -110,6 +117,8 @@ export const claudeCodeAdapter: ClientAdapter = {
       'Claude Code workspace .claude/settings.json'
     );
     syncAgents(ctx, 'claude-code', p.agents, '.md', renderAgent);
+    syncCommands(ctx, 'claude-code', '.md', renderMarkdownCommand);
+    syncPermissionRules(ctx, 'claude-code', p.settings, ctx.canonical.permissions, 'Claude Code workspace .claude/settings.json permissions');
   },
 
   /** Returns `CLAUDE.md` for the requested scope so `onesetup init --import` can inspect existing rules. */

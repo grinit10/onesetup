@@ -50,6 +50,7 @@ const CONFLICT_GUIDANCE = {
   hook: 'Compare the hook settings. To keep both hooks, give the shared hook a different ID.',
   skill: 'Compare the skill folders. Make their contents match, or rename the shared skill folder to keep both.',
   subagent: 'Compare the subagent definitions. To keep both, give the shared definition a different name.',
+  command: 'Compare the command prompts. To keep both, give the shared command a different name.',
 };
 
 /** Plain-English 3-step overview shown to first-time users until dismissed. */
@@ -212,7 +213,7 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
                           {conflict.kind === 'skill' ? 'Locate agent skill folder' : 'Locate agent file'}
                         </button>
                         <button type="button" className={secondaryButton} onClick={() => void showFile(conflict.sourcePath)}>
-                          {conflict.kind === 'skill' || conflict.kind === 'subagent' ? 'Locate shared folder' : 'Locate shared file'}
+                          {conflict.kind === 'skill' || conflict.kind === 'subagent' || conflict.kind === 'command' ? 'Locate shared folder' : 'Locate shared file'}
                         </button>
                       </div>
                     </>

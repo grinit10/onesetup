@@ -372,3 +372,20 @@ export function uniquePath(dir: string, base: string, ext = ''): string {
   }
   return candidate;
 }
+
+/**
+ * Follows a folder that Git checked out as a text file. Where symlinks are turned off
+ * (`core.symlinks = false`), Git writes a linked folder as a one-line file holding the link's target.
+ *
+ * @param p - Path that should be a folder, such as `.agents/skills`.
+ * @returns The folder the file points to (relative targets resolve from the file's own folder),
+ *   or `p` unchanged when it is not such a file or the target is not a folder.
+ */
+export function followFolderPointer(p: string): string {
+  const st = lstatOrNull(p);
+  if (!st?.isFile() || st.size === 0 || st.size > 300) return p;
+  const text = fs.readFileSync(p, 'utf8').trim();
+  if (!text || /[\n\0]/.test(text)) return p;
+  const target = path.resolve(path.dirname(p), text);
+  return isDirectory(target) ? target : p;
+}

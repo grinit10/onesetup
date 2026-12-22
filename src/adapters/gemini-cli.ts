@@ -10,6 +10,8 @@
  */
 import type { ClientAdapter, SyncContext } from '../types.js';
 import {
+  renderTomlCommand,
+  syncCommands,
   importMcpJson,
   renderGeminiRules,
   renderRules,
@@ -25,13 +27,14 @@ import {
 export const geminiCliAdapter: ClientAdapter = {
   id: 'gemini-cli',
   label: 'Gemini CLI',
-  capabilities: { rules: true, skills: false, mcp: true, hooks: false, subagents: false, global: true, workspace: true },
+  capabilities: { rules: true, skills: false, mcp: true, hooks: false, subagents: false, commands: true, global: true, workspace: true },
 
   /** Syncs global `~/.gemini/GEMINI.md` (keeping memories intact) and `~/.gemini/settings.json` `mcpServers`. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths['gemini-cli'].global;
     syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Gemini CLI global GEMINI.md');
     syncMcpJson(ctx, 'gemini-cli', p.settings, 'mcpServers', 'Gemini CLI ~/.gemini/settings.json mcpServers');
+    syncCommands(ctx, 'gemini-cli', '.toml', renderTomlCommand);
   },
 
   /** Syncs workspace `GEMINI.md`. */
@@ -42,6 +45,7 @@ export const geminiCliAdapter: ClientAdapter = {
       renderRules(WORKSPACE_RULES_HEADER, ctx.canonical.rulesContent),
       'Gemini CLI workspace GEMINI.md'
     );
+    syncCommands(ctx, 'gemini-cli', '.toml', renderTomlCommand);
   },
 
   /** Returns `GEMINI.md` for the requested scope so `onesetup init --import` can read existing rules. */

@@ -37,6 +37,13 @@
 | `onesetup doctor` | Check that every configuration file can be read and every skill link works | — |
 | `onesetup detect` | List the supported agents, whether they are installed, and their paths | — |
 | `onesetup audit` | Look for leaked keys, risky MCP servers, and unsafe hooks. Exits with 1 if it finds a serious problem | — |
+| `onesetup plugins list` | Show the Claude Code plugins you have installed and what Onesetup can take from each | — |
+| `onesetup plugins import [name...]` | Copy the skills, slash commands, subagents, and MCP servers of installed plugins into `.agents/`. Hooks are not imported. Anything already there is kept unless you pass `--force` | ✓ |
+| `onesetup skills add <owner/repo[@ref]> [name...]` | Copy skills from a git repository into `.agents/skills/` and record where they came from in `.agents/skills-lock.json`. Only `owner/repo` and `https://` sources are accepted | ✓ |
+| `onesetup skills list` | Show the skills that came from another repository, with the commit | — |
+| `onesetup skills update [name...]` | Fetch those repositories again. A skill you edited is kept unless you pass `--force` | ✓ |
+
+`plugins import`, `skills add`, and `skills update` accept `--scope workspace` to use the repository's `.agents/` instead of `~/.agents/`, and `--dry-run` or `--diff` to preview. Read what you bring in: skills and commands tell your agents what to do.
 
 | Option | For | What it does |
 | :--- | :--- | :--- |
@@ -45,7 +52,7 @@
 | `--import`, `--no-import` | `init` | Bring in your existing instructions, skills, and MCP servers, or do not. On by default the first time in a repository |
 | `--adopt` | `sync` | Replace content that is in the way. The old version is saved first |
 | `--list`, `--id <backup>` | `restore` | List the backups, or choose one. Without `--id`, the latest is used |
-| `--force` | `init`, `restore`, `handoff auto on` | `init`: reset your files to the templates. `restore`: overwrite later edits. `auto on`: replace a session hook you edited. A backup is kept |
+| `--force` | `init`, `restore`, `handoff auto on`, `plugins import`, `skills add`, `skills update` | `init`: reset your files to the templates. `plugins import`, `skills add`, `skills update`: replace what `.agents/` already has. `restore`: overwrite later edits. `auto on`: replace a session hook you edited. A backup is kept |
 | `--check` | `sync` | Same as `onesetup check` |
 
 ## Optimize context

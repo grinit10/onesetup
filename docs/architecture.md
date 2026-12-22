@@ -17,6 +17,10 @@ This page describes the files you edit. Onesetup reads them and writes each clie
 ├── subagents/
 │   ├── code-reviewer.md
 │   └── architecture-auditor.md
+├── commands/                  # Slash commands, one prompt per file
+│   └── review.md
+├── permissions.json           # Allow / ask / deny rules
+├── skills-lock.json           # Where `onesetup skills add` found each skill
 ├── skills/
 │   └── agent-handoff/
 │       └── SKILL.md
@@ -38,6 +42,8 @@ This page describes the files you edit. Onesetup reads them and writes each clie
     ├── hooks.manifest.json    # Repo lifecycle hook declarations (committed)
     ├── hooks/                 # Portable Node hooks (committed)
     ├── subagents/             # Repo-specific subagents (committed)
+    ├── commands/              # Repo slash commands (committed)
+    ├── permissions.json       # Repo permission rules (committed)
     ├── skills/                # Repo-specific skills (committed)
     ├── memory/
     │   ├── DECISIONS.md       # Architectural decision log (committed)
@@ -137,6 +143,36 @@ Values such as `${GITHUB_TOKEN}` are copied unchanged. Whether they are expanded
 - `toolCategory: "shell"` selects each client's shell tool. For any other tool, set `matcher` to the client's own pattern.
 
 See [Hooks](./hooks.md) for how each client runs them.
+
+### `commands/<name>.md`
+```markdown
+---
+description: Review the staged changes
+argument-hint: "[focus area]"
+---
+
+Review the staged changes, paying attention to $ARGUMENTS.
+```
+- The file name is the command name, so this is `/review`. It must be a plain file name.
+- `description` is shown in the command picker. Without it, the first line of the prompt is used.
+- `$ARGUMENTS` stands for whatever follows the command. Gemini CLI receives it as `{{args}}`.
+- `argument-hint` is written for Claude Code only, because the other agents do not read it.
+- Where it goes: Claude Code `commands/`, Cursor `commands/`, OpenCode `commands/` (`.opencode/commands/` in a repository), Codex `prompts/` (your home folder only), Copilot `.github/prompts/<name>.prompt.md` (repository only), and Gemini CLI `commands/<name>.toml`.
+
+### `permissions.json`
+```json
+{
+  "version": 1,
+  "allow": ["Bash(npm test:*)", "Read(./src/**)"],
+  "ask": ["Edit(./package.json)"],
+  "deny": ["Read(./.env)", "Bash(rm:*)"]
+}
+```
+- Rules use Claude Code's syntax: `Bash`, `Read`, `Edit`, or `WebFetch`, optionally with a command prefix or a path in brackets. Any other tool name, or the same rule in two lists, stops the sync with an error that names the file.
+- Claude Code gets the rules as written, in `permissions.allow`, `ask`, and `deny` of `settings.json`.
+- Cursor's CLI settings (`~/.cursor/cli-config.json`, or `.cursor/cli.json` in a repository) have no "ask" list and use `Shell(...)`, `Read(...)`, `Write(...)`, and `WebFetch(...)`. `Edit` becomes `Write`. Cursor can only match the first word of a shell command, so `Bash(git push:*)` cannot be allowed on its own: that allow is left out, and Cursor asks. A deny such as `Bash(git push:*)` is widened to every `git` command, because being stopped too often is safer than not at all. Sync prints a warning for every rule it left out or widened.
+- Only rules Onesetup added are ever removed. A rule you already had stays yours, even if you later add and remove it here.
+- Other agents are not synced yet. OpenCode's permission format is changing, and Codex uses a different rule language.
 
 ### `subagents/<name>.md`
 ```markdown
