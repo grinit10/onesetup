@@ -4,6 +4,8 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-23
+
 ### Added
 - Slash commands: put prompts in `.agents/commands/<name>.md` and sync writes them for Claude Code, Cursor, OpenCode, Codex (global), Copilot (repository), and Gemini CLI (as `.toml`). `$ARGUMENTS` stands for what you type after the command. A command you wrote yourself is a conflict, as with subagents. [Commands](./docs/architecture.md#commandsnamemd)
 - Permissions: list rules in `.agents/permissions.json` (`allow`, `ask`, `deny`, in Claude Code's syntax) and sync merges them into Claude Code's `settings.json` and Cursor's CLI settings. Rules you wrote are kept, and only the ones Onesetup added are ever removed. Cursor can only match the first word of a shell command, so a narrower "allow" is left out and a "deny" is widened, never loosened, and sync says so. [Permissions](./docs/architecture.md#permissionsjson)
