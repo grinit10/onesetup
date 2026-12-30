@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createChangeWatcher, isRelevantChange } from '../electron/change-watcher.js';
+import { createChangeWatcher, isRelevantChange, type ChangeWatcherOptions } from '../electron/change-watcher.js';
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -21,42 +21,68 @@ test('only changes that alter what the window shows count', () => {
   assert.equal(isRelevantChange('AGENTS.md.onesetup-123-abcd.tmp'), false, 'atomic write temp file');
 });
 
-test('a burst of changes reports once, ignored files and other names do not report, and close stops it', async (t) => {
+test('a burst of changes reports once, ignored files and other names do not report, and swapping roots closes watchers', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-change-watcher-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const agents = path.join(tmp, '.agents');
-  fs.mkdirSync(path.join(agents, '.state'), { recursive: true });
-  fs.mkdirSync(path.join(agents, 'skills', 'a'), { recursive: true });
-  const lock = path.join(agents, '.state', 'watch.lock');
-  fs.writeFileSync(lock, '{}');
+  fs.mkdirSync(agents);
 
   let calls = 0;
-  const watcher = createChangeWatcher({ onChange: () => (calls += 1), debounceMs: 80 });
+  let closed = 0;
+  type Watch = NonNullable<ChangeWatcherOptions['watch']>;
+  const listeners = new Map<string, Parameters<Watch>[2]>();
+  const watcher = createChangeWatcher({
+    onChange: () => (calls += 1),
+    debounceMs: 20,
+    watch(dir, options, listener) {
+      listeners.set(dir, listener);
+      const native = fs.watch(dir, options);
+      native.once('close', () => (closed += 1));
+      return native;
+    },
+  });
   t.after(() => watcher.close());
   watcher.setRoots([
     { dir: agents, recursive: true },
     { dir: tmp, recursive: false, only: ['AGENTS.md'] },
     { dir: path.join(tmp, 'missing'), recursive: true },
   ]);
-  await pause(100);
+  const agentEvent = listeners.get(agents);
+  const projectEvent = listeners.get(tmp);
+  assert.ok(agentEvent);
+  assert.ok(projectEvent);
+  assert.equal(listeners.size, 2, 'missing folders are skipped');
 
-  const heartbeat = new Date();
-  fs.utimesSync(lock, heartbeat, heartbeat);
-  fs.writeFileSync(path.join(tmp, 'README.md'), 'not watched');
-  await pause(250);
+  agentEvent('change', path.join('.state', 'watch.lock'));
+  projectEvent('rename', 'README.md');
+  await pause(50);
   assert.equal(calls, 0, 'heartbeat and unrelated files do not reload');
 
-  fs.writeFileSync(path.join(agents, 'skills', 'a', 'SKILL.md'), 'one');
-  fs.writeFileSync(path.join(agents, 'mcp.json'), '{}');
-  await pause(250);
+  agentEvent('rename', path.join('skills', 'a', 'SKILL.md'));
+  agentEvent('change', 'mcp.json');
+  await pause(50);
   assert.equal(calls, 1, 'two quick writes reload once');
 
-  fs.writeFileSync(path.join(tmp, 'AGENTS.md'), 'rules');
-  await pause(250);
+  projectEvent('rename', 'AGENTS.md');
+  await pause(50);
   assert.equal(calls, 2, 'the project AGENTS.md counts');
 
   watcher.setRoots([]);
-  fs.writeFileSync(path.join(agents, 'mcp.json'), '{"a":1}');
-  await pause(250);
-  assert.equal(calls, 2, 'swapping folders stops watching the old ones');
+  await pause(50);
+  assert.equal(closed, 2, 'swapping folders stops watching the old ones');
+});
+
+test('a real write inside a watched folder triggers a reload', { timeout: 5000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onesetup-change-watcher-'));
+  const changed = new Promise<void>((resolve) => {
+    const watcher = createChangeWatcher({ onChange: resolve, debounceMs: 20 });
+    t.after(() => {
+      watcher.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    watcher.setRoots([{ dir, recursive: true }]);
+  });
+  await pause(100);
+  fs.writeFileSync(path.join(dir, 'mcp.json'), '{}');
+  await changed;
 });
