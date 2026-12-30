@@ -8,7 +8,15 @@
  */
 import { renderFrontmatter } from '../core/frontmatter.js';
 import type { ClientAdapter, SyncContext } from '../types.js';
-import { importMcpJson, syncMcpJson, syncRules, WORKSPACE_RULES_HEADER } from './_helpers.js';
+import {
+  importMcpJson,
+  instructionsForClient,
+  renderWindsurfScopedRule,
+  syncMcpJson,
+  syncRules,
+  syncScopedRules,
+  WORKSPACE_RULES_HEADER,
+} from './_helpers.js';
 
 /**
  * Formats repository rules for Windsurf's `.windsurf/rules/agents.md` with `trigger: always_on`.
@@ -46,12 +54,15 @@ export const windsurfAdapter: ClientAdapter = {
 
   /** Syncs Windsurf's workspace `.windsurf/rules/agents.md`. */
   syncWorkspace(ctx: SyncContext): void {
+    const rules = instructionsForClient(ctx, 'windsurf');
     syncRules(
       ctx,
       ctx.paths.windsurf.workspace.rules,
-      renderWindsurfRules(ctx.canonical.rulesContent),
-      'Windsurf .windsurf/rules/agents.md'
+      renderWindsurfRules(rules),
+      'Windsurf .windsurf/rules/agents.md',
+      { client: 'windsurf', sourceText: rules }
     );
+    syncScopedRules(ctx, 'windsurf', '.md', renderWindsurfScopedRule);
   },
 
   /** Returns `.windsurf/rules/agents.md` in a workspace (Windsurf has no global rules file). */

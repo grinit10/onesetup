@@ -105,6 +105,38 @@ const TESTS = {
       return testCalls.of('saveRules');`);
     assert.deepEqual(saved, [{ scope: 'workspace', workspace: '/repo', content: 'Rules of workspace, edited' }]);
   },
+  'a change on disk shows up by itself and never replaces unsaved edits': async (run) => {
+    const result = await run(`
+      await click('Instructions');
+      const editor = () => document.querySelector('textarea');
+      await until(() => editor()?.value === 'Rules of global', 'the saved rules');
+      testFiles.changeRules('Changed by the CLI');
+      await until(() => editor().value === 'Changed by the CLI', 'the new text without Refresh');
+      const refreshEnabled = !(await button('Refresh')).disabled;
+      await type(editor(), 'My unsaved edit');
+      const readsBefore = testCalls.of('getRules').length;
+      testFiles.changeRules('Changed again');
+      await pause(300);
+      const kept = editor().value;
+      const readWhileEditing = testCalls.of('getRules').length > readsBefore;
+      // Going back to the saved text ends the edit, and the waiting change appears.
+      await type(editor(), 'Changed by the CLI');
+      await until(() => editor().value === 'Changed again', 'the change that waited');
+      return { refreshEnabled, kept, readWhileEditing };`);
+    assert.deepEqual(result, { refreshEnabled: true, kept: 'My unsaved edit', readWhileEditing: false });
+  },
+  'a reload does not overwrite a subagent being edited': async (run) => {
+    const result = await run(`
+      await click('Hooks'); await click('New subagent');
+      const name = await element('input[placeholder="security-auditor"]');
+      await type(name, 'my-helper');
+      testFiles.changeRules('Changed elsewhere');
+      await pause(300);
+      answerConfirm(false);
+      await click('Instructions');
+      return { kept: document.querySelector('input[placeholder="security-auditor"]')?.value, asked: window.confirmed.length };`);
+    assert.deepEqual(result, { kept: 'my-helper', asked: 1 });
+  },
   'leaving a page with unsaved edits asks first': async (run) => {
     const result = await run(`
       await click('Instructions'); await type(await element('textarea'), 'Unsaved'); answerConfirm(false);

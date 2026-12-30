@@ -22,6 +22,8 @@ import {
   globalHookCommand,
   GLOBAL_RULES_HEADER,
   importMcpJson,
+  instructionsForClient,
+  renderClaudeScopedRule,
   renderMarkdownCommand,
   renderRules,
   syncAgents,
@@ -30,6 +32,7 @@ import {
   syncMcpJson,
   syncPermissionRules,
   syncRules,
+  syncScopedRules,
   WORKSPACE_RULES_HEADER,
   workspaceHookCommand,
 } from './_helpers.js';
@@ -91,7 +94,12 @@ export const claudeCodeAdapter: ClientAdapter = {
   /** Syncs global `~/.claude/CLAUDE.md`, skills, `~/.claude.json`, `settings.json` hooks, and subagents. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths['claude-code'].global;
-    syncRules(ctx, p.rules, renderClaudeRules('global', ctx.canonical.rulesContent), 'Claude Code global CLAUDE.md');
+    const rules = instructionsForClient(ctx, 'claude-code');
+    syncRules(ctx, p.rules, renderClaudeRules('global', rules), 'Claude Code global CLAUDE.md', {
+      client: 'claude-code',
+      sourceText: rules,
+    });
+    syncScopedRules(ctx, 'claude-code', '.md', renderClaudeScopedRule);
     syncSkillsDirectory(ctx, 'claude-code', p.skills);
     syncMcpJson(ctx, 'claude-code', p.mcp, 'mcpServers', 'Claude Code ~/.claude.json mcpServers');
     syncGlobalHooks(ctx);
@@ -106,6 +114,7 @@ export const claudeCodeAdapter: ClientAdapter = {
     syncRules(ctx, p.rules, renderClaudeRules('workspace', ctx.canonical.rulesContent), 'Claude Code workspace CLAUDE.md', {
       importsAgentsMd: /^@(?:\.\/)?AGENTS\.md\s*$/m,
     });
+    syncScopedRules(ctx, 'claude-code', '.md', renderClaudeScopedRule);
     syncSkillsDirectory(ctx, 'claude-code-ws', p.skills);
     syncMcpJson(ctx, 'claude-code', p.mcp, 'mcpServers', 'Claude Code workspace .mcp.json');
     syncEventHooks(

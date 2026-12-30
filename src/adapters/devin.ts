@@ -9,7 +9,7 @@
  * - MCP servers: Global `mcp_config.json` and workspace `.devin/mcp_config.json` under `mcpServers`
  */
 import type { ClientAdapter, SyncContext } from '../types.js';
-import { GLOBAL_RULES_HEADER, importMcpJson, renderRules, syncMcpJson, syncRules } from './_helpers.js';
+import { GLOBAL_RULES_HEADER, importMcpJson, instructionsForClient, renderRules, syncMcpJson, syncRules } from './_helpers.js';
 
 /**
  * Devin Desktop & CLI client adapter for Onesetup (Devin replaced Windsurf's built-in agent).
@@ -24,7 +24,11 @@ export const devinAdapter: ClientAdapter = {
   /** Syncs Devin's global `AGENTS.md` and global `mcp_config.json` (`mcpServers`). */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.devin.global;
-    syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, ctx.canonical.rulesContent), 'Devin global AGENTS.md');
+    const rules = instructionsForClient(ctx, 'devin');
+    syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, rules), 'Devin global AGENTS.md', {
+      client: 'devin',
+      sourceText: rules,
+    });
     syncMcpJson(ctx, 'devin', p.mcp, 'mcpServers', 'Devin global mcp_config.json');
   },
 

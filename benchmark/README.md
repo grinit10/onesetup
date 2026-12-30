@@ -1,13 +1,17 @@
 # Benchmarks
 
-Four tests. The first two use small made-up examples, where every result is a yes or a no. The other two use real repositories and real agents.
+**In short:** these tests check how well Onesetup and similar tools (1) leave your existing agent config files alone and (2) pass an unfinished task from one agent to another. They run each tool the way its own documentation says, in throwaway folders, and compare the results side by side.
 
-| Test | Results |
-| :--- | :--- |
-| Keeping your configuration, handing over a session | [RESULTS.md](./RESULTS.md) |
-| Adopting a tool in existing repositories | [EXISTING.md](./EXISTING.md) |
-| Finishing an interrupted task | Not run yet |
+**Just want the answers?** Read [RESULTS.md](./RESULTS.md) and [EXISTING.md](./EXISTING.md). You only need the rest of this page to rerun the tests or understand how they work.
 
+There are four tests. The first two use small made-up examples, where every result is a yes or a no. The other two use real repositories and real agents.
+
+| Test | What it asks | Results |
+| :--- | :--- | :--- |
+| Keeping your configuration | Does the tool damage or lose config files you already had? | [RESULTS.md](./RESULTS.md) |
+| Handing over a session | How much of an unfinished session reaches the next agent? | [RESULTS.md](./RESULTS.md) |
+| Adopting a tool in existing repositories | What happens to real, public repositories' agent setups? | [EXISTING.md](./EXISTING.md) |
+| Finishing an interrupted task | Can the next agent actually finish the work? | Not run yet |
 ## Scenarios
 
 - **Keeping your configuration.** What happens to the files you already have when a sync tool runs? Nine scenarios: hand-written instructions, MCP servers the tool does not know about, comments, a broken file, previews, and undo.
@@ -15,10 +19,14 @@ Four tests. The first two use small made-up examples, where every result is a ye
 
 For a list of features instead, see the [comparison](../docs/comparison.md).
 
+### Run it yourself
+
+From a clone of this repository, after `npm install`. Each scenario runs in new temporary folders, away from your own setup (see [How it works](#how-it-works) for the limits of that).
+
 ```bash
 npm run benchmark                         # Onesetup only, from this checkout
 npm run benchmark -- all --write          # every tool, and save the result as RESULTS.md
-npm run benchmark -- onesetup ruler@0.3.46 continues   # pick tools and versions
+npm run benchmark -- onesetup ruler@0.3.47 continues   # pick tools and versions
 ```
 
 Every tool other than Onesetup is downloaded from npm.
@@ -51,7 +59,7 @@ Every scenario gets a new temporary repository and home folder. The other tools 
 ## Existing repositories
 
 ```bash
-npm run benchmark:existing -- onesetup ruler@0.3.46 rulesync@46.0.0 rulesync-keep@46.0.0 --write
+npm run benchmark:existing -- onesetup ruler@0.3.47 rulesync@58.0.0 rulesync-keep@58.0.0 --write
 ```
 
 Each tool is adopted in public repositories that already configure both Claude Code and Codex, by following its documentation. Then one MCP server is added, the tool syncs, and everything is undone. `rulesync-keep` is Rulesync with its option `preserveUnownedMcpServers` turned on.

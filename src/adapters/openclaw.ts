@@ -17,11 +17,12 @@
  *   into non-fatal warnings so your config isn't broken.
  */
 import path from 'node:path';
+import { matchesClientTarget, prepareInstructionsForClient, resolveClientInstructionParts } from '../core/best-practices.js';
 import { errorMessage, isSameLocation } from '../core/fs-utils.js';
-import { profilePath } from '../core/profile.js';
+import { formatInlinedScopedRules, meaningfulText, profilePath } from '../core/profile.js';
 import { syncSkillsDirectory } from '../core/skills.js';
 import type { ClientAdapter, ProfileDocId, SyncContext } from '../types.js';
-import { importMcpJson, syncGeneratedFile, syncManagedBlock, syncMcpJson } from './_helpers.js';
+import { importMcpJson, pushWarning, syncGeneratedFile, syncManagedBlock, syncMcpJson } from './_helpers.js';
 
 /**
  * Builds the warning header placed at the top of generated `SOUL.md`, `IDENTITY.md`, and `TOOLS.md` files.
@@ -59,8 +60,33 @@ export const openclawAdapter: ClientAdapter = {
       ctx.notes.push(`OpenClaw is not set up yet (${p.config}), so nothing was written for it`);
       return;
     }
-    syncManagedBlock(ctx, p.agentsMd, ctx.canonical.agentsMdContent, 'OpenClaw workspace AGENTS.md');
+    const { config, profileTargets, customProfileDocs, scopedRules, agentsMdContent } = ctx.canonical;
+    const sanitizePersona = config.profile.sanitizePersona !== false;
+    const enabledParts = resolveClientInstructionParts(config.profile, 'openclaw');
+    const filtered = prepareInstructionsForClient(agentsMdContent, 'openclaw', { sanitizePersona });
+    for (const w of filtered.warnings) pushWarning(ctx, `openclaw: ${w}`);
+    const extraSections: string[] = [];
+    for (const doc of customProfileDocs ?? []) {
+      if (!enabledParts.includes(doc.id) || !matchesClientTarget(profileTargets?.[doc.id], 'openclaw')) continue;
+      const prepared = prepareInstructionsForClient(doc.body, 'openclaw', { sanitizePersona });
+      for (const w of prepared.warnings) pushWarning(ctx, `openclaw: ${doc.id}: ${w}`);
+      const cleaned = meaningfulText(prepared.text);
+      if (!cleaned) continue;
+      const body = cleaned.replace(/^#\s+.*\n+/, '').trim();
+      extraSections.push(`## ${doc.title}\n\n<!-- From ~/.agents/${doc.file} -->\n\n${body}`);
+    }
+    const inlinedRules = formatInlinedScopedRules(scopedRules, 'openclaw', {
+      sanitizePersona,
+      onWarnings: (name, warnings) => {
+        for (const w of warnings) pushWarning(ctx, `openclaw: rule "${name}": ${w}`);
+      },
+    });
+    const blockBody = [filtered.text, ...extraSections, ...inlinedRules].filter(Boolean).join('\n\n');
+    syncManagedBlock(ctx, p.agentsMd, blockBody, 'OpenClaw workspace AGENTS.md');
+    const override = config.profile.perClient?.openclaw;
     for (const { id, file } of OWN_FILES) {
+      if (Array.isArray(override) && !override.includes(id)) continue;
+      if (!matchesClientTarget(profileTargets?.[id], 'openclaw')) continue;
       const text = ctx.canonical.profile[id];
       if (!text) continue;
       syncGeneratedFile(ctx, path.join(p.workspace, file), `${PROFILE_HEADER(file)}\n\n${text}\n`, `OpenClaw ${file}`, {

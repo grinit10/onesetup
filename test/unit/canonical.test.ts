@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { getConfigPath, isGeneratedByOnesetup, isInitialized, loadCanonicalRoot, loadHooksManifest, loadMcpRegistry, loadSubagents } from '../../src/core/canonical.js';
+import { getConfigPath, isGeneratedByOnesetup, isInitialized, loadCanonicalRoot, loadHooksManifest, loadMcpRegistry, loadScopedRules, loadSubagents } from '../../src/core/canonical.js';
 import { detectInstalledClients, detectWorkspaceClients } from '../../src/core/detect.js';
 import { createSandbox } from '../helpers.js';
 
@@ -87,4 +87,44 @@ test('client detection separates a personal installation from workspace-specific
   assert.deepEqual(installed.map((client) => client.id), ['codex']);
   assert.equal(installed[0]?.primaryPath, path.join(s.home, '.codex', 'config.toml'));
   assert.deepEqual(installed[0]?.detectedPaths, [path.join(s.home, '.codex')]);
+});
+
+test('canonical root loads profile.perClient, scoped rules, and target filters safely', (t) => {
+  const s = createSandbox(t);
+  const root = path.join(s.home, '.agents');
+  s.write('.agents/onesetup.config.json', {
+    profile: {
+      instructions: ['soul', 'user'],
+      perClient: { antigravity: ['user', 'bogus'], unknown: ['user'], codex: 'not-an-array' },
+    },
+  });
+  s.write('.agents/skills/targeted/SKILL.md', '---\ntargets: [claude-code]\nexcludeTargets: [codex]\n---\n\nTargeted.\n');
+  s.write('.agents/subagents/sec.md', '---\ntargets: [claude-code, codex]\nexcludeTargets: [codex]\n---\n\nCheck.\n');
+  s.write('.agents/commands/ship.md', '---\ntargets: [claude-code]\n---\n\nShip $ARGUMENTS.\n');
+  s.write('.agents/rules/ts.md', '---\ndescription: TS rules\nglobs: "**/*.ts"\nalwaysApply: false\ntargets: [cursor]\nexcludeTargets: [windsurf]\n---\n\nUse strict.\n');
+  s.write('.agents/rules/list.md', '---\nglobs:\n  - "src/**/*.ts"\n  - " "\n---\n\nKeep small.\n');
+  s.write('.agents/rules/empty-glob.md', '---\nglobs: "   "\n---\n\nAlways.\n');
+  s.write('.agents/rules/notes.txt', 'ignored');
+
+  const loaded = loadCanonicalRoot(root, 'global');
+  assert.deepEqual(loaded.config.profile.perClient, { antigravity: ['user'] });
+  assert.deepEqual(loaded.skillTargets?.get('targeted'), { targets: ['claude-code'], excludeTargets: ['codex'] });
+  assert.deepEqual(loaded.subagents[0]?.targets, ['claude-code', 'codex']);
+  assert.deepEqual(loaded.subagents[0]?.excludeTargets, ['codex']);
+  assert.deepEqual(loaded.commands[0]?.targets, ['claude-code']);
+  assert.deepEqual(loaded.scopedRules?.map((r) => r.name), ['empty-glob', 'list', 'ts']);
+  assert.deepEqual(loaded.scopedRules?.[2]?.globs, ['**/*.ts']);
+  assert.deepEqual(loaded.scopedRules?.[1]?.globs, ['src/**/*.ts']);
+  assert.equal(loaded.scopedRules?.[0]?.globs, undefined);
+
+  s.write('.agents/rules/agents.md', 'Reserved.\n');
+  assert.throws(() => loadScopedRules(root), /cannot be named "agents\.md"/);
+  s.write('.agents/rules/agents.md', '');
+  s.write('code/repo/.agents/rules/bad.md', '---\nglobs: true\n---\n\nBad.\n');
+  assert.throws(() => loadScopedRules(path.join(s.repo, '.agents'), s.repo), /"globs" must be a glob string or list of strings/);
+  s.write('code/repo/.agents/rules/bad.md', 'Bad.\n');
+  s.write('code/repo/.agents/rules/BAD.md', 'Dup.\n');
+  if (loadScopedRules(path.join(s.repo, '.agents'), s.repo).length === 2) {
+    assert.throws(() => loadScopedRules(path.join(s.repo, '.agents'), s.repo), /both use the name/);
+  }
 });

@@ -1,10 +1,10 @@
 # Benchmark results
 
-Run on 2026-12-11 with Node.js v24.24.0 on linux. The scenarios were chosen by the Onesetup project. See [how it works and its limits](./README.md).
+Run on 2026-12-30 with Node.js v24.24.0 on linux. The scenarios were chosen by the Onesetup project. See [how it works and its limits](./README.md).
 
 ## Keeping your configuration
 
-| Scenario | onesetup 0.1.0 | ruler 0.3.46 | rulesync 46.0.0 |
+| Scenario | onesetup 0.3.3 | ruler 0.3.47 | rulesync 58.0.0 |
 | :--- | :--- | :--- | :--- |
 | Hand-written CLAUDE.md still reaches Claude Code | ✅ | ⚠️ only in a backup file | ✅ |
 | An MCP server added by hand later is kept | ✅ | ✅ | ❌ |
@@ -21,7 +21,7 @@ Run on 2026-12-11 with Node.js v24.24.0 on linux. The scenarios were chosen by t
 
 ## Handing over a session
 
-| Scenario | onesetup 0.1.0 | continues 4.1.1 |
+| Scenario | onesetup 0.3.3 | continues 4.1.1 |
 | :--- | :--- | :--- |
 | The latest request is passed on | ✅ | ✅ |
 | Where the agent stopped is passed on | ✅ | ✅ |

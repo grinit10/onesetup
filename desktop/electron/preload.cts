@@ -104,4 +104,15 @@ contextBridge.exposeInMainWorld('onesetupApi', {
   pickWorkspaceFolder: () => invoke<string | null>('onesetup:pickWorkspaceFolder'),
   setTheme: (theme: unknown) => invoke<void>('onesetup:setTheme', theme),
   openPathInExplorer: (targetPath: string) => invoke<void>('onesetup:openPathInExplorer', targetPath),
+
+  // Live updates: say which project is open, then hear when its files change on disk.
+  watchWorkspace: (workspace: string) => invoke<boolean>('onesetup:watchWorkspace', workspace),
+  /** Calls `listener` (with no arguments, never the raw IPC event) when files change; returns an unsubscribe function. */
+  onChanged: (listener: () => void) => {
+    const wrapped = () => listener();
+    ipcRenderer.on('onesetup:changed', wrapped);
+    return () => {
+      ipcRenderer.removeListener('onesetup:changed', wrapped);
+    };
+  },
 });

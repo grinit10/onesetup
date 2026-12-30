@@ -5,6 +5,7 @@
  * long results, savings tracking) and each group of shell commands can be switched on or off on its own.
  */
 import { useEffect, useState } from 'react';
+import { useLiveRevision } from '../live';
 import type { ContextSettingsView } from 'onesetup';
 import { card, Switch } from './ui';
 
@@ -18,6 +19,7 @@ const PARTS: Part[] = [
 
 export function ContextSettingsPanel() {
   const [settings, setSettings] = useState<ContextSettingsView | null>(null);
+  const revision = useLiveRevision();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
@@ -28,7 +30,7 @@ export function ContextSettingsPanel() {
       (err: unknown) => { if (active) setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) }); },
     );
     return () => { active = false; };
-  }, []);
+  }, [revision]);
 
   const change = async (name: string, enabled: boolean, done: string) => {
     setBusy(true);

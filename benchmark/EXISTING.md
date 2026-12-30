@@ -1,8 +1,8 @@
 # Adopting a sync tool in existing repositories
 
-Run on 2026-12-11 with Node.js v24.24.0 on linux. The [repositories](./repositories.json) are public, at fixed commits. See [how it works and its limits](./README.md).
+Run on 2026-12-30 with Node.js v24.24.0 on linux. The [repositories](./repositories.json) are public, at fixed commits. See [how it works and its limits](./README.md).
 
-| Total for 12 repositories | onesetup (this checkout) | ruler 0.3.46 | rulesync 46.0.0 | rulesync 46.0.0 with `preserveUnownedMcpServers` |
+| Total for 12 repositories | onesetup (this checkout) | ruler 0.3.47 | rulesync 58.0.0 | rulesync 58.0.0 with `preserveUnownedMcpServers` |
 | :--- | ---: | ---: | ---: | ---: |
 | Adopted and synced without an error | 12 of 12 | 10 of 12 | 12 of 12 | 12 of 12 |
 | Stopped halfway, with files already changed | 0 | 2 | 0 | 0 |
@@ -34,7 +34,7 @@ Run on 2026-12-11 with Node.js v24.24.0 on linux. The [repositories](./repositor
 | gdarko/laravel-vue-starter | 98.7% | 0 | 0 | 0 | 0 | everything |
 | webflow/webflow-skills | 100% | 0 | 0 | 0 | 0 | everything |
 
-## ruler 0.3.46
+## ruler 0.3.47
 
 1. Run `ruler init`
 2. Copy the instructions to `.ruler/AGENTS.md` by hand
@@ -55,7 +55,7 @@ Run on 2026-12-11 with Node.js v24.24.0 on linux. The [repositories](./repositor
 | gdarko/laravel-vue-starter | 99.8% | 0 | 0 | 0 | 0 | not AGENTS.md (deleted) |
 | webflow/webflow-skills | Stopped, after changing .mcp.json, AGENTS.md, CLAUDE.md. sync: [ruler] Applying rules for Claude Code... [ruler] Applying rules for OpenAI Codex CLI... [ruler] Refusing to write generated file outside project: ~/repo/AGENTS.md | | | | | |
 
-## rulesync 46.0.0
+## rulesync 58.0.0
 
 1. Run `rulesync import --targets claudecode --features rules,mcp`
 2. Run `rulesync import --targets codexcli --features rules`
@@ -75,7 +75,7 @@ Run on 2026-12-11 with Node.js v24.24.0 on linux. The [repositories](./repositor
 | gdarko/laravel-vue-starter | 99.8% | `.codex/config.toml: mcp_servers > laravel-boost > cwd` | 0 | 0 | 0 | no command |
 | webflow/webflow-skills | 100% | 0 | 0 | 0 | 0 | no command |
 
-## rulesync 46.0.0 with `preserveUnownedMcpServers`
+## rulesync 58.0.0 with `preserveUnownedMcpServers`
 
 1. Run `rulesync import --targets claudecode --features rules,mcp`
 2. Run `rulesync import --targets codexcli --features rules`

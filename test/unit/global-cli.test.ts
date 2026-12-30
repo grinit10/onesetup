@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { isGlobalNpmCli } from '../../src/core/global-cli.js';
+import { isDesktopInstalledCli, isGlobalNpmCli, isInstalledCli } from '../../src/core/global-cli.js';
 import { createSandbox } from '../helpers.js';
 
 const ENTRY = path.join('onesetup', 'dist', 'bin', 'onesetup.js');
@@ -84,4 +84,17 @@ test('a copy of the entry file is not the installed entry', (t) => {
   fs.mkdirSync(path.join(prefix, 'bin'));
   fs.copyFileSync(entry, path.join(prefix, 'bin', 'onesetup'));
   assert.equal(isGlobalNpmCli(entry, 'linux'), false, 'a copy is not the same file as the entry');
+});
+
+test('desktop-installed onesetup-cli is recognized by isDesktopInstalledCli and isInstalledCli', (t) => {
+  const s = createSandbox(t);
+  const cliRoot = path.join(s.home, 'onesetup-cli');
+  const entry = path.join(cliRoot, 'dist', 'bin', 'onesetup.js');
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(entry, '');
+  assert.equal(isDesktopInstalledCli(undefined), false);
+  assert.equal(isDesktopInstalledCli(entry), false, 'install.json is required');
+  fs.writeFileSync(path.join(cliRoot, 'install.json'), '{"version":"0.3.3"}');
+  assert.equal(isDesktopInstalledCli(entry), true);
+  assert.equal(isInstalledCli(entry), true);
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLiveRevision } from '../live';
 import type { ContextAgentSavings, ContextSavingsReport } from 'onesetup';
 import { AGENT_NAMES } from '../words';
 import { card, secondaryButton } from './ui';
@@ -25,6 +26,7 @@ export function ContextSavingsPanel() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const revision = useLiveRevision();
 
   useEffect(() => {
     let active = true;
@@ -33,7 +35,7 @@ export function ContextSavingsPanel() {
       () => { if (active) { setFailed(true); setLoading(false); } },
     );
     return () => { active = false; };
-  }, [refresh]);
+  }, [refresh, revision]);
 
   const rows = report?.agents.filter((agent) => agent.toolResults > 0) ?? [];
   const providers = report?.agents.flatMap((agent) => agent.provider ? [{ client: agent.client, ...agent.provider }] : []) ?? [];

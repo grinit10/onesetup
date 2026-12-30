@@ -72,7 +72,24 @@ const api = {
     if (scope === 'workspace') throw new Error('Cannot parse mcp.json');
     return { git: { transport: 'stdio', command: 'uvx' } };
   },
-  getRules: ({ scope }) => ({ filePath: scope, content: `Rules of ${scope}`, previews: { claude: '', cursor: '', copilot: '', windsurf: '' } }),
+  getRules: ({ scope }) => ({
+    filePath: scope,
+    content: `Rules of ${scope}`,
+    previews: {
+      claude: '',
+      cursor: '',
+      copilot: '',
+      windsurf: '',
+      antigravity: '',
+      codex: '',
+      devin: '',
+      geminiCli: '',
+      opencode: '',
+      hermes: '',
+      openclaw: '',
+    },
+    warnings: {},
+  }),
   getSkills: ({ scope }) =>
     scope === 'workspace' ? [] : [{ name: 'shared-skill', path: '/s', skillMdPath: '/s/SKILL.md', description: 'Works everywhere', clientLinks: [{ clientId: 'codex', linked: true, targetPath: '/l' }, { clientId: 'cursor', linked: false, targetPath: '/m' }] }],
   readSkill: () => 'Skill text\n'.repeat(500),
@@ -122,9 +139,15 @@ const api = {
   showAdoption: () => null,
 };
 
-contextBridge.exposeInMainWorld(
-  'onesetupApi',
-  Object.fromEntries(
+// Live updates: the real preload subscribes synchronously, so this one does too.
+const changeListeners = new Set();
+let rulesText = null;
+api.watchWorkspace = () => true;
+const realGetRules = api.getRules;
+api.getRules = (opts) => ({ ...realGetRules(opts), ...(rulesText === null ? {} : { content: rulesText }) });
+
+contextBridge.exposeInMainWorld('onesetupApi', {
+  ...Object.fromEntries(
     Object.entries(api).map(([name, answer]) => [
       name,
       async (opts = {}) => {
@@ -132,6 +155,17 @@ contextBridge.exposeInMainWorld(
         return answer(opts);
       },
     ])
-  )
-);
+  ),
+  onChanged: (listener) => {
+    changeListeners.add(listener);
+    return () => changeListeners.delete(listener);
+  },
+});
+// Tests call this to pretend AGENTS.md changed on disk (by the CLI, the watcher, or an editor).
+contextBridge.exposeInMainWorld('testFiles', {
+  changeRules: (text) => {
+    rulesText = text;
+    for (const listener of changeListeners) listener();
+  },
+});
 contextBridge.exposeInMainWorld('testCalls', { of: (name) => calls.filter((c) => c.name === name).map((c) => c.opts) });

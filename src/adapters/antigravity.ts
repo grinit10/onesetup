@@ -13,6 +13,7 @@
  *   whenever you have subagents (or workspace MCP servers) or Onesetup managed one previously.
  */
 import path from 'node:path';
+import { matchesClientTarget } from '../core/best-practices.js';
 import { renderFrontmatter } from '../core/frontmatter.js';
 import { deepEqual } from '../core/fs-utils.js';
 import { parseJsonObject, type JsonObject } from '../core/jsonc.js';
@@ -23,6 +24,7 @@ import {
   editJson,
   globalHookCommand,
   importMcpJson,
+  instructionsForClient,
   renderGeminiRules,
   syncAgents,
   syncMcpJson,
@@ -130,11 +132,16 @@ export const antigravityAdapter: ClientAdapter = {
   /** Syncs global `GEMINI.md`, global skills, `mcp_config.json`, `hooks.json`, and subagent plugin. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.antigravity.global;
-    syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Antigravity global GEMINI.md');
+    const rules = instructionsForClient(ctx, 'antigravity');
+    syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules, 'antigravity'), 'Antigravity global GEMINI.md', {
+      client: 'antigravity',
+      sourceText: rules,
+    });
     syncSkillsDirectory(ctx, 'antigravity', p.skills);
     syncMcpJson(ctx, 'antigravity', p.mcp, 'mcpServers', 'Antigravity global mcp_config.json');
     syncHooks(ctx, p.hooks, (script) => globalHookCommand(ctx, script), 'Antigravity global hooks.json');
-    if (ctx.canonical.subagents.length > 0 || ctx.owned('antigravity').agents.length > 0) {
+    const activeAgents = ctx.canonical.subagents.filter((a) => matchesClientTarget(a, 'antigravity'));
+    if (activeAgents.length > 0 || ctx.owned('antigravity').agents.length > 0) {
       syncPlugin(ctx, p.pluginDir, 'Managed by Onesetup from ~/.agents/subagents');
     }
   },
@@ -147,8 +154,9 @@ export const antigravityAdapter: ClientAdapter = {
     const command = (script: string): string => (/\s/.test(script) ? `node "./${script}"` : `node ./${script}`);
     syncHooks(ctx, p.hooks, command, 'Antigravity workspace .agents/hooks.json');
 
+    const activeAgents = ctx.canonical.subagents.filter((a) => matchesClientTarget(a, 'antigravity'));
     const hasServers = Object.keys(ctx.canonical.mcpRegistry.servers).length > 0 || owned.mcp.length > 0;
-    if (ctx.canonical.subagents.length > 0 || owned.agents.length > 0 || hasServers) {
+    if (activeAgents.length > 0 || owned.agents.length > 0 || hasServers) {
       syncPlugin(ctx, p.pluginDir, 'Managed by Onesetup from .agents/');
     }
     if (hasServers) {

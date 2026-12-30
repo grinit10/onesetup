@@ -45,18 +45,33 @@ On Linux, `$XDG_CONFIG_HOME` is used instead of `~/.config` when it is set. Open
 
 The Hermes home defaults to `~/.hermes` on macOS and Linux and `%LOCALAPPDATA%\hermes` for the native Windows install. `HERMES_HOME` overrides it. OpenClaw normally uses `~/.openclaw` and its `workspace/` subdirectory. OpenClaw profiles and path overrides can change these locations.
 
-## Slash commands and permissions
+## Slash commands, scoped rules, and permissions
 
-Slash commands from `.agents/commands/` and permission rules from `.agents/permissions.json` are synced to the agents below. A blank means the agent is not synced for that yet. [How each is translated](./architecture.md#commandsnamemd)
+- **Slash commands** from `.agents/commands/` are synced to the agents below.
+- **Scoped rules** from `.agents/rules/<name>.md` (`description`, `globs`, `alwaysApply`, `targets`, `excludeTargets`) are compiled into each supporting agent's native rule format.
+- **Permissions** from `.agents/permissions.json` (`allow`, `ask`, `deny`, in Claude Code's syntax) are merged into Claude Code and Cursor CLI settings.
 
-| Client | Slash commands | Permissions |
-| :--- | :--- | :--- |
-| Claude Code | `commands/*.md` (global and repository) | `permissions` in `settings.json` |
-| Cursor | `commands/*.md` (global and repository) | `~/.cursor/cli-config.json`, or `.cursor/cli.json` in a repository (`CURSOR_CONFIG_DIR` and, on Linux, `XDG_CONFIG_HOME` move the global file) |
-| Codex | `~/.codex/prompts/*.md` (global only) | — |
-| OpenCode | `commands/*.md`, or `.opencode/commands/` in a repository | — |
-| Copilot | `.github/prompts/*.prompt.md` (repository only) | — |
-| Gemini CLI | `commands/*.toml`, or `.gemini/commands/` in a repository | — |
+A blank means the agent is not synced for that yet. [How each is translated](./architecture.md#commandsnamemd)
+
+| Client | Slash commands | Scoped rules (`.agents/rules/`) | Permissions |
+| :--- | :--- | :--- | :--- |
+| Claude Code | `commands/*.md` (global and repository) | `rules/*.md` (`paths` frontmatter when `globs` are set; global and repository) | `permissions` in `settings.json` |
+| Cursor | `commands/*.md` (global and repository) | `.cursor/rules/*.mdc` (`description`, `globs`, `alwaysApply`; repository only) | `~/.cursor/cli-config.json`, or `.cursor/cli.json` in a repository (`CURSOR_CONFIG_DIR` and, on Linux, `XDG_CONFIG_HOME` move the global file) |
+| Codex | `~/.codex/prompts/*.md` (global only) | — | — |
+| OpenCode | `commands/*.md`, or `.opencode/commands/` in a repository | — | — |
+| Copilot | `.github/prompts/*.prompt.md` (repository only) | `.github/instructions/*.instructions.md` (`applyTo`; repository only) | — |
+| Windsurf | — | `.windsurf/rules/*.md` (`trigger`, `description`, `globs`; repository only) | — |
+| Gemini CLI | `commands/*.toml`, or `.gemini/commands/` in a repository | — | — |
+
+## Per-client best practices and upstream checks
+
+- **Generic persona sanitization:** Foreign agent identity sentences (such as `"You are Hermes Agent..."` or `"Your name is OpenClaw."`) are automatically stripped across all 9 persona-sensitive coding tools for *any* instruction file while keeping shared tone, style, and job instructions intact. Hermes and OpenClaw keep their full persona text. Opt out with `"profile": { "sanitizePersona": false }` in `onesetup.config.json`.
+- **Custom instruction docs:** Drop any `<name>.md` (such as `key-job.md`) into `~/.agents/` (global) or `<repo>/.agents/` (workspace) alongside `.agents/rules/*.md`. Single-file clients without a `rules/` directory receive matching non-glob rules inline automatically, and multi-file clients receive compiled scoped rule files.
+- **Per-client profile overrides:** Use `profile.perClient` in `onesetup.config.json` to control exactly which built-in or custom docs each client receives.
+- **Conditional blocks:** Wrap client-specific instructions in `<!-- onesetup:only claude-code,codex --> ... <!-- onesetup:end-only -->` or `<!-- onesetup:exclude antigravity --> ... <!-- onesetup:end-exclude -->`.
+- **Target filtering:** Add `targets` or `excludeTargets` frontmatter arrays to `SKILL.md`, `subagents/*.md`, `commands/*.md`, or `rules/*.md`.
+- **Compatibility linting:** `sync`, `rules-preview`, and `audit` warn about foreign agent identity overrides, Windsurf's 6,000-character rule limit (and 32,000-character advisory limit on other clients), malformed conditional blocks, and skill descriptions over 1,024 characters.
+- **Upstream spec checks:** Run `npm run check:upstream:offline` to validate bundled `CLIENT_SPECS` metadata against adapters, or `npm run check:upstream` to check official documentation links and published schemas. A weekly GitHub Action (`.github/workflows/upstream-specs.yml`) runs this automatically.
 
 ## Context optimization
 

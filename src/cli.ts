@@ -34,7 +34,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runAudit } from './commands/audit.js';
 import { runAutoCapture } from './commands/auto-capture.js';
 import { runDetect } from './commands/detect.js';
@@ -48,49 +47,11 @@ import { runSync } from './commands/sync.js';
 import { runMemory } from './commands/memory.js';
 import { runPlugins } from './commands/plugins.js';
 import { runSkills } from './commands/skills.js';
-import { getWatchStatus, runWatchLoop, setWatchedWorkspace, setWatchEnabled, startBackgroundWatcher, stopBackgroundWatcher } from './commands/watch.js';
+import { getWatchStatus, refreshAutostart, runWatchLoop, setWatchedWorkspace, setWatchEnabled, startBackgroundWatcher, stopBackgroundWatcher } from './commands/watch.js';
+import { findPackageJson, getVersion } from './core/version.js';
 import type { ActiveScope, CliOptions, Scope } from './types.js';
 
-/**
- * Walks up at most 6 parent folders from `startDir` to find Onesetup's `package.json`.
- *
- * Works whether Onesetup is running from `src/`, compiled `dist/`, or `.test-build/`.
- *
- * @param startDir - Folder to start searching from. Defaults to this file's directory.
- * @returns Full path to `package.json`, or `''` if none is found within 6 parent folders.
- */
-function findPackageJson(startDir = path.dirname(fileURLToPath(import.meta.url))): string {
-  let cur = startDir;
-  // Stop after 6 levels so we don't wander into unrelated parent folders outside the package.
-  for (let i = 0; i < 6; i += 1) {
-    const candidate = path.join(cur, 'package.json');
-    if (fs.existsSync(candidate)) return candidate;
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
-  }
-  return '';
-}
-
-/**
- * Reads the package version string from Onesetup's `package.json`.
- *
- * @param startDir - Optional starting folder passed through to {@link findPackageJson} (mostly for tests).
- * @returns Version string such as `'0.1.0'`, or `'unknown'` if `package.json` is missing or unreadable.
- *
- * @example
- * ```ts
- * console.log(`onesetup v${getVersion()}`);
- * ```
- */
-export function getVersion(startDir?: string): string {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(findPackageJson(startDir), 'utf8')) as { version?: string };
-    return parsed.version ?? 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
+export { getVersion };
 
 /**
  * Reads the optional PostHog project baked into a distributed package: the top-level
@@ -386,7 +347,7 @@ function watch(opts: CliOptions): number {
   // Shared helper so `status`, `enable`, and `disable` all print the same summary block.
   const status = (): void => {
     const s = getWatchStatus({ workspace });
-    console.log(`The watcher is ${s.running ? `running (process ${s.pid})` : 'not running'}, and ${s.atLogin ? 'starts' : 'does not start'} when you log in.`);
+    console.log(`The watcher is ${s.running ? `running (process ${s.pid}${s.version ? `, v${s.version}` : ''})` : 'not running'}, and ${s.atLogin ? 'starts' : 'does not start'} when you log in.`);
     if (s.lastSync) console.log(`Last sync: ${s.lastSync.at}, ${s.lastSync.changes.length} change(s)${s.lastSync.error ? `, with an error: ${s.lastSync.error}` : ''}`);
     console.log(`Repositories: ${s.workspaces.length > 0 ? s.workspaces.join(', ') : 'none (add one with "onesetup watch add" inside it)'}`);
     console.log(`Log: ${s.log}`);
@@ -397,7 +358,8 @@ function watch(opts: CliOptions): number {
       if (!opts.background) console.log('Press Ctrl+C to stop.');
       return KEEP_RUNNING;
     case 'start':
-      console.log(`The watcher is running in the background (process ${startBackgroundWatcher({ workspace })}).`);
+      refreshAutostart({ workspace });
+      console.log(`The watcher is running in the background (process ${startBackgroundWatcher({ workspace, replaceOlder: true })}).`);
       return 0;
     case 'stop':
       console.log(stopBackgroundWatcher({ workspace }) ? 'Requested the watcher to stop.' : 'The watcher was not running.');

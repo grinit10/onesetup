@@ -30,3 +30,24 @@ export function isGlobalNpmCli(entry: string | undefined, platform = process.pla
   }
   return false;
 }
+
+/** Returns `true` when `entry` belongs to the standalone CLI installed by the Onesetup desktop app. */
+export function isDesktopInstalledCli(entry: string | undefined): boolean {
+  if (!entry) return false;
+  try {
+    const absolute = path.resolve(entry);
+    const resolved = fs.realpathSync(absolute);
+    for (const file of [absolute, resolved]) {
+      const root = path.resolve(file, '../../..');
+      if (path.basename(root) === 'onesetup-cli' && fs.existsSync(path.join(root, 'install.json'))) return true;
+    }
+  } catch {
+    // Missing or unreadable paths are not a desktop-installed CLI.
+  }
+  return false;
+}
+
+/** Returns `true` for either a global npm install or a desktop-installed `onesetup-cli`. */
+export function isInstalledCli(entry: string | undefined, platform = process.platform): boolean {
+  return isGlobalNpmCli(entry, platform) || isDesktopInstalledCli(entry);
+}

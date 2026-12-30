@@ -20,6 +20,7 @@ import {
   globalHookCommand,
   GLOBAL_RULES_HEADER,
   importMcpEntries,
+  instructionsForClient,
   readIfExists,
   renderRules,
   reportMcpConflicts,
@@ -108,7 +109,11 @@ export const codexAdapter: ClientAdapter = {
   /** Syncs global `~/.codex/AGENTS.md`, skills, `config.toml` MCP servers, `hooks.json`, and `.toml` subagents. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths.codex.global;
-    syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, ctx.canonical.rulesContent), 'Codex global AGENTS.md');
+    const rules = instructionsForClient(ctx, 'codex');
+    syncRules(ctx, p.rules, renderRules(GLOBAL_RULES_HEADER, rules), 'Codex global AGENTS.md', {
+      client: 'codex',
+      sourceText: rules,
+    });
     syncSkillsDirectory(ctx, 'codex', p.skills);
     syncConfigToml(ctx, p.configToml, 'Codex global config.toml MCP block');
     syncGlobalHooks(ctx);

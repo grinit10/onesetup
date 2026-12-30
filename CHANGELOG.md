@@ -4,6 +4,32 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Generic, filename-agnostic foreign persona sanitization (`stripForeignPersona`, `prepareInstructionsForClient`) enabled by default across all 9 persona-sensitive coding tools (opt out with `profile.sanitizePersona: false`), keeping shared tone/style instructions intact while preserving full persona text in Hermes and OpenClaw.
+- Automatic discovery of custom global instruction docs (`~/.agents/<name>.md`) and top-level workspace instruction docs (`<repo>/.agents/<name>.md`), with optional YAML frontmatter (`title`, `description`, `targets`, `excludeTargets`) and automatic inlining of non-glob scoped rules into single-file clients (`antigravity`, `gemini-cli`, `codex`, `devin`, `hermes`, `openclaw`).
+- Per-client profile overrides (`profile.perClient` in `onesetup.config.json`) controlling exactly which built-in and custom profile docs each client receives.
+- Inline conditional Markdown directives (`<!-- onesetup:only ... -->` / `<!-- onesetup:exclude ... -->`) inside `AGENTS.md`, profile docs, and scoped rules (code-fence aware).
+- `targets` and `excludeTargets` YAML frontmatter filtering (with stale symlink/file pruning) for skills (`SKILL.md`), subagents (`subagents/*.md`), slash commands (`commands/*.md`), and scoped rules (`rules/*.md`).
+- Modular scoped rules in `.agents/rules/<name>.md`, compiled to native formats for Cursor (`.cursor/rules/*.mdc`), GitHub Copilot (`.github/instructions/*.instructions.md`), Windsurf (`.windsurf/rules/*.md`), and Claude Code (`rules/*.md`).
+- Best-practice compatibility linter (`CLIENT_SPECS` + `lintRenderedRules`) surfaced in `sync`, `rules-preview`, `audit`, and Desktop `Instructions` previews: flags foreign agent identity overrides, Windsurf's 6,000-character rule limit (32,000-character advisory limit on other clients), malformed conditional directives, skill descriptions over 1,024 characters, and Devin/Claude Code global rule duplication.
+- Expanded `getRulesPreview` and Desktop `Instructions` preview tabs to cover all rule-reading clients with inline compatibility warnings.
+- Upstream spec verification script (`scripts/check-upstream-specs.mjs`, `npm run check:upstream`, `npm run check:upstream:offline`) and weekly GitHub Actions workflow (`.github/workflows/upstream-specs.yml`).
+- Version-aware background watcher lifecycle: `watch.lock` now records `version`, global syncs/enables record the highest version in `.state/version.json` so older watchers refuse to downgrade `~/.agents/`, and `upgradeWatcher()` refreshes stale login startup entries and restarts older running watchers on CLI postinstall, installed CLI runs, `onesetup watch start`/`enable`, and desktop app startup.
+
+- Desktop **Memory & soul** has a **Keep each agent's own identity** checkbox for `profile.sanitizePersona`. `onesetup watch status` now shows the running watcher's version, like the desktop app.
+
+- The desktop app updates by itself. When the background watcher, the CLI, an agent, or an editor changes `~/.agents/` or the project's `AGENTS.md` and `.agents/`, the window reloads quietly within a moment; it also re-reads when you switch back to it. Reloads wait while you have unsaved edits or an action is running, so they never overwrite what you are typing.
+
+### Changed
+- Reading files no longer greys out every button in the desktop app: only actions you start do. Switching between "All projects" and a project keeps the current page on screen, dimmed, until the other one is ready, instead of flashing a loading screen.
+- The desktop app upgrades an older background watcher after its window opens, instead of holding the window back for up to a few seconds while the old watcher stops.
+- Desktop **Instructions** previews mark agents with warnings with an icon and screen-reader text instead of a bare `!`, and the warning list has a heading naming the agent.
+- The README now covers every feature: a full feature tour, benchmark highlights, every command, and a per-agent support table, plus a short glossary and step-by-step guides that say what each command does. A duplicated paragraph is removed.
+- Benchmarks rerun on 2026-12-30 (Linux, Node.js v24.24.0) with Onesetup 0.3.3 against the latest ruler 0.3.47 and rulesync 58.0.0, and continues 4.1.1. Every result is unchanged.
+
+### Fixed
+- The desktop subagent editor no longer replaces unsaved edits when the subagent list reloads, and asks before opening another subagent or starting a new one with unsaved edits.
+
 ## [0.3.3] - 2026-12-23
 
 ### Added

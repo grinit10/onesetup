@@ -14,9 +14,9 @@ test('managed state loads absent, legacy and per-client state, filtering invalid
   s.write(relative, { version: 1, mcp: ['old', false], agents: ['reviewer', '../other'] });
   const legacy = loadManagedState(workspaceFile);
   assert.deepEqual(ownedBy(legacy, 'codex'), { ...EMPTY_CLIENT_STATE, mcp: ['old'], agents: ['reviewer'] });
-  s.write(relative, { version: 2, clients: { codex: { hooks: ['hook'], hookCommands: ['node hook.js'] }, cursor: false }, legacy: legacy.legacy });
+  s.write(relative, { version: 2, clients: { codex: { hooks: ['hook'], hookCommands: ['node hook.js'], rules: ['ts', '../escape'] }, cursor: false }, legacy: legacy.legacy });
   const current = loadManagedState(workspaceFile);
-  assert.deepEqual(ownedBy(current, 'codex'), { ...EMPTY_CLIENT_STATE, hooks: ['hook'], hookCommands: ['node hook.js'] });
+  assert.deepEqual(ownedBy(current, 'codex'), { ...EMPTY_CLIENT_STATE, hooks: ['hook'], hookCommands: ['node hook.js'], rules: ['ts'] });
   assert.deepEqual(ownedBy(current, 'cursor'), legacy.legacy);
   s.write(relative, { version: 2, clients: [] });
   assert.deepEqual(loadManagedState(workspaceFile), empty);
@@ -26,7 +26,7 @@ test('managed state deduplicates and sorts client entries before writing', () =>
   const result = renderState({
     version: 2,
     clients: {
-      cursor: { ...EMPTY_CLIENT_STATE, mcp: ['z', 'a', 'z'], hooks: ['y', 'b'], agents: ['d', 'c'], hookCommands: ['node z', 'node a'] },
+      cursor: { ...EMPTY_CLIENT_STATE, mcp: ['z', 'a', 'z'], hooks: ['y', 'b'], agents: ['d', 'c'], hookCommands: ['node z', 'node a'], rules: ['b', 'a', 'b'] },
       codex: EMPTY_CLIENT_STATE,
     },
     legacy: { ...EMPTY_CLIENT_STATE, mcp: ['b', 'b', 'a'] },
@@ -34,7 +34,7 @@ test('managed state deduplicates and sorts client entries before writing', () =>
   assert.ok(result.indexOf('"codex"') < result.indexOf('"cursor"'));
   assert.deepEqual(JSON.parse(result), {
     version: 2,
-    clients: { codex: EMPTY_CLIENT_STATE, cursor: { mcp: ['a', 'z'], hooks: ['b', 'y'], agents: ['c', 'd'], hookCommands: ['node a', 'node z'] } },
+    clients: { codex: EMPTY_CLIENT_STATE, cursor: { mcp: ['a', 'z'], hooks: ['b', 'y'], agents: ['c', 'd'], hookCommands: ['node a', 'node z'], rules: ['a', 'b'] } },
     legacy: { ...EMPTY_CLIENT_STATE, mcp: ['a', 'b'] },
   });
   assert.doesNotMatch(renderState({ version: 2, clients: {} }), /"legacy"/);

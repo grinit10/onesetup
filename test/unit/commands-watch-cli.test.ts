@@ -11,6 +11,7 @@ import {
   cliCommand,
   getWatchStatus,
   listWatchedWorkspaces,
+  recordGlobalVersion,
   refreshAutostart,
   runWatchLoop,
   setWatchedWorkspace,
@@ -19,6 +20,7 @@ import {
   startWatcher,
   stopBackgroundWatcher,
   syncEverything,
+  upgradeWatcher,
   watchedPaths,
   watchSignature,
 } from '../../src/commands/watch.js';
@@ -444,9 +446,10 @@ test('runCli and bin/onesetup.ts dispatch every command, option, error, and KEEP
     assert.throws(() => runCli(['watch', 'bogus', '--workspace', s.repo]), /Unknown option "bogus"/);
 
     // Watch status with running lease, clean lastSync, and error lastSync, plus stop when running
-    s.write('.agents/.state/watch.lock', { pid: process.pid, token: 'cli-tok' });
+    s.write('.agents/.state/watch.lock', { pid: process.pid, token: 'cli-tok', version: '9.8.7' });
     s.write('.agents/.state/watch.json', { lastSync: { at: '2026-12-12T00:00:00Z', changes: [], conflicts: [], error: null } });
     assert.equal(runCli(['watch', 'status', '--workspace', s.repo]), 0);
+    assert.match(logs.out.join('\n'), new RegExp(`running \\(process ${process.pid}, v9\\.8\\.7\\)`));
     assert.equal(runCli(['watch', 'stop', '--workspace', s.repo]), 0);
     fs.rmSync(path.join(s.home, '.agents', '.state', 'watch.lock'), { force: true });
     s.write('.agents/.state/watch.json', { lastSync: { at: '2026-12-12T00:00:00Z', changes: [], conflicts: [], error: 'disk full' } });
@@ -528,4 +531,60 @@ test('runCli and bin/onesetup.ts dispatch every command, option, error, and KEEP
       }
     });
   });
+});
+
+test('watcher tracks version in watch.lock, blocks downgrades, and upgrades stale autostart and leases', async (t) => {
+  const s = createSandbox(t);
+  captureLogs(t);
+  s.write('.agents/onesetup.config.json', { clients: ['codex'] });
+  s.write('.agents/AGENTS.md', '# Global\n');
+
+  const root = path.join(s.home, '.agents');
+  assert.equal(recordGlobalVersion(root, '0.3.0'), '0.3.0');
+  assert.equal(recordGlobalVersion(root, '0.3.3'), '0.3.3');
+  assert.equal(recordGlobalVersion(root, '0.3.1'), '0.3.3');
+
+  // Downgrade guard: runWatchLoop and startWatcher refuse to overwrite ~/.agents/ when a newer version owns it.
+  assert.throws(() => runWatchLoop({ ...s.opts, version: '0.3.0', quiet: true }), /newer Onesetup v0\.3\.3/);
+  const downgraded = startWatcher({ ...s.opts, version: '0.3.0', quiet: true });
+  downgraded.stop();
+  assert.match(s.read('.agents/.state/watch.log'), /Stopping watcher v0\.3\.0/);
+
+  // getWatchStatus reports versioned and legacy unversioned leases.
+  s.write('.agents/.state/watch.lock', { pid: process.pid, token: 'legacy-tok' });
+  assert.equal(getWatchStatus(s.opts).version, null);
+  s.write('.agents/.state/watch.lock', { pid: process.pid, token: 'old-tok', version: '0.3.0' });
+  assert.equal(getWatchStatus(s.opts).version, '0.3.0');
+
+  let spawned = 0;
+  const spawnMock = t.mock.method(childProcess, 'spawn', () => {
+    spawned += 1;
+    return { pid: 5000 + spawned, on: () => undefined, unref: () => undefined } as unknown as ReturnType<typeof childProcess.spawn>;
+  });
+  try {
+    // Same or newer version keeps the running PID even with replaceOlder.
+    assert.equal(startBackgroundWatcher({ ...s.opts, version: '0.3.0', replaceOlder: true }), process.pid);
+    assert.equal(spawned, 0);
+
+    // Older lease is stopped and replaced when replaceOlder is set.
+    assert.equal(startBackgroundWatcher({ ...s.opts, version: '0.3.3', replaceOlder: true }), 5001);
+    assert.equal(spawned, 1);
+    assert.equal(s.readJson('.agents/.state/watch.stop').token, 'old-tok');
+
+    // upgradeWatcher skips when a newer version owns ~/.agents/.
+    recordGlobalVersion(root, '9.9.9');
+    const skipped = await upgradeWatcher({ ...s.opts, version: '0.3.3', waitMs: 50 });
+    assert.deepEqual(skipped, { upgradedAutostart: false, restartedWatcher: false });
+
+    // upgradeWatcher rewrites stale autostart and restarts an older watcher when current version is >= recorded.
+    s.write('.agents/.state/version.json', { version: '0.3.0' });
+    const login = autostartPath(s.opts);
+    s.write(path.relative(s.home, login), 'old-portable-entry');
+    const upgraded = await upgradeWatcher({ ...s.opts, version: '0.3.3', command: { file: process.execPath, args: ['new.js'] }, waitMs: 60 });
+    assert.deepEqual(upgraded, { upgradedAutostart: true, restartedWatcher: true });
+    assert.match(s.read(path.relative(s.home, login)), /new\.js/);
+    assert.equal(spawned, 2);
+  } finally {
+    spawnMock.mock.restore();
+  }
 });

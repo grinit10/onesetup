@@ -29,6 +29,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { getConfigPath, isInitialized } from '../core/canonical.js';
 import { findExecutable } from '../core/exec.js';
@@ -38,6 +39,7 @@ import { claudeProjectDirs } from '../core/memory.js';
 import { projectMemoryPaths } from '../core/memory-sync.js';
 import { envDir, getClientPaths } from '../core/paths.js';
 import { redactSecrets } from '../core/redact.js';
+import { compareSemver, getVersion, isOlderVersion, parseSemver } from '../core/version.js';
 import type { PathResolveOptions, WatchOptions, WatchStatus } from '../types.js';
 import { runSync } from './sync.js';
 
@@ -64,6 +66,7 @@ interface WatchFiles {
   status: string;
   log: string;
   workspaces: string;
+  version: string;
 }
 
 /** Build the `.state/` file paths inside the global canonical root. */
@@ -76,6 +79,7 @@ function watchFiles(globalRoot: string): WatchFiles {
     status: path.join(dir, 'watch.json'),
     log: path.join(dir, 'watch.log'),
     workspaces: path.join(dir, 'workspaces.json'),
+    version: path.join(dir, 'version.json'),
   };
 }
 
@@ -104,17 +108,60 @@ function isAlive(pid: number): boolean {
 interface WatchLease {
   pid: number;
   token: string;
+  version?: string;
 }
 
 /** Parse a lease JSON file, returning `null` if missing, malformed, or missing a valid `pid`/`token`. */
 function readLease(file: string): WatchLease | null {
   try {
     const value: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return isObject(value) && typeof value.pid === 'number' && Number.isInteger(value.pid) &&
-      typeof value.token === 'string' && value.token.length > 0 ? { pid: value.pid, token: value.token } : null;
+    if (!isObject(value) || typeof value.pid !== 'number' || !Number.isInteger(value.pid) ||
+      typeof value.token !== 'string' || value.token.length === 0) return null;
+    const version = typeof value.version === 'string' && value.version ? value.version : undefined;
+    return version ? { pid: value.pid, token: value.token, version } : { pid: value.pid, token: value.token };
   } catch {
     return null;
   }
+}
+
+/** Reads the highest Onesetup semver recorded in `.state/version.json`, or `null`. */
+function readRecordedVersion(versionFile: string): string | null {
+  const raw = readJsonFile<{ version?: unknown }>(versionFile, {}).version;
+  return typeof raw === 'string' && parseSemver(raw) ? raw : null;
+}
+
+/**
+ * Computes the next `.state/version.json` contents if `currentVersion` is newer than what is
+ * recorded, or returns `null` when no update is needed.
+ */
+export function nextGlobalVersionText(globalRoot: string, currentVersion = getVersion()): { filePath: string; content: string } | null {
+  if (!parseSemver(currentVersion) || !isDirectory(globalRoot)) return null;
+  const filePath = watchFiles(globalRoot).version;
+  const recorded = readRecordedVersion(filePath);
+  if (!recorded || compareSemver(recorded, currentVersion) < 0) {
+    return { filePath, content: `${JSON.stringify({ version: currentVersion })}\n` };
+  }
+  return null;
+}
+
+/**
+ * Records `currentVersion` in `<globalRoot>/.state/version.json` when it is newer than the
+ * previously recorded version, allowing older watcher binaries to refuse downgrading `~/.agents/`.
+ */
+export function recordGlobalVersion(globalRoot: string, currentVersion = getVersion()): string {
+  const next = nextGlobalVersionText(globalRoot, currentVersion);
+  if (next) {
+    ensureDir(path.dirname(next.filePath));
+    atomicWriteFile(next.filePath, next.content, 0o600);
+    return currentVersion;
+  }
+  return readRecordedVersion(watchFiles(globalRoot).version) ?? currentVersion;
+}
+
+/** Returns the recorded version when it is strictly newer than `ownVersion`, else `null`. */
+function newerVersionInstalled(files: WatchFiles, ownVersion: string): string | null {
+  const recorded = readRecordedVersion(files.version);
+  return recorded && parseSemver(ownVersion) && compareSemver(ownVersion, recorded) < 0 ? recorded : null;
 }
 
 /** Return the active lease only if `watch.lock` is fresh (within `LEASE_MS`) and its PID is still alive. */
@@ -179,6 +226,7 @@ export function watchedPaths(opts: PathResolveOptions = {}): string[] {
     globalRoot,
     path.join(globalRoot, 'memory'),
     path.join(globalRoot, 'memory', 'daily'),
+    path.join(globalRoot, 'rules'),
     path.join(globalRoot, 'skills'),
     path.join(globalRoot, 'subagents'),
     path.join(hermes.home, 'memories'),
@@ -193,7 +241,13 @@ export function watchedPaths(opts: PathResolveOptions = {}): string[] {
   }
   const claudeHome = path.dirname(paths['claude-code'].global.settings);
   for (const repo of listWatchedWorkspaces(opts)) {
-    out.push(repo, path.join(repo, '.agents'), path.dirname(projectMemoryPaths(path.join(repo, '.agents')).memory), ...claudeProjectDirs(claudeHome, repo));
+    out.push(
+      repo,
+      path.join(repo, '.agents'),
+      path.join(repo, '.agents', 'rules'),
+      path.dirname(projectMemoryPaths(path.join(repo, '.agents')).memory),
+      ...claudeProjectDirs(claudeHome, repo)
+    );
   }
   return [...new Set(out)];
 }
@@ -345,10 +399,31 @@ export function startWatcher(opts: WatchOptions = {}, onSync: (report: WatchSync
     }
   };
 
-  const sync = (): void => {
-    if (running) return;
+  const ownVersion = opts.version ?? getVersion();
+  let poll: NodeJS.Timeout | null = null;
+  let stopped = false;
+  const stop = (): void => {
+    stopped = true;
+    if (poll) clearInterval(poll);
+    poll = null;
+    if (timer) clearTimeout(timer);
+    timer = null;
     if (retry) clearTimeout(retry);
     retry = null;
+    for (const w of watchers.splice(0)) w.close();
+  };
+
+  const sync = (): void => {
+    if (running || stopped) return;
+    if (retry) clearTimeout(retry);
+    retry = null;
+    const newer = newerVersionInstalled(files, ownVersion);
+    if (newer) {
+      log(`Stopping watcher v${ownVersion} because ~/.agents/ is managed by newer Onesetup v${newer}.`);
+      stop();
+      return;
+    }
+    if (isInitialized(resolved.globalRoot)) recordGlobalVersion(resolved.globalRoot, ownVersion);
     running = true;
     try {
       lastReport = syncEverything(resolved);
@@ -385,36 +460,41 @@ export function startWatcher(opts: WatchOptions = {}, onSync: (report: WatchSync
   const startedAt = new Date().toISOString();
   log(`Watching ${paths.length} locations for changes to your setup and memory.`);
   sync();
-  listen();
-  const poll = setInterval(() => {
-    paths = watchedPaths(resolved);
-    if (watchSignature(paths) !== signature) schedule();
-  }, opts.pollMs ?? POLL_MS);
+  if (!stopped) {
+    listen();
+    poll = setInterval(() => {
+      paths = watchedPaths(resolved);
+      if (watchSignature(paths) !== signature) schedule();
+    }, opts.pollMs ?? POLL_MS);
+  }
 
   return {
     trigger: () => {
       signature = '';
       schedule();
     },
-    stop: () => {
-      clearInterval(poll);
-      if (timer) clearTimeout(timer);
-      if (retry) clearTimeout(retry);
-      for (const w of watchers.splice(0)) w.close();
-    },
+    stop,
   };
 }
 
 /** Run in the foreground, or as the background process, holding the lock so only one watcher runs. */
 export function runWatchLoop(opts: WatchOptions = {}): Watcher {
   const { files } = resolve(opts);
+  const ownVersion = opts.version ?? getVersion();
+  const newer = newerVersionInstalled(files, ownVersion);
+  if (newer) {
+    appendLog(files, `Refusing to start watcher v${ownVersion} because ~/.agents/ is managed by newer Onesetup v${newer}.`);
+    throw new Error(`Cannot run watcher v${ownVersion}: ~/.agents/ is managed by newer Onesetup v${newer}.`);
+  }
   ensureDir(files.dir);
   const other = activeLease(files.lease);
-  if (other) throw new Error(`The watcher is already running (process ${other.pid}). Stop it with "onesetup watch stop".`);
+  const stoppingOther = other !== null && readLease(files.stop)?.token === other.token;
+  if (other && !stoppingOther) throw new Error(`The watcher is already running (process ${other.pid}). Stop it with "onesetup watch stop".`);
   const existing = statOrNull(files.lease);
-  if (existing && (readLease(files.lease) || Date.now() - existing.mtimeMs >= LEASE_MS)) fs.rmSync(files.lease, { force: true });
+  if (existing && (stoppingOther || readLease(files.lease) || Date.now() - existing.mtimeMs >= LEASE_MS)) fs.rmSync(files.lease, { force: true });
+  if (stoppingOther) fs.rmSync(files.stop, { force: true });
   const token = randomUUID();
-  fs.writeFileSync(files.lease, JSON.stringify({ pid: process.pid, token }), { mode: 0o600, flag: 'wx' });
+  fs.writeFileSync(files.lease, JSON.stringify({ pid: process.pid, token, version: ownVersion }), { mode: 0o600, flag: 'wx' });
   let watcher: Watcher;
   try {
     watcher = startWatcher(opts);
@@ -440,6 +520,7 @@ export function runWatchLoop(opts: WatchOptions = {}): Watcher {
     if (readLease(files.stop)?.token === token) return exit();
     const now = Date.now();
     if (now - heartbeat < HEARTBEAT_MS) return;
+    if (newerVersionInstalled(files, ownVersion)) return exit();
     const time = new Date(now);
     fs.utimesSync(files.lease, time, time);
     heartbeat = now;
@@ -476,8 +557,12 @@ export function cliCommand(env: NodeJS.ProcessEnv = process.env, home = os.homed
  */
 export function startBackgroundWatcher(opts: WatchOptions = {}): number {
   const { files, env, home } = resolve(opts);
+  const ownVersion = opts.version ?? getVersion();
   const running = activeLease(files.lease);
-  if (running) return running.pid;
+  if (running) {
+    if (!opts.replaceOlder || !isOlderVersion(running.version, ownVersion)) return running.pid;
+    stopBackgroundWatcher(opts);
+  }
   const { file, args } = opts.command ?? cliCommand(env, home);
   const batch = /\.(?:bat|cmd)$/i.test(file);
   // eslint-disable-next-line no-control-regex
@@ -573,7 +658,8 @@ function saveWatchSetting(globalRoot: string, enabled: boolean): void {
 export function getWatchStatus(opts: PathResolveOptions = {}): WatchStatus {
   const resolved = resolve(opts);
   const { files } = resolved;
-  const pid = activeLease(files.lease)?.pid ?? null;
+  const lease = activeLease(files.lease);
+  const pid = lease?.pid ?? null;
   const status = readJsonFile<{ lastSync?: WatchSyncReport | null }>(files.status, {});
   const login = autostartPath(resolved);
   let logTail: string[] = [];
@@ -586,6 +672,7 @@ export function getWatchStatus(opts: PathResolveOptions = {}): WatchStatus {
   return {
     running: pid !== null,
     pid,
+    version: lease ? (lease.version ?? null) : null,
     atLogin: fs.existsSync(login),
     enabled: config.memory?.watch === true,
     loginEntry: login,
@@ -605,11 +692,12 @@ export function setWatchEnabled(enable: boolean, opts: WatchOptions = {}): Watch
   const login = autostartPath(resolved);
   if (enable) {
     if (!isInitialized(resolved.globalRoot)) throw new Error('The watcher syncs ~/.agents/, which does not exist yet. Run "onesetup init --scope global" first.');
+    recordGlobalVersion(resolved.globalRoot, opts.version ?? getVersion());
     const command = opts.command ?? cliCommand(resolved.env, resolved.home);
     ensureDir(path.dirname(login));
     atomicWriteFile(login, autostartEntry(command, resolved.platform));
     saveWatchSetting(resolved.globalRoot, true);
-    if (opts.startNow !== false) startBackgroundWatcher({ ...opts, command });
+    if (opts.startNow !== false) startBackgroundWatcher({ ...opts, command, replaceOlder: true });
   } else {
     fs.rmSync(login, { force: true });
     saveWatchSetting(resolved.globalRoot, false);
@@ -629,4 +717,51 @@ export function refreshAutostart(opts: WatchOptions = {}): void {
   } catch {
     // A command that cannot be found now keeps the entry it had.
   }
+}
+
+/**
+ * Refreshes any existing login autostart entry to point at the current Onesetup command and
+ * restarts a running background watcher when its recorded version is older (or unversioned).
+ *
+ * Refuses to downgrade when `~/.agents/.state/version.json` already records a newer version, and
+ * stays a no-op in uninitialized home directories with no login entry or active watcher.
+ */
+export async function upgradeWatcher(
+  opts: WatchOptions & { waitMs?: number } = {}
+): Promise<{ upgradedAutostart: boolean; restartedWatcher: boolean }> {
+  const resolved = resolve(opts);
+  const { files } = resolved;
+  const ownVersion = opts.version ?? getVersion();
+  if (newerVersionInstalled(files, ownVersion)) return { upgradedAutostart: false, restartedWatcher: false };
+
+  let upgradedAutostart = false;
+  const login = autostartPath(resolved);
+  if (fs.existsSync(login)) {
+    try {
+      const wanted = autostartEntry(opts.command ?? cliCommand(resolved.env, resolved.home), resolved.platform);
+      if (fs.readFileSync(login, 'utf8') !== wanted) {
+        atomicWriteFile(login, wanted);
+        upgradedAutostart = true;
+      }
+    } catch {
+      // A command that cannot be resolved keeps the existing login entry.
+    }
+  }
+
+  let restartedWatcher = false;
+  const running = activeLease(files.lease);
+  if (running && isOlderVersion(running.version, ownVersion)) {
+    stopBackgroundWatcher(opts);
+    const deadline = Date.now() + (opts.waitMs ?? 2500);
+    while (activeLease(files.lease)?.token === running.token && Date.now() < deadline) {
+      await delay(50);
+    }
+    startBackgroundWatcher({ ...opts, replaceOlder: true });
+    restartedWatcher = true;
+  }
+
+  if ((upgradedAutostart || restartedWatcher || isInitialized(resolved.globalRoot)) && fs.existsSync(resolved.globalRoot) && isInitialized(resolved.globalRoot)) {
+    recordGlobalVersion(resolved.globalRoot, ownVersion);
+  }
+  return { upgradedAutostart, restartedWatcher };
 }

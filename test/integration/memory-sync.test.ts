@@ -12,7 +12,8 @@ import { runInit } from '../../src/commands/init.js';
 import { runMemory } from '../../src/commands/memory.js';
 import { runSwitch } from '../../src/commands/switch.js';
 import { runSync } from '../../src/commands/sync.js';
-import { autostartEntry, getWatchStatus, setWatchEnabled, setWatchedWorkspace, startWatcher, stopBackgroundWatcher, watchSignature, watchedPaths } from '../../src/commands/watch.js';
+import { autostartEntry, autostartPath, getWatchStatus, setWatchEnabled, setWatchedWorkspace, startWatcher, stopBackgroundWatcher, upgradeWatcher, watchSignature, watchedPaths } from '../../src/commands/watch.js';
+import { getVersion } from '../../src/core/version.js';
 import { resolveHermesHome } from '../../src/core/paths.js';
 import { createSandbox, type Sandbox } from '../helpers.js';
 
@@ -235,4 +236,47 @@ test('the background watcher is set up to start at login, inside this home only'
 
   const off = setWatchEnabled(false, s.opts);
   assert.deepEqual([off.enabled, off.atLogin, off.running], [false, false, false]);
+});
+
+test('upgradeWatcher refreshes a stale login entry and replaces an older running watcher cleanly', { timeout: 15_000 }, async (t) => {
+  const s = createSandbox(t);
+  runInit({ ...s.opts, scope: 'global', clientsArg: 'codex' });
+  const cli = fileURLToPath(new URL('../../src/bin/onesetup.js', import.meta.url));
+  const oldChild = spawn(process.execPath, [cli, 'watch', '--background'], { cwd: s.home, env: s.opts.env, stdio: 'ignore' });
+  const oldExited = once(oldChild, 'exit');
+  t.after(async () => {
+    stopBackgroundWatcher(s.opts);
+    if (oldChild.exitCode === null && oldChild.signalCode === null) oldChild.kill();
+    await oldExited;
+    for (let i = 0; i < 40 && getWatchStatus(s.opts).running; i += 1) {
+      stopBackgroundWatcher(s.opts);
+      await delay(50);
+    }
+  });
+
+  for (let i = 0; i < 100 && !getWatchStatus(s.opts).running; i += 1) await delay(50);
+  const lock = s.readJson('.agents/.state/watch.lock') as { pid: number; token: string; version?: string };
+  assert.equal(lock.pid, oldChild.pid);
+  assert.equal(lock.version, getVersion());
+
+  // Simulate a stale 0.3.0 watcher lease and login startup file pointing at an old portable .exe.
+  s.write('.agents/.state/watch.lock', { ...lock, version: '0.3.0' });
+  s.write('.agents/.state/version.json', { version: '0.3.0' });
+  const login = autostartPath(s.opts);
+  s.write(path.relative(s.home, login), autostartEntry({ file: 'C:\\old\\Onesetup-0.3.0-windows-portable.exe', args: [] }, process.platform));
+
+  const upgraded = await upgradeWatcher({ ...s.opts, waitMs: 5_000 });
+  assert.deepEqual(upgraded, { upgradedAutostart: true, restartedWatcher: true });
+  assert.deepEqual(await oldExited, [0, null]);
+  assert.doesNotMatch(s.read(path.relative(s.home, login)), /0\.3\.0-windows-portable/);
+
+  for (let i = 0; i < 100; i += 1) {
+    const status = getWatchStatus(s.opts);
+    if (status.running && status.pid !== oldChild.pid) break;
+    await delay(50);
+  }
+  const after = getWatchStatus(s.opts);
+  assert.equal(after.running, true);
+  assert.notEqual(after.pid, oldChild.pid);
+  assert.equal(after.version, getVersion());
 });

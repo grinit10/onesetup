@@ -429,19 +429,21 @@ export interface BaseOpts {
 /** Canonical profile documents managed on the Memory & Soul page. */
 export type ProfileDocId = 'soul' | 'identity' | 'user' | 'tools';
 
-/** Profile parts that can be included when generating client instructions. */
-export type InstructionPart = ProfileDocId | 'memory';
+/** Profile parts that can be included when generating client instructions (built-in plus custom `~/.agents/<name>.md` IDs). */
+export type InstructionPart = ProfileDocId | 'memory' | (string & {});
 
 /** AI clients that support syncing canonical memory/profile documents. */
 export type MemoryTargetId = 'hermes' | 'openclaw' | 'gemini' | 'claude-code';
 
-/** Any editable document displayed on the Memory & Soul page. */
-export type ProfileDocKind = ProfileDocId | 'memory';
+/** Any editable document displayed on the Memory & Soul page (built-in plus custom `~/.agents/<name>.md` IDs). */
+export type ProfileDocKind = ProfileDocId | 'memory' | (string & {});
 
 /** User-configurable settings controlling how shared memory and profile docs sync. */
 export interface MemorySettings {
   /** Which profile/memory sections are woven into synced instructions. */
   instructions: InstructionPart[];
+  /** Whether foreign agent identity lines are automatically stripped for persona-sensitive tools. */
+  sanitizePersona?: boolean;
   /** Master toggle for syncing shared memory files to enabled targets. */
   sync: boolean;
   /** Per-target toggles controlling which agents receive shared memory. */
@@ -476,6 +478,8 @@ export interface WatchStatus {
   running: boolean;
   /** OS process ID when running, or `null`. */
   pid: number | null;
+  /** Version reported by the running watcher's lease, or `null` when stopped or unversioned. */
+  version?: string | null;
   /** `true` if the watcher is registered to start automatically at OS login. */
   atLogin: boolean;
   /** `true` if watching is enabled in settings. */
@@ -563,11 +567,24 @@ export interface OnesetupApi {
   toggleMcpServer(opts: BaseOpts & { id: string; enabled: boolean }): Promise<Record<string, McpServerDef>>;
   /** Removes an MCP server entry from `mcp.json` and returns the remaining servers. */
   deleteMcpServer(opts: BaseOpts & { id: string }): Promise<Record<string, McpServerDef>>;
-  /** Reads `AGENTS.md` and client-specific rendered instruction previews. */
+  /** Reads `AGENTS.md` and client-specific rendered instruction previews and warnings. */
   getRules(opts: BaseOpts): Promise<{
     filePath: string;
     content: string;
-    previews: { claude: string; cursor: string; copilot: string; windsurf: string };
+    previews: {
+      claude: string;
+      cursor: string;
+      copilot: string;
+      windsurf: string;
+      antigravity?: string;
+      codex?: string;
+      devin?: string;
+      geminiCli?: string;
+      opencode?: string;
+      hermes?: string;
+      openclaw?: string;
+    };
+    warnings?: Partial<Record<string, string[]>>;
   }>;
   /** Writes updated content to `AGENTS.md` for the given scope. */
   saveRules(opts: BaseOpts & { content: string }): Promise<{ filePath: string; saved: boolean }>;
@@ -666,6 +683,10 @@ export interface OnesetupApi {
   setTheme(theme: 'system' | 'light' | 'dark'): Promise<void>;
   /** Reveals a file or opens a folder in the OS file manager (Explorer / Finder). */
   openPathInExplorer(targetPath: string): Promise<void>;
+  /** Watches `~/.agents/` plus this project's `AGENTS.md` and `.agents/` for changes; false if the folder is not usable. */
+  watchWorkspace(workspace: string): Promise<boolean>;
+  /** Calls `listener` when the watched files change on disk. Returns a function that stops listening. */
+  onChanged(listener: () => void): () => void;
 }
 
 declare global {

@@ -25,7 +25,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SyncContext } from '../types.js';
+import type { ClientId, SyncContext } from '../types.js';
+import { matchesClientTarget } from './best-practices.js';
 import { dirsEqual, isDirectory, isSameLocation, lstatOrNull } from './fs-utils.js';
 import { isInside } from './names.js';
 
@@ -53,7 +54,9 @@ function linkDestination(linkPath: string): string {
  * @param targetDir - Client `skills` folder to update.
  */
 export function syncSkillsDirectory(ctx: SyncContext, clientName: string, targetDir: string): void {
-  const { skills, skillsDir, ignoredDirs } = ctx.canonical;
+  const { skills, skillTargets, skillsDir, ignoredDirs } = ctx.canonical;
+  const clientId = clientName.replace(/-ws$/, '') as ClientId;
+  const allowsSkill = (name: string): boolean => matchesClientTarget(skillTargets?.get(name), clientId);
   // Some setups link the whole folder to .agents/skills. The skills are already shared, and linking
   // inside it would replace each canonical skill with a link to itself.
   if (isSameLocation(targetDir, skillsDir)) return;
@@ -63,6 +66,7 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
   }
 
   for (const [skillName, srcDir] of skills) {
+    if (!allowsSkill(skillName)) continue;
     const linkPath = path.join(targetDir, skillName);
     const message = `LINK_SKILL ${clientName}/${skillName} -> ${srcDir}`;
     const current = lstatOrNull(linkPath);
@@ -87,10 +91,10 @@ export function syncSkillsDirectory(ctx: SyncContext, clientName: string, target
     }
   }
 
-  // Prune orphaned symlinks in `targetDir` that still point inside canonical `skillsDir` after a skill was removed.
+  // Prune orphaned symlinks in `targetDir` that still point inside canonical `skillsDir` after a skill was removed or excluded.
   if (!fs.existsSync(targetDir)) return;
   for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
-    if (ignoredDirs.has(entry.name) || skills.has(entry.name) || !entry.isSymbolicLink()) continue;
+    if (ignoredDirs.has(entry.name) || (skills.has(entry.name) && allowsSkill(entry.name)) || !entry.isSymbolicLink()) continue;
     const entryPath = path.join(targetDir, entry.name);
     if (isInside(linkDestination(entryPath), skillsDir)) {
       ctx.io.replace(entryPath, { kind: 'none' }, `PRUNE_SKILL_LINK ${clientName}/${entry.name}`);
