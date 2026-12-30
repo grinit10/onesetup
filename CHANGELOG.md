@@ -4,6 +4,8 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-30
+
 ### Added
 - Generic, filename-agnostic foreign persona sanitization (`stripForeignPersona`, `prepareInstructionsForClient`) enabled by default across all 9 persona-sensitive coding tools (opt out with `profile.sanitizePersona: false`), keeping shared tone/style instructions intact while preserving full persona text in Hermes and OpenClaw.
 - Automatic discovery of custom global instruction docs (`~/.agents/<name>.md`) and top-level workspace instruction docs (`<repo>/.agents/<name>.md`), with optional YAML frontmatter (`title`, `description`, `targets`, `excludeTargets`) and automatic inlining of non-glob scoped rules into single-file clients (`antigravity`, `gemini-cli`, `codex`, `devin`, `hermes`, `openclaw`).
