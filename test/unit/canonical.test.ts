@@ -123,8 +123,6 @@ test('canonical root loads profile.perClient, scoped rules, and target filters s
   s.write('code/repo/.agents/rules/bad.md', '---\nglobs: true\n---\n\nBad.\n');
   assert.throws(() => loadScopedRules(path.join(s.repo, '.agents'), s.repo), /"globs" must be a glob string or list of strings/);
   s.write('code/repo/.agents/rules/bad.md', 'Bad.\n');
-  s.write('code/repo/.agents/rules/BAD.md', 'Dup.\n');
-  if (loadScopedRules(path.join(s.repo, '.agents'), s.repo).length === 2) {
-    assert.throws(() => loadScopedRules(path.join(s.repo, '.agents'), s.repo), /both use the name/);
-  }
+  s.write('code/repo/.agents/BAD.md', 'Dup.\n');
+  assert.throws(() => loadScopedRules(path.join(s.repo, '.agents'), s.repo), /both use the name/);
 });
