@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   ActiveScope,
+  CustomProfileDoc,
   InstructionPart,
   MemoryTargetId,
   ProfileDocId,
@@ -28,15 +29,18 @@ import type {
   HooksManifest,
   McpRegistry,
   PermissionsDef,
+  ScopedRuleDef,
+  SkillTargetFilter,
   SubagentDef,
   CommandDef,
 } from '../types.js';
-import { parseFrontmatter } from './frontmatter.js';
+import { CLIENT_IDS, parseClientList } from './best-practices.js';
+import { parseYamlFrontmatter } from './frontmatter.js';
 import { assertFolderPath, followFolderPointer, isDirectory, normalizeEol, readTextFile } from './fs-utils.js';
 import { isObject, readJsonFile } from './jsonc.js';
 import { isRemoteServer } from './mcp.js';
 import { assertSafeFileName, isInside, normalizeHookScript } from './names.js';
-import { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGETS, meaningfulText, PROFILE_IDS, profilePath } from './profile.js';
+import { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGETS, meaningfulText, parseInstructionDoc, PROFILE_FILES, PROFILE_IDS, profilePath } from './profile.js';
 
 /**
  * Subfolder names inside `skills/` that Onesetup skips by default when looking for skills.
@@ -181,6 +185,11 @@ function sharedFolderExists(dir: string): boolean {
   return true;
 }
 
+/** Safely reads a scalar string/boolean frontmatter value without stringifying nested objects. */
+function metaString(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
+}
+
 export function loadSubagents(canonicalRoot: string, workspaceBoundary: string | null = null): SubagentDef[] {
   const dir = path.join(canonicalRoot, 'subagents');
   if (!sharedFolderExists(dir)) return [];
@@ -193,16 +202,20 @@ export function loadSubagents(canonicalRoot: string, workspaceBoundary: string |
     .map((file) => {
       const filePath = path.join(dir, file);
       if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
-      const parsed = parseFrontmatter(readTextFile(filePath) ?? '');
-      const name = String(parsed.meta.name || file.replace(/\.md$/, ''));
+      const parsed = parseYamlFrontmatter(readTextFile(filePath) ?? '');
+      const name = metaString(parsed.meta.name) || file.replace(/\.md$/, '');
       assertSafeFileName(name, `subagent (${filePath})`);
       const other = seen.get(name.toLowerCase());
       if (other) throw new Error(`Subagents ${other} and ${file} in ${dir} both use the name "${name}".`);
       seen.set(name.toLowerCase(), file);
+      const targets = parseClientList(parsed.meta.targets, `subagent (${filePath}) targets`);
+      const excludeTargets = parseClientList(parsed.meta.excludeTargets, `subagent (${filePath}) excludeTargets`);
       return {
         name,
-        description: String(parsed.meta.description || `${name} subagent`),
+        description: metaString(parsed.meta.description) || `${name} subagent`,
         readonly: parsed.meta.readonly !== false,
+        ...(targets !== undefined ? { targets } : {}),
+        ...(excludeTargets !== undefined ? { excludeTargets } : {}),
         body: parsed.body,
       };
     });
@@ -231,21 +244,174 @@ export function loadCommands(canonicalRoot: string, workspaceBoundary: string | 
     .map((file) => {
       const filePath = path.join(dir, file);
       if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
-      const parsed = parseFrontmatter(readTextFile(filePath) ?? '');
+      const parsed = parseYamlFrontmatter(readTextFile(filePath) ?? '');
       const name = file.replace(/\.md$/, '');
       assertSafeFileName(name, `command (${filePath})`);
       const other = seen.get(name.toLowerCase());
       if (other) throw new Error(`Commands ${other} and ${file} in ${dir} both use the name "${name}".`);
       seen.set(name.toLowerCase(), file);
-      const hint = parsed.meta['argument-hint'];
+      const hint = metaString(parsed.meta['argument-hint']);
       const firstLine = parsed.body.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 100);
+      const targets = parseClientList(parsed.meta.targets, `command (${filePath}) targets`);
+      const excludeTargets = parseClientList(parsed.meta.excludeTargets, `command (${filePath}) excludeTargets`);
       return {
         name,
-        description: String(parsed.meta.description || firstLine || `${name} command`),
-        ...(hint ? { argumentHint: String(hint) } : {}),
+        description: metaString(parsed.meta.description) || firstLine || `${name} command`,
+        ...(hint ? { argumentHint: hint } : {}),
+        ...(targets !== undefined ? { targets } : {}),
+        ...(excludeTargets !== undefined ? { excludeTargets } : {}),
         body: parsed.body,
       };
     });
+}
+
+/**
+ * Parses a rule's optional `globs` frontmatter field into an array of non-empty glob strings.
+ *
+ * @param raw - Value from YAML frontmatter (`string`, `string[]`, or `undefined`).
+ * @param where - Human-readable label used in error messages.
+ */
+function parseGlobs(raw: unknown, where: string): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : undefined;
+  }
+  if (Array.isArray(raw) && raw.every((v) => typeof v === 'string')) {
+    const list = raw.map((s) => s.trim()).filter(Boolean);
+    return list.length > 0 ? list : undefined;
+  }
+  throw new Error(`Cannot use ${where}: "globs" must be a glob string or list of strings.`);
+}
+
+/** Built-in top-level filenames skipped when discovering custom Markdown docs in global scope. */
+const RESERVED_PROFILE_FILES = new Set(Object.values(PROFILE_FILES).map((f) => f.toUpperCase()));
+/** Top-level filenames skipped when discovering custom Markdown docs in either scope. */
+const RESERVED_TOP_LEVEL_FILES = new Set(['AGENTS.MD', 'README.MD']);
+
+/**
+ * Discovers arbitrary top-level instruction Markdown files inside `canonicalRoot` (`~/.agents/<name>.md`
+ * or `<repo>/.agents/<name>.md`), skipping `AGENTS.md`, `README.md`, and (in global scope) built-in
+ * `PROFILE_FILES`.
+ *
+ * Validates filenames with {@link assertSafeFileName}, enforces the workspace symlink boundary, and
+ * rejects case-insensitive duplicate IDs plus `'memory'` (global) / `'agents'` (workspace).
+ */
+export function discoverCustomDocs(
+  canonicalRoot: string,
+  scope: ActiveScope,
+  workspaceBoundary: string | null = null
+): CustomProfileDoc[] {
+  if (!isDirectory(canonicalRoot)) return [];
+  const entries = fs
+    .readdirSync(canonicalRoot, { withFileTypes: true })
+    .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && /\.md$/i.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  const seen = new Map<string, string>();
+  const out: CustomProfileDoc[] = [];
+  for (const file of entries) {
+    const upper = file.toUpperCase();
+    if (RESERVED_TOP_LEVEL_FILES.has(upper)) continue;
+    if (scope === 'global' && RESERVED_PROFILE_FILES.has(upper)) continue;
+    const filePath = path.join(canonicalRoot, file);
+    if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
+    if (!fs.existsSync(filePath) || isDirectory(filePath)) continue;
+    const id = file.replace(/\.md$/i, '');
+    assertSafeFileName(id, `instruction doc (${filePath})`);
+    const lower = id.toLowerCase();
+    if (scope === 'global' && lower === 'memory') {
+      throw new Error(`Cannot use ${filePath}: "memory.md" is reserved for ~/.agents/memory/MEMORY.md.`);
+    }
+    if (scope === 'workspace' && lower === 'agents') {
+      throw new Error(`Cannot use ${filePath}: "agents.md" is reserved for AGENTS.md.`);
+    }
+    const other = seen.get(lower);
+    if (other) throw new Error(`Instruction docs ${other} and ${file} in ${canonicalRoot} both use the name "${id}".`);
+    seen.set(lower, file);
+    const parsed = parseInstructionDoc(readTextFile(filePath) ?? '', id, `instruction doc (${filePath})`);
+    out.push({
+      id,
+      file,
+      title: parsed.title,
+      ...(parsed.targets !== undefined ? { targets: parsed.targets } : {}),
+      ...(parsed.excludeTargets !== undefined ? { excludeTargets: parsed.excludeTargets } : {}),
+      body: parsed.body,
+    });
+  }
+  return out;
+}
+
+/** Parses one rule Markdown file into a {@link ScopedRuleDef}. */
+function parseScopedRuleFile(filePath: string, name: string): ScopedRuleDef {
+  const parsed = parseYamlFrontmatter(readTextFile(filePath) ?? '');
+  assertSafeFileName(name, `rule (${filePath})`);
+  if (name.toLowerCase() === 'agents') {
+    throw new Error(`Cannot use ${filePath}: rule cannot be named "agents.md" because Onesetup uses that filename for AGENTS.md.`);
+  }
+  const globs = parseGlobs(parsed.meta.globs, `rule (${filePath})`);
+  const targets = parseClientList(parsed.meta.targets, `rule (${filePath}) targets`);
+  const excludeTargets = parseClientList(parsed.meta.excludeTargets, `rule (${filePath}) excludeTargets`);
+  const title = typeof parsed.meta.title === 'string' && parsed.meta.title.trim() ? parsed.meta.title.trim() : undefined;
+  return {
+    name,
+    ...(title ? { title } : {}),
+    description: typeof parsed.meta.description === 'string' ? parsed.meta.description : '',
+    ...(globs ? { globs } : {}),
+    ...(typeof parsed.meta.alwaysApply === 'boolean' ? { alwaysApply: parsed.meta.alwaysApply } : {}),
+    ...(targets !== undefined ? { targets } : {}),
+    ...(excludeTargets !== undefined ? { excludeTargets } : {}),
+    body: normalizeEol(parsed.body).trim(),
+  };
+}
+
+/**
+ * Finds and parses every modular scoped rule under `<canonicalRoot>/rules/*.md`.
+ * In workspace scope, top-level `<repo>/.agents/<name>.md` files (excluding `AGENTS.md` and
+ * `README.md`) are also merged in as scoped rules, rejecting case-insensitive duplicate names across
+ * both locations.
+ *
+ * @param canonicalRoot - Path to the `.agents` folder.
+ * @param workspaceBoundary - Repository root for untrusted symlink checks, or `null` for global scope.
+ * @returns Alphabetically sorted scoped rule definitions.
+ */
+export function loadScopedRules(canonicalRoot: string, workspaceBoundary: string | null = null): ScopedRuleDef[] {
+  const dir = path.join(canonicalRoot, 'rules');
+  const seen = new Map<string, string>();
+  const rules: ScopedRuleDef[] = [];
+
+  if (sharedFolderExists(dir)) {
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort()) {
+      const filePath = path.join(dir, file);
+      if (workspaceBoundary) assertReadInside(filePath, workspaceBoundary);
+      const name = file.replace(/\.md$/, '');
+      const other = seen.get(name.toLowerCase());
+      if (other) throw new Error(`Rules ${other} and ${file} in ${dir} both use the name "${name}".`);
+      seen.set(name.toLowerCase(), file);
+      rules.push(parseScopedRuleFile(filePath, name));
+    }
+  }
+
+  if (workspaceBoundary !== null && isDirectory(canonicalRoot)) {
+    const topLevel = fs
+      .readdirSync(canonicalRoot, { withFileTypes: true })
+      .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && /\.md$/i.test(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+    for (const file of topLevel) {
+      if (RESERVED_TOP_LEVEL_FILES.has(file.toUpperCase())) continue;
+      const filePath = path.join(canonicalRoot, file);
+      assertReadInside(filePath, workspaceBoundary);
+      if (!fs.existsSync(filePath) || isDirectory(filePath)) continue;
+      const name = file.replace(/\.md$/i, '');
+      const other = seen.get(name.toLowerCase());
+      if (other) throw new Error(`Rules ${other} and ${file} in ${canonicalRoot} both use the name "${name}".`);
+      seen.set(name.toLowerCase(), file);
+      rules.push(parseScopedRuleFile(filePath, name));
+    }
+  }
+
+  return rules.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Tools a permission rule may name. Anything else is refused, so a typo cannot silently allow nothing. */
@@ -319,44 +485,88 @@ export function isGeneratedByOnesetup(text: string): boolean {
   return /(?:generated|synced) by (?:onesetup|braid)/i.test(text);
 }
 
-/** Allowed section IDs that can appear in `config.profile.instructions`. */
-const INSTRUCTION_PARTS = new Set<string>([...PROFILE_IDS, 'memory']);
+const VALID_CLIENT_IDS = new Set<string>(CLIENT_IDS);
+
+/** Filters a list to valid {@link InstructionPart} IDs (built-ins plus discovered custom doc IDs). */
+function filterInstructionParts(value: unknown[], allowed: Set<string>): InstructionPart[] {
+  return value.filter((p): p is InstructionPart => typeof p === 'string' && allowed.has(p));
+}
 
 /**
  * Fills in default values for the `profile` and `memory` sections of `onesetup.config.json`.
  *
- * Unknown entries in `config.profile.instructions` are quietly dropped; if `instructions`
- * is missing, it defaults to {@link DEFAULT_INSTRUCTION_PARTS}. `memory.sync` and every
- * individual memory target default to `true` unless set to `false`, while `memory.watch`
- * defaults to `false` unless explicitly `true`.
- *
- * @example
- * resolveSettings({})
- * // => {
- * //   profile: { instructions: ['identity', 'preferences', 'workflows', 'memory'] }, // (DEFAULT_INSTRUCTION_PARTS)
- * //   memory: { sync: true, targets: { claude: true, codex: true, ... }, watch: false }
- * // }
+ * Unknown entries in `config.profile.instructions` or `config.profile.perClient` are quietly
+ * dropped (only built-in parts and existing `customDocIds` are kept). If `instructions` is missing,
+ * it defaults to `[...DEFAULT_INSTRUCTION_PARTS, ...customDocIds]`. `sanitizePersona` defaults to
+ * `true`. `memory.sync` and every individual memory target default to `true` unless set to `false`,
+ * while `memory.watch` defaults to `false` unless explicitly `true`.
  *
  * @param config - Raw parsed config object from `onesetup.config.json`.
+ * @param customDocIds - Discovered custom global doc IDs (e.g. `['key-job']`).
  * @returns Normalized `profile` and `memory` settings with all defaults filled in.
  */
-export function resolveSettings(config: OnesetupConfig): Pick<CanonicalRootData['config'], 'profile' | 'memory'> {
+export function resolveSettings(
+  config: OnesetupConfig,
+  customDocIds: readonly string[] = []
+): Pick<CanonicalRootData['config'], 'profile' | 'memory'> {
+  const allowed = new Set<string>([...PROFILE_IDS, 'memory', ...customDocIds]);
   const parts = config.profile?.instructions;
   const instructions = Array.isArray(parts)
-    ? parts.filter((p): p is InstructionPart => typeof p === 'string' && INSTRUCTION_PARTS.has(p))
-    : [...DEFAULT_INSTRUCTION_PARTS];
+    ? filterInstructionParts(parts, allowed)
+    : [...DEFAULT_INSTRUCTION_PARTS, ...customDocIds];
+  const perClient: Partial<Record<ClientId, InstructionPart[]>> = {};
+  for (const [id, list] of Object.entries(config.profile?.perClient ?? {})) {
+    if (VALID_CLIENT_IDS.has(id) && Array.isArray(list)) {
+      perClient[id as ClientId] = filterInstructionParts(list, allowed);
+    }
+  }
   const targets = Object.fromEntries(MEMORY_TARGETS.map((t) => [t, config.memory?.targets?.[t] !== false])) as Record<MemoryTargetId, boolean>;
   return {
-    profile: { instructions },
+    profile: { instructions, perClient, sanitizePersona: config.profile?.sanitizePersona !== false },
     memory: { sync: config.memory?.sync !== false, targets, watch: config.memory?.watch === true },
   };
 }
 
 /**
- * Reads the global profile Markdown documents (`PROFILE_IDS`) from `globalRoot`.
+ * Reads optional `targets`/`excludeTargets` frontmatter filters from built-in global profile docs
+ * (`PROFILE_IDS`) and any discovered custom docs.
+ */
+export function loadProfileTargets(
+  globalRoot: string,
+  customDocs: readonly CustomProfileDoc[] = []
+): Partial<Record<string, SkillTargetFilter>> {
+  const out: Partial<Record<string, SkillTargetFilter>> = {};
+  for (const id of PROFILE_IDS) {
+    const file = profilePath(globalRoot, id);
+    const raw = readTextFile(file);
+    if (raw === null) continue;
+    const parsed = parseYamlFrontmatter(raw);
+    const targets = parseClientList(parsed.meta.targets, `profile (${file}) targets`);
+    const excludeTargets = parseClientList(parsed.meta.excludeTargets, `profile (${file}) excludeTargets`);
+    if (targets !== undefined || excludeTargets !== undefined) {
+      out[id] = {
+        ...(targets !== undefined ? { targets } : {}),
+        ...(excludeTargets !== undefined ? { excludeTargets } : {}),
+      };
+    }
+  }
+  for (const doc of customDocs) {
+    if (doc.targets !== undefined || doc.excludeTargets !== undefined) {
+      out[doc.id] = {
+        ...(doc.targets !== undefined ? { targets: doc.targets } : {}),
+        ...(doc.excludeTargets !== undefined ? { excludeTargets: doc.excludeTargets } : {}),
+      };
+    }
+  }
+  return out;
+}
+
+/**
+ * Reads the global profile Markdown documents (`PROFILE_IDS`) from `globalRoot`, stripping any
+ * optional YAML frontmatter before checking {@link meaningfulText}.
  *
  * Missing files or files that still contain only Onesetup's starter template text
- * count as empty strings (`''`), thanks to `meaningfulText`.
+ * count as empty strings (`''`).
  *
  * @param globalRoot - Path to the global `.agents` folder (typically `~/.agents`).
  * @returns Object mapping each {@link ProfileDocId} to its user-written text (or `''`).
@@ -365,7 +575,8 @@ export function loadProfile(globalRoot: string): Record<ProfileDocId, string> {
   return Object.fromEntries(
     PROFILE_IDS.map((id) => {
       const file = profilePath(globalRoot, id);
-      return [id, meaningfulText(readTextFile(file) ?? '')];
+      const parsed = parseYamlFrontmatter(readTextFile(file) ?? '');
+      return [id, meaningfulText(parsed.body)];
     })
   ) as Record<ProfileDocId, string>;
 }
@@ -432,6 +643,7 @@ export function loadCanonicalRoot(
 
   const skillsDir = skillsFolder(canonicalRoot);
   const skills = new Map<string, string>();
+  const skillTargets = new Map<string, SkillTargetFilter>();
   // A pointer file must lead to a folder inside the repository, like a real link would have to.
   if (workspaceBoundary && skillsDir !== path.join(canonicalRoot, 'skills')) assertReadInside(skillsDir, workspaceBoundary);
   if (sharedFolderExists(skillsDir)) {
@@ -441,11 +653,25 @@ export function loadCanonicalRoot(
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       const dir = path.join(skillsDir, entry.name);
       if (workspaceBoundary) assertReadInside(dir, workspaceBoundary);
-      if (fs.existsSync(path.join(dir, 'SKILL.md'))) skills.set(entry.name, dir);
+      const skillMd = path.join(dir, 'SKILL.md');
+      if (fs.existsSync(skillMd)) {
+        skills.set(entry.name, dir);
+        const parsed = parseYamlFrontmatter(readTextFile(skillMd) ?? '');
+        const targets = parseClientList(parsed.meta.targets, `skill (${skillMd}) targets`);
+        const excludeTargets = parseClientList(parsed.meta.excludeTargets, `skill (${skillMd}) excludeTargets`);
+        if (targets !== undefined || excludeTargets !== undefined) {
+          skillTargets.set(entry.name, {
+            ...(targets !== undefined ? { targets } : {}),
+            ...(excludeTargets !== undefined ? { excludeTargets } : {}),
+          });
+        }
+      }
     }
   }
 
-  const settings = resolveSettings(config);
+  const customProfileDocs = scope === 'global' ? discoverCustomDocs(canonicalRoot, 'global', null) : [];
+  const customDocIds = customProfileDocs.map((d) => d.id);
+  const settings = resolveSettings(config, customDocIds);
   const emptyProfile = Object.fromEntries(PROFILE_IDS.map((id) => [id, ''])) as Record<ProfileDocId, string>;
   return {
     root: canonicalRoot,
@@ -460,8 +686,12 @@ export function loadCanonicalRoot(
     rulesContent,
     agentsMdContent: rulesContent,
     profile: scope === 'global' ? loadProfile(canonicalRoot) : emptyProfile,
+    profileTargets: scope === 'global' ? loadProfileTargets(canonicalRoot, customProfileDocs) : {},
+    customProfileDocs,
     skillsDir,
     skills,
+    skillTargets,
+    scopedRules: loadScopedRules(canonicalRoot, workspaceBoundary),
     mcpRegistry: loadMcpRegistry(canonicalRoot),
     hooksManifest: loadHooksManifest(canonicalRoot),
     subagents: loadSubagents(canonicalRoot, workspaceBoundary),

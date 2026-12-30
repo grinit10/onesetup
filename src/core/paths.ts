@@ -482,3 +482,34 @@ export function getCommandsDir(paths: ClientPathsMap, client: ClientId, scope: A
       return null;
   }
 }
+
+/**
+ * Returns the folder where a client reads modular scoped rules synced from `.agents/rules/`,
+ * or `null` if the client has no scoped-rules directory in that scope.
+ *
+ * - Claude Code: `rules/` beside `settings.json` (both global and workspace).
+ * - Cursor: `.cursor/rules/` (workspace only).
+ * - Copilot: `.github/instructions/` (workspace only).
+ * - Windsurf: `.windsurf/rules/` (workspace only).
+ *
+ * @param paths - Paths from {@link getClientPaths}.
+ * @param client - Client to look up.
+ * @param scope - `'global'` or `'workspace'`.
+ * @param platform - Platform the paths were built for.
+ * @returns Folder path, or `null`.
+ */
+export function getScopedRulesDir(paths: ClientPathsMap, client: ClientId, scope: ActiveScope, platform: NodeJS.Platform): string | null {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  switch (client) {
+    case 'claude-code':
+      return p.join(p.dirname(paths['claude-code'][scope].settings), 'rules');
+    case 'cursor':
+      return scope === 'workspace' ? p.dirname(paths.cursor.workspace.rules) : null;
+    case 'copilot':
+      return scope === 'workspace' ? p.join(p.dirname(paths.copilot.workspace.rules), 'instructions') : null;
+    case 'windsurf':
+      return scope === 'workspace' ? p.dirname(paths.windsurf.workspace.rules) : null;
+    default:
+      return null;
+  }
+}

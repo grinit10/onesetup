@@ -1,0 +1,29 @@
+name: Upstream Client Specs
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-upstream-specs.mjs --online --strict-network --report upstream-specs-report.md
+      - name: Append report to job summary
+        if: always()
+        run: |
+          if [ -f upstream-specs-report.md ]; then
+            cat upstream-specs-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -35,7 +35,13 @@ interface HooksAgentsPageProps {
   onSaveSubagent: (args: { name: string; description: string; readonly: boolean; body: string }) => Promise<boolean>;
   /** Deletes a subagent by name (after keeping a backup); resolves to false when it failed. */
   onDeleteSubagent: (name: string) => Promise<boolean>;
+  /** Tells the app whether the subagent form has unsaved edits, so reloads and navigation wait for them. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
+
+/** Starter text for a new subagent. */
+const NEW_DESCRIPTION = 'Specializes in ...';
+const NEW_BODY = 'When invoked:\n1. Inspect relevant files.\n2. Return concise findings.';
 
 /** Friendly titles and plain-English descriptions for built-in Onesetup hook scripts, keyed by filename. */
 const KNOWN_HOOKS: Record<string, { title: string; what: string }> = {
@@ -94,6 +100,7 @@ export function HooksAgentsPage({
   onToggleHook,
   onSaveSubagent,
   onDeleteSubagent,
+  onDirtyChange,
 }: HooksAgentsPageProps) {
   /** Selected subagent name, or `null` while the form holds an unsaved new subagent. */
   const [selectedName, setSelectedName] = useState<string | null>(subagents[0]?.name ?? null);
@@ -106,27 +113,52 @@ export function HooksAgentsPage({
   /** Markdown instructions body for the subagent. */
   const [body, setBody] = useState('');
 
-  // Keep form fields synced to the selected subagent whenever the selection or list changes.
+  /** The saved subagent whose text the form was filled with, or `null` for a new one. */
+  const [shown, setShown] = useState<SubagentItem | null>(null);
+  /** True when the form holds exactly what `s` has on disk. */
+  const formIs = (s: SubagentItem | null | undefined): boolean =>
+    Boolean(s) && name === s!.name && description === s!.description && readonly === s!.readonly && body === s!.body;
+  const dirty =
+    selectedName === null
+      ? name.trim() !== '' || description !== NEW_DESCRIPTION || body !== NEW_BODY
+      : shown !== null && !formIs(shown);
+
+  // Fill the form from the selected subagent when the selection changes, or when the list reloads
+  // with newer text. A reload never overwrites edits that are not saved yet.
   // Skip when `selectedName === null` so clicking "New subagent" does not get overwritten.
   useEffect(() => {
     if (selectedName === null) return;
     const found = subagents.find((s) => s.name === selectedName) || subagents[0];
-    if (found) {
-      setSelectedName(found.name);
-      setName(found.name);
-      setDescription(found.description);
-      setReadonly(found.readonly);
-      setBody(found.body);
-    }
-  }, [subagents, selectedName]);
+    if (!found) return;
+    const switching = shown?.name !== found.name;
+    const untouched = formIs(shown) || formIs(found);
+    if (!switching && !untouched) return;
+    setShown(found);
+    setSelectedName(found.name);
+    setName(found.name);
+    setDescription(found.description);
+    setReadonly(found.readonly);
+    setBody(found.body);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- formIs reads the form fields listed here
+  }, [subagents, selectedName, shown, name, description, readonly, body]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
+  /** Asks before throwing away unsaved edits. */
+  const mayDiscard = (): boolean => !dirty || window.confirm('Open another subagent and discard your unsaved edits?');
 
   /** Resets the form with starter text to author a brand-new subagent. */
   const startNew = () => {
+    if (!mayDiscard()) return;
     setSelectedName(null);
+    setShown(null);
     setName('');
-    setDescription('Specializes in ...');
+    setDescription(NEW_DESCRIPTION);
     setReadonly(true);
-    setBody('When invoked:\n1. Inspect relevant files.\n2. Return concise findings.');
+    setBody(NEW_BODY);
   };
 
   /**
@@ -216,7 +248,9 @@ export function HooksAgentsPage({
                 <button
                   type="button"
                   aria-current={selectedName === sa.name}
-                  onClick={() => setSelectedName(sa.name)}
+                  onClick={() => {
+                    if (sa.name !== selectedName && mayDiscard()) setSelectedName(sa.name);
+                  }}
                   className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left font-medium"
                 >
                   <Bot className="h-3.5 w-3.5 shrink-0 text-info" />

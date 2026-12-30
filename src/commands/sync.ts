@@ -38,6 +38,7 @@ import { getClientPaths } from '../core/paths.js';
 import { applyPlans, Plan } from '../core/plan.js';
 import { EMPTY_CLIENT_STATE, getStatePath, loadManagedState, ownedBy, renderState } from '../core/state.js';
 import type { ActiveScope, ClientId, PathResolveOptions, SyncContext, SyncOptions, SyncResult } from '../types.js';
+import { nextGlobalVersionText } from './watch.js';
 
 /** Planned sync result for a single scope (`'global'` or `'workspace'`) before disk writes happen. */
 export interface ScopePlan {
@@ -168,6 +169,9 @@ export function planScope(
       plan.read(file)
     );
   }
+  if (scope === 'global' && !contextOnly && canonical.agentsMdContent && adapters.some((a) => a.id === 'devin') && adapters.some((a) => a.id === 'claude-code')) {
+    ctx.notes.push('Devin also reads ~/.claude/CLAUDE.md globally, so syncing both devin and claude-code loads global instructions twice');
+  }
   if (!contextOnly) upgradeSessionHook(plan, canonicalRoot);
   for (const adapter of adapters) {
     const firstConflict = ctx.conflictDetails?.length ?? 0;
@@ -187,6 +191,10 @@ export function planScope(
 
   // State is bookkeeping, not configuration: a missing or old state file is not drift.
   plan.writeText(statePath, renderState({ ...prevState, clients: nextClients }), 'managed state', { silent: true });
+  if (scope === 'global' && !contextOnly && !check) {
+    const versionUpdate = nextGlobalVersionText(canonicalRoot);
+    if (versionUpdate) plan.writeText(versionUpdate.filePath, versionUpdate.content, 'global version', { silent: true });
+  }
 
   return {
     scope,

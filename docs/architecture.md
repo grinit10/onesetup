@@ -43,6 +43,7 @@ This page describes the files you edit. Onesetup reads them and writes each clie
     ├── hooks/                 # Portable Node hooks (committed)
     ├── subagents/             # Repo-specific subagents (committed)
     ├── commands/              # Repo slash commands (committed)
+    ├── rules/                 # Modular scoped rules compiled per client (committed)
     ├── permissions.json       # Repo permission rules (committed)
     ├── skills/                # Repo-specific skills (committed)
     ├── memory/
@@ -68,6 +69,9 @@ This page describes the files you edit. Onesetup reads them and writes each clie
 ```
 - `clients`: Explicit list of `ClientId` adapters to sync. Omit or set `null` to auto-detect in global scope or use `['antigravity', 'claude-code', 'codex']` in workspace scope.
 - `ignoreSkillDirs`: Extra folder names to skip alongside defaults (`.system`, `hatch-pet`, `.trash`, `synced`, `.DS_Store`).
+- `profile.instructions`: Default list of global profile parts (`soul`, `identity`, `user`, `tools`, `memory`, plus any custom `~/.agents/<name>.md` doc IDs) appended to single-file instruction clients.
+- `profile.perClient`: Optional per-client override map (for example `{ "antigravity": ["user", "tools"] }`) controlling exactly which profile parts each client receives.
+- `profile.sanitizePersona`: Defaults to `true`. Automatically strips foreign agent identity sentences across all persona-sensitive coding tools while preserving shared tone, style, and job guidance (Hermes and OpenClaw are never stripped).
 
 ### `mcp.json`
 ```json

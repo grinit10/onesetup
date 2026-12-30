@@ -60,14 +60,17 @@ function parseScalar(raw: string): string | boolean {
  * @param mdText - Full Markdown file text.
  * @returns Parsed `{ meta, body }` object.
  */
-export function parseFrontmatter(mdText: string): ParsedFrontmatter {
+function scanFrontmatter(
+  mdText: string,
+  includeLists: boolean
+): { meta: Record<string, string | boolean | string[]>; body: string } {
   const normalized = String(mdText || '')
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n');
   const match = /^---\n([\s\S]*?)\n---(?:\n([\s\S]*))?$/.exec(normalized);
   if (match?.[1] === undefined) return { meta: {}, body: normalized.trim() };
 
-  const meta: Record<string, string | boolean> = {};
+  const meta: Record<string, string | boolean | string[]> = {};
   const lines = match[1].split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const m = /^([a-zA-Z0-9_-]+):(?:\s+(.*))?$/.exec(lines[i]!);
@@ -84,14 +87,35 @@ export function parseFrontmatter(mdText: string): ParsedFrontmatter {
     const indents = nested.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length);
     const indent = indents.length > 0 ? Math.min(...indents) : 0;
     const block = nested.map((l) => l.slice(indent).trimEnd());
+    const nonEmptyBlock = block.filter(Boolean);
     // If the indented lines look like a nested YAML list or object, don't glue them onto the parent scalar.
     const isCollection = block.some((l) => /^(?:- |[\w-]+:(?: |$))/.test(l));
 
-    if (/^\|[+-]?$/.test(raw)) meta[key] = block.join('\n').trimEnd();
-    else if (/^>[+-]?$/.test(raw)) meta[key] = block.filter(Boolean).join(' ');
+    if (includeLists && !raw && nonEmptyBlock.length > 0 && nonEmptyBlock.every((l) => /^-(?:\s+|$)/.test(l))) {
+      meta[key] = nonEmptyBlock.map((l) => String(parseScalar(l.replace(/^-\s*/, '').trim())));
+    } else if (includeLists && raw.startsWith('[') && raw.endsWith(']')) {
+      const inner = raw.slice(1, -1).trim();
+      meta[key] = inner ? inner.split(',').map((item) => String(parseScalar(item.trim()))).filter(Boolean) : [];
+    } else if (/^\|[+-]?$/.test(raw)) meta[key] = block.join('\n').trimEnd();
+    else if (/^>[+-]?$/.test(raw)) meta[key] = nonEmptyBlock.join(' ');
     else meta[key] = parseScalar(isCollection ? raw : [raw, ...block].join(' ').trim());
   }
   return { meta, body: (match[2] ?? '').trim() };
+}
+
+export function parseFrontmatter(mdText: string): ParsedFrontmatter {
+  return scanFrontmatter(mdText, false) as ParsedFrontmatter;
+}
+
+/**
+ * Parses a Markdown file's YAML header like {@link parseFrontmatter} (preserving unquoted colons
+ * in scalar strings) while also decoding inline `[a, b]` and indented `- item` lists into `string[]`.
+ *
+ * @param mdText - Full Markdown file text.
+ * @returns Parsed `{ meta, body }` object with scalar values and string arrays.
+ */
+export function parseYamlFrontmatter(mdText: string): { meta: Record<string, string | boolean | string[]>; body: string } {
+  return scanFrontmatter(mdText, true);
 }
 
 /** Whether Markdown can be appended to another document without moving file-level metadata or invalid text. */

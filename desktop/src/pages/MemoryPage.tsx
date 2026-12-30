@@ -13,6 +13,7 @@
  * 4. {@link Inventory} — lists every memory file found across agents and its sync state.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useLiveRevision } from '../live';
 import { Check, CircleAlert, Cloud, FolderOpen, Lock, RefreshCw } from 'lucide-react';
 import { EmptyState, More, PageHeader, Switch, card, primaryButton, secondaryButton } from '../components/ui';
 import type { InstructionPart, MemoryLocation, MemoryPageData, MemorySettings, MemorySyncResult, MemoryTargetId, ProfileDocKind, SyncResult, WatchStatus } from '../types/ipc';
@@ -36,13 +37,14 @@ interface MemoryPageProps {
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** Short plain-English explanation shown under each central document tab in {@link ProfileEditor}. */
-const DOC_HINTS: Record<ProfileDocKind, string> = {
-  soul: 'Who your agents are: personality, tone, and values. Hermes reads it as its SOUL.md; OpenClaw gets its own copy; the others read it with their instructions.',
-  identity: 'The name, role, and style your agents present.',
+const DOC_HINTS: Record<string, string> = {
+  soul: 'Who your agents are: personality, tone, and values. Hermes reads it as its SOUL.md; OpenClaw gets its own copy; foreign identity sentences are automatically stripped for other coding tools.',
+  identity: 'The name, role, and style your agents present. Foreign identity sentences are automatically stripped for other coding tools so each agent keeps its own identity.',
   user: 'Who you are and how you like to work. Hermes and OpenClaw also add to it themselves, and Onesetup merges what they learn.',
   tools: 'Notes about your tools, machines, and accounts. Never put passwords or keys here.',
   memory: 'What agents have learned. Onesetup merges it with the memory of Hermes, OpenClaw, Gemini, and Claude Code, both ways.',
 };
+const DEFAULT_CUSTOM_DOC_HINT = 'Custom instruction document in ~/.agents/. Synced to every agent with foreign identity lines automatically stripped for coding tools.';
 
 /** Maps internal memory location sync modes to everyday labels in {@link Inventory}. */
 const MODE_LABELS: Record<MemoryLocation['mode'], string> = {
@@ -113,7 +115,7 @@ function WatcherCard({ watcher, workspace, workspaceWatched, busy, run }: {
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
         <span className={`inline-flex items-center gap-1.5 ${watcher.running ? 'text-success' : 'text-muted-foreground'}`}>
           <span aria-hidden="true" className={`h-2 w-2 rounded-full ${watcher.running ? 'bg-success' : 'bg-muted-foreground'}`} />
-          {watcher.running ? `Running (process ${watcher.pid ?? '?'})` : 'Not running'}
+          {watcher.running ? `Running (process ${watcher.pid ?? '?'}${watcher.version ? `, v${watcher.version}` : ''})` : 'Not running'}
         </span>
         {last && (
           <span className={last.error || last.conflicts.length > 0 ? 'text-warning' : 'text-muted-foreground'}>
@@ -201,7 +203,7 @@ function ProfileEditor({ data, busy, onSave, onDirtyChange }: {
           </button>
         ))}
       </div>
-      <p className="my-3 text-xs text-muted-foreground">{DOC_HINTS[doc.id]}</p>
+      <p className="my-3 text-xs text-muted-foreground">{DOC_HINTS[doc.id] ?? DEFAULT_CUSTOM_DOC_HINT}</p>
       <textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -220,6 +222,7 @@ function ProfileEditor({ data, busy, onSave, onDirtyChange }: {
         <button
           type="button"
           title="Show in folder"
+          aria-label={`Show ${doc.label} in folder: ${doc.path}`}
           onClick={() => void window.onesetupApi.openPathInExplorer(doc.path)}
           className="ml-auto inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground hover:text-link"
         >
@@ -262,6 +265,22 @@ function SettingsCard({ data, busy, onSave }: { data: MemoryPageData; busy: bool
             </li>
           ))}
         </ul>
+        <label className="mt-3 flex items-start gap-2 text-xs text-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            disabled={busy}
+            checked={settings.sanitizePersona !== false}
+            aria-describedby="sanitize-persona-hint"
+            onChange={(e) => void onSave({ sanitizePersona: e.target.checked })}
+          />
+          <span>
+            Keep each agent's own identity
+            <span id="sanitize-persona-hint" className="block text-[11px] text-muted-foreground">
+              Removes lines like “You are Hermes” before passing your documents to coding tools, so Claude Code stays Claude Code.
+            </span>
+          </span>
+        </label>
       </div>
       <div>
         <div className="flex items-start justify-between gap-4">
@@ -362,9 +381,11 @@ export function MemoryPage({ workspace, notify, onDirtyChange, onChanged, onRevi
     }
   }, [api, workspace, notify]);
 
+  // Re-read quietly when files change on disk (for example after the background watcher syncs).
+  const revision = useLiveRevision();
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, revision]);
 
   /**
    * Runs one async IPC action with the busy lock, displays a toast outcome,

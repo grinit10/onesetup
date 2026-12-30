@@ -21,6 +21,8 @@ import {
   editJson,
   globalHookCommand,
   importMcpJson,
+  instructionsForClient,
+  renderCursorScopedRule,
   renderMarkdownCommand,
   syncAgents,
   syncCommands,
@@ -28,6 +30,7 @@ import {
   syncEventHooks,
   syncMcpJson,
   syncRules,
+  syncScopedRules,
   workspaceHookCommand,
   WORKSPACE_RULES_HEADER,
 } from './_helpers.js';
@@ -155,7 +158,12 @@ export const cursorAdapter: ClientAdapter = {
   /** Syncs workspace `.cursor/rules/agents.mdc`, `.cursor/skills`, `mcp.json`, `hooks.json`, and subagents. */
   syncWorkspace(ctx: SyncContext): void {
     const p = ctx.paths.cursor.workspace;
-    syncRules(ctx, p.rules, renderCursorRules(ctx.canonical.rulesContent), 'Cursor .cursor/rules/agents.mdc');
+    const rules = instructionsForClient(ctx, 'cursor');
+    syncRules(ctx, p.rules, renderCursorRules(rules), 'Cursor .cursor/rules/agents.mdc', {
+      client: 'cursor',
+      sourceText: rules,
+    });
+    syncScopedRules(ctx, 'cursor', '.mdc', renderCursorScopedRule);
     syncSkillsDirectory(ctx, 'cursor-ws', p.skills);
     syncMcpJson(ctx, 'cursor', p.mcp, 'mcpServers', 'Cursor workspace .cursor/mcp.json');
     syncHooks(ctx, p.hooks, workspaceHookCommand, 'Cursor workspace .cursor/hooks.json');

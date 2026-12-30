@@ -6,6 +6,7 @@
  * recovery button if an existing user hook blocks installation (`--force`).
  */
 import { useEffect, useState } from 'react';
+import { useLiveRevision } from '../live';
 import { track } from '../posthog';
 import type { AutoCaptureState } from '../types/ipc';
 import { Switch } from './ui';
@@ -31,6 +32,7 @@ interface AutoCapturePanelProps {
 export function AutoCapturePanel({ workspace, notify, onChanged }: AutoCapturePanelProps) {
   const [state, setState] = useState<AutoCaptureState | null>(null);
   const [busy, setBusy] = useState(false);
+  const revision = useLiveRevision();
 
   // Load initial hook state whenever the selected workspace changes.
   useEffect(() => {
@@ -38,7 +40,7 @@ export function AutoCapturePanel({ workspace, notify, onChanged }: AutoCapturePa
       .getAutoCapture({ workspace })
       .then(setState)
       .catch((err: unknown) => notify('error', err instanceof Error ? err.message : String(err)));
-  }, [workspace, notify]);
+  }, [workspace, notify, revision]);
 
   /**
    * Enables or disables the auto-capture hook, optionally overwriting a conflicting hook (`force`).

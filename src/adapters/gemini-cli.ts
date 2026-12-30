@@ -13,6 +13,7 @@ import {
   renderTomlCommand,
   syncCommands,
   importMcpJson,
+  instructionsForClient,
   renderGeminiRules,
   renderRules,
   syncMcpJson,
@@ -32,18 +33,24 @@ export const geminiCliAdapter: ClientAdapter = {
   /** Syncs global `~/.gemini/GEMINI.md` (keeping memories intact) and `~/.gemini/settings.json` `mcpServers`. */
   syncGlobal(ctx: SyncContext): void {
     const p = ctx.paths['gemini-cli'].global;
-    syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules), 'Gemini CLI global GEMINI.md');
+    const rules = instructionsForClient(ctx, 'gemini-cli');
+    syncRules(ctx, p.rules, renderGeminiRules(ctx, p.rules, 'gemini-cli'), 'Gemini CLI global GEMINI.md', {
+      client: 'gemini-cli',
+      sourceText: rules,
+    });
     syncMcpJson(ctx, 'gemini-cli', p.settings, 'mcpServers', 'Gemini CLI ~/.gemini/settings.json mcpServers');
     syncCommands(ctx, 'gemini-cli', '.toml', renderTomlCommand);
   },
 
   /** Syncs workspace `GEMINI.md`. */
   syncWorkspace(ctx: SyncContext): void {
+    const rules = instructionsForClient(ctx, 'gemini-cli');
     syncRules(
       ctx,
       ctx.paths['gemini-cli'].workspace.rules,
-      renderRules(WORKSPACE_RULES_HEADER, ctx.canonical.rulesContent),
-      'Gemini CLI workspace GEMINI.md'
+      renderRules(WORKSPACE_RULES_HEADER, rules),
+      'Gemini CLI workspace GEMINI.md',
+      { client: 'gemini-cli', sourceText: rules }
     );
     syncCommands(ctx, 'gemini-cli', '.toml', renderTomlCommand);
   },

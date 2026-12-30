@@ -22,8 +22,10 @@ interface TopbarProps {
   onPickWorkspace: () => void;
   /** Null while loading, and when there is no setup yet. */
   status: { changes: number; conflicts: number; warnings: number } | null;
-  /** `true` while a load, sync, or write operation is running; disables sync/refresh actions. */
+  /** `true` while a sync or write operation is running; disables sync/refresh actions. */
   busy: boolean;
+  /** `true` while files are being read because the user asked; spins the Refresh icon. */
+  loading?: boolean;
   /** Runs `syncNow` for the active scope. */
   onSync: () => void;
   /** Re-reads all setup files from disk. */
@@ -51,7 +53,7 @@ interface TopbarProps {
  * />
  * ```
  */
-export function Topbar({ scope, onChangeScope, workspace, onPickWorkspace, status, busy, onSync, onRefresh, onShowConflicts }: TopbarProps) {
+export function Topbar({ scope, onChangeScope, workspace, onPickWorkspace, status, busy, loading = false, onSync, onRefresh, onShowConflicts }: TopbarProps) {
   const project = folderName(workspace);
   const choices = [
     ['global', 'All projects'],
@@ -112,10 +114,11 @@ export function Topbar({ scope, onChangeScope, workspace, onPickWorkspace, statu
               Update agents ({plural(status.changes, 'change')})
             </button>
           )}
-          <button type="button" onClick={onRefresh} disabled={busy} title="Read all files again" className={secondaryButton}>
-            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+          <button type="button" onClick={onRefresh} disabled={busy || loading} title="Read all files again" className={secondaryButton}>
+            <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 motion-reduce:animate-none ${busy || loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+          <span role="status" className="sr-only">{loading ? 'Reading your files…' : ''}</span>
         </div>
       </div>
       {scope && (

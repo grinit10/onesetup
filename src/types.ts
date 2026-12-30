@@ -229,6 +229,10 @@ export interface SubagentDef {
   description: string;
   /** If true, ask clients that support read-only subagents not to let it edit files. */
   readonly: boolean;
+  /** Optional allowlist of clients that should receive this subagent. */
+  targets?: ClientId[];
+  /** Optional denylist of clients that should skip this subagent. */
+  excludeTargets?: ClientId[];
   /** The prompt instructions below the YAML frontmatter block. */
   body: string;
 }
@@ -253,7 +257,43 @@ export interface CommandDef {
   description: string;
   /** Optional hint about the arguments the command takes (for example `[focus area]`). */
   argumentHint?: string;
+  /** Optional allowlist of clients that should receive this command. */
+  targets?: ClientId[];
+  /** Optional denylist of clients that should skip this command. */
+  excludeTargets?: ClientId[];
   /** The prompt below the frontmatter. `$ARGUMENTS` stands for whatever the user types after the command. */
+  body: string;
+}
+
+/**
+ * Target filtering metadata extracted from a skill's `SKILL.md` frontmatter (`targets` / `excludeTargets`).
+ */
+export interface SkillTargetFilter {
+  /** Optional allowlist of clients that should link this skill. */
+  targets?: ClientId[];
+  /** Optional denylist of clients that should skip linking this skill. */
+  excludeTargets?: ClientId[];
+}
+
+/**
+ * One modular scoped rule loaded from `<canonicalRoot>/rules/<name>.md` (or `<repo>/.agents/<name>.md` in workspace scope).
+ */
+export interface ScopedRuleDef {
+  /** Rule name derived from the filename without `.md`. */
+  name: string;
+  /** Optional display title used when inlining the rule into single-file clients. */
+  title?: string;
+  /** Human-readable description used by clients that support rule selection (Cursor, Copilot, Windsurf). */
+  description: string;
+  /** Optional glob patterns limiting which files this rule applies to. */
+  globs?: string[];
+  /** Optional override controlling whether the rule applies on every request instead of only matching files. */
+  alwaysApply?: boolean;
+  /** Optional allowlist of clients that should receive this rule. */
+  targets?: ClientId[];
+  /** Optional denylist of clients that should skip this rule. */
+  excludeTargets?: ClientId[];
+  /** Rule Markdown body below the YAML frontmatter block. */
   body: string;
 }
 
@@ -282,8 +322,27 @@ export interface PermissionsDef {
 /** Central profile files in `~/.agents/` (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`) describing the agent and who it works for. */
 export type ProfileDocId = 'soul' | 'identity' | 'user' | 'tools';
 
-/** Pieces that can be appended to the instructions file Onesetup writes for every agent (`soul`, `identity`, `user`, `tools`, or `memory`). */
-export type InstructionPart = ProfileDocId | 'memory';
+/** Built-in sections that can be appended to the instructions file Onesetup writes for every agent. */
+export type BuiltinInstructionPart = ProfileDocId | 'memory';
+
+/** Pieces that can be appended to shared agent instructions (built-in parts plus custom `~/.agents/<name>.md` doc IDs). */
+export type InstructionPart = BuiltinInstructionPart | (string & {});
+
+/** One custom global instruction document discovered at `~/.agents/<name>.md`. */
+export interface CustomProfileDoc {
+  /** Document ID derived from the filename without `.md` (for example `'key-job'`). */
+  id: string;
+  /** Exact filename inside `~/.agents/` (for example `'key-job.md'`). */
+  file: string;
+  /** Display title derived from frontmatter `title`, leading `# Heading`, or humanized filename. */
+  title: string;
+  /** Optional allowlist of clients that should receive this document. */
+  targets?: ClientId[];
+  /** Optional denylist of clients that should skip this document. */
+  excludeTargets?: ClientId[];
+  /** Meaningful Markdown body (frontmatter stripped), or `''` when comment/template-only. */
+  body: string;
+}
 
 /** Agents and memory stores whose memories Onesetup keeps in sync with `~/.agents/memory/`. */
 export type MemoryTargetId = 'hermes' | 'openclaw' | 'gemini' | 'claude-code';
@@ -293,10 +352,20 @@ export type MemoryTargetId = 'hermes' | 'openclaw' | 'gemini' | 'claude-code';
  */
 export interface ProfileSettings {
   /**
-   * Profile docs (and `'memory'`) appended to instructions for agents that don't have their own
-   * dedicated `SOUL.md` / `USER.md` files. Hermes and OpenClaw always get their own separate files.
+   * Profile docs (built-in, custom `~/.agents/<name>.md`, and `'memory'`) appended to instructions
+   * for agents that don't have their own dedicated files.
    */
   instructions?: InstructionPart[];
+  /**
+   * Optional per-client override specifying exactly which profile docs and `'memory'` sections
+   * a client should receive. When omitted for a client, Onesetup uses `instructions`.
+   */
+  perClient?: Partial<Record<ClientId, InstructionPart[]>>;
+  /**
+   * Strip foreign agent identity sentences (such as "You are Hermes Agent...") when rendering
+   * instructions for persona-sensitive coding tools. Defaults to `true`.
+   */
+  sanitizePersona?: boolean;
 }
 
 /**
@@ -350,8 +419,8 @@ export interface CanonicalRootData {
     clients: ClientId[] | null;
     /** List of folder names skipped when scanning `skills/`. */
     ignoreSkillDirs: string[];
-    /** Profile settings with default `instructions` list filled in. */
-    profile: Required<ProfileSettings>;
+    /** Profile settings with default `instructions` list, optional `perClient` overrides, and `sanitizePersona` flag. */
+    profile: { instructions: InstructionPart[]; perClient?: Partial<Record<ClientId, InstructionPart[]>>; sanitizePersona?: boolean };
     /** Memory settings with `sync`, every target flag, and `watch` filled in. */
     memory: { sync: boolean; targets: Record<MemoryTargetId, boolean>; watch: boolean };
   };
@@ -365,10 +434,18 @@ export interface CanonicalRootData {
   agentsMdContent: string;
   /** Text of each profile file (`soul`, `identity`, `user`, `tools`). Empty in workspace scope, or when a file still only contains the untouched starter template. */
   profile: Record<ProfileDocId, string>;
+  /** Optional target filters parsed from frontmatter on built-in and custom global profile documents. */
+  profileTargets?: Partial<Record<string, SkillTargetFilter>>;
+  /** Custom global instruction documents discovered at `~/.agents/<name>.md`. */
+  customProfileDocs?: CustomProfileDoc[];
   /** Full path to the canonical `skills/` folder. */
   skillsDir: string;
   /** Map from skill folder name (for example `'deploy'`) to its full directory path. */
   skills: Map<string, string>;
+  /** Optional per-skill target filters parsed from `SKILL.md` frontmatter. */
+  skillTargets?: Map<string, SkillTargetFilter>;
+  /** Parsed modular scoped rules from `rules/*.md`. */
+  scopedRules?: ScopedRuleDef[];
   /** Parsed servers from `mcp.json`. */
   mcpRegistry: McpRegistry;
   /** Parsed hooks from `hooks.manifest.json`. */
@@ -398,6 +475,8 @@ export interface ClientState {
   commands?: string[];
   /** Permission rules Onesetup wrote to this client, as `<decision>:<rule>` (for example `deny:Read(.env)`). */
   permissions?: string[];
+  /** Names of scoped rule files Onesetup wrote to this client from `.agents/rules/`. */
+  rules?: string[];
 }
 
 /**
@@ -1150,6 +1229,10 @@ export interface WatchOptions extends PathResolveOptions {
   command?: { file: string; args: string[] };
   /** For `setWatchEnabled(true)`: also start the background watcher immediately. Defaults to `true`. */
   startNow?: boolean;
+  /** When `true`, replace an already-running watcher whose lease version is older than the current version. */
+  replaceOlder?: boolean;
+  /** Optional version override used for deterministic upgrade/downgrade tests. */
+  version?: string;
 }
 
 /**
@@ -1160,6 +1243,8 @@ export interface WatchStatus {
   running: boolean;
   /** Process ID of the running watcher, or `null` if it isn't running. */
   pid: number | null;
+  /** Version reported by the running watcher's lease, or `null` when stopped or running a legacy pre-versioned watcher. */
+  version?: string | null;
   /** True if the watcher is registered to start automatically when you log in. */
   atLogin: boolean;
   /** Value of `memory.watch` in `~/.agents/onesetup.config.json`. */
@@ -1323,4 +1408,68 @@ export interface CliOptions {
   watch: boolean;
   /** In `switch` (`--app`), open the client's desktop app instead of its terminal CLI. */
   app: boolean;
+}
+
+/**
+ * Best-practice specification and safety constraints for one AI coding client.
+ */
+export interface ClientBestPracticeSpec {
+  /** Official documentation URLs tracked by the upstream spec checker. */
+  docsUrls: readonly string[];
+  /** True when injecting another vendor's identity prompt can degrade or reject requests. */
+  personaSensitive: boolean;
+  /** Vendor/product names that belong natively to this client (never flagged as foreign personas). */
+  nativeVendorTokens: readonly string[];
+  /** Recommended character limit per generated rules file, or `null` for MCP-only clients. */
+  maxRuleFileChars: number | null;
+  /** True when exceeding `maxRuleFileChars` causes client-side truncation and should warn during `sync`. */
+  hardRuleCharLimit: boolean;
+  /** True when the client reads repository `AGENTS.md` natively. */
+  nativeWorkspaceAgentsMd: boolean;
+  /** True when the client also loads `~/.claude/CLAUDE.md` globally. */
+  alsoReadsGlobalClaudeMd: boolean;
+  /** True when Onesetup compiles `.agents/rules/*.md` into this client's native scoped-rules format. */
+  supportsScopedRules: boolean;
+}
+
+/**
+ * One warning or finding produced by the client best-practice linter.
+ */
+export interface BestPracticeFinding {
+  /** Stable rule identifier (`'persona-override'`, `'rule-size-limit'`, `'invalid-directive'`). */
+  rule: 'persona-override' | 'rule-size-limit' | 'invalid-directive';
+  /** Audit severity for this finding. */
+  severity: Severity;
+  /** Short plain-English description of what was detected. */
+  title: string;
+  /** Suggested remediation step. */
+  fix: string;
+  /** Whether `onesetup sync` should emit this finding as a warning. */
+  syncWarning: boolean;
+}
+
+/** Keys exposed on `getRulesPreview().previews` and `getRulesPreview().warnings`. */
+export type RulesPreviewKey =
+  | 'claude'
+  | 'cursor'
+  | 'copilot'
+  | 'windsurf'
+  | 'antigravity'
+  | 'codex'
+  | 'devin'
+  | 'geminiCli'
+  | 'opencode'
+  | 'hermes'
+  | 'openclaw';
+
+/** Return shape of {@link getRulesPreview}. */
+export interface RulesPreviewResult {
+  /** Path to the canonical `AGENTS.md` file read for this preview. */
+  filePath: string;
+  /** Normalized raw Markdown contents of `AGENTS.md`. */
+  content: string;
+  /** Rendered instruction previews keyed by client preview tab. */
+  previews: Record<RulesPreviewKey, string>;
+  /** Best-practice and directive warnings for each rendered preview. */
+  warnings: Record<RulesPreviewKey, string[]>;
 }

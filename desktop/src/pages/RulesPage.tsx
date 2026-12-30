@@ -6,18 +6,35 @@
  * translated output to every supported agent in one click.
  *
  * An expandable "See what an agent receives" section shows how Onesetup
- * formats those saved instructions for individual clients (Claude Code, Cursor,
- * GitHub Copilot, and Windsurf).
- *
- * @example
- * // Global scope edits ~/.agents/AGENTS.md and shows only the Claude Code preview
- * // (since Cursor, Copilot, and Windsurf only read project-level instructions).
- * // Project scope edits <repo>/AGENTS.md and shows previews for all 4 clients.
+ * formats those saved instructions for each client, together with any
+ * compatibility or best-practice warnings (foreign persona overrides, rule
+ * size limits, or malformed conditional directives).
  */
 import { useEffect, useState } from 'react';
+import { CircleAlert } from 'lucide-react';
 import { More, PageHeader, primaryButton } from '../components/ui';
 import type { ActiveScope } from '../types/ipc';
 import { globalReaders } from '../words';
+
+/** Display labels for each client tab in the "See what an agent receives" preview box. */
+const PREVIEWS = {
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  copilot: 'GitHub Copilot',
+  windsurf: 'Windsurf',
+  devin: 'Devin',
+  geminiCli: 'Gemini CLI',
+  hermes: 'Hermes',
+  openclaw: 'OpenClaw',
+  opencode: 'OpenCode',
+} as const;
+
+type PreviewKey = keyof typeof PREVIEWS;
+
+const GLOBAL_TABS: readonly PreviewKey[] = ['claude', 'antigravity', 'codex', 'devin', 'geminiCli', 'hermes', 'openclaw'];
+const WORKSPACE_TABS: readonly PreviewKey[] = ['claude', 'cursor', 'copilot', 'windsurf', 'geminiCli', 'antigravity', 'codex'];
 
 /** Props passed to {@link RulesPage}. */
 interface RulesPageProps {
@@ -30,15 +47,14 @@ interface RulesPageProps {
   /** Saved instructions text currently on disk. */
   initialContent: string;
   /** Rendered instruction previews in each client's native format (from the last saved state). */
-  previews: { claude: string; cursor: string; copilot: string; windsurf: string };
+  previews: Partial<Record<PreviewKey, string>> & { claude: string; cursor: string; copilot: string; windsurf: string };
+  /** Optional per-client best-practice and compatibility warnings. */
+  warnings?: Partial<Record<string, string[]>>;
   /** Saves the edited instructions to disk and syncs agents; resolves to false when it failed. */
   onSaveAndSync: (content: string) => Promise<boolean>;
   /** Tells the parent navigation shell whether the editor has unsaved changes. */
   onDirtyChange: (dirty: boolean) => void;
 }
-
-/** Display labels for each client tab in the "See what an agent receives" preview box. */
-const PREVIEWS = { claude: 'Claude Code', cursor: 'Cursor', copilot: 'GitHub Copilot', windsurf: 'Windsurf' } as const;
 
 /** Placeholder text shown inside the editor when the instructions file is empty. */
 const EXAMPLE = `Write in plain language, for example:
@@ -53,13 +69,17 @@ const EXAMPLE = `Write in plain language, for example:
  * @param props - Component props; see {@link RulesPageProps}.
  * @returns The instructions editor view.
  */
-export function RulesPage({ scope, filePath, hasGlobalRules, initialContent, previews, onSaveAndSync, onDirtyChange }: RulesPageProps) {
+export function RulesPage({ scope, filePath, hasGlobalRules, initialContent, previews, warnings, onSaveAndSync, onDirtyChange }: RulesPageProps) {
   /** Current text in the instructions textarea. */
   const [draft, setDraft] = useState(initialContent);
   /** Which agent's rendered preview is selected in the bottom drawer. */
-  const [previewTab, setPreviewTab] = useState<keyof typeof PREVIEWS>('claude');
+  const [previewTab, setPreviewTab] = useState<PreviewKey>('claude');
   /** True while saving and syncing agents. */
   const [saving, setSaving] = useState(false);
+
+  const shown = scope === 'global' ? GLOBAL_TABS : WORKSPACE_TABS;
+  const activeTab: PreviewKey = shown.includes(previewTab) ? previewTab : 'claude';
+  const activeWarnings = warnings?.[activeTab] ?? [];
 
   // Replace the draft when switching scope/project or after a save updates `initialContent`.
   useEffect(() => {
@@ -82,9 +102,6 @@ export function RulesPage({ scope, filePath, hasGlobalRules, initialContent, pre
       setSaving(false);
     }
   };
-
-  // Cursor, Copilot, and Windsurf only read instructions from a project folder, not global scope.
-  const shown = scope === 'global' ? (['claude'] as const) : (['claude', 'cursor', 'copilot', 'windsurf'] as const);
 
   return (
     <div className="space-y-4">
@@ -118,23 +135,44 @@ export function RulesPage({ scope, filePath, hasGlobalRules, initialContent, pre
       </div>
 
       <More title="See what an agent receives" hint="Onesetup writes your saved instructions in each agent's own format.">
-        {shown.length > 1 && (
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {shown.map((tab) => (
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {shown.map((tab) => {
+            const hasWarn = (warnings?.[tab]?.length ?? 0) > 0;
+            return (
               <button
                 key={tab}
                 type="button"
-                aria-pressed={previewTab === tab}
+                aria-pressed={activeTab === tab}
                 onClick={() => setPreviewTab(tab)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${previewTab === tab ? 'border-primary bg-primary/15 text-foreground' : 'border-border text-muted-foreground hover:text-foreground'}`}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${activeTab === tab ? 'border-primary bg-primary/15 text-foreground' : 'border-border text-muted-foreground hover:text-foreground'}`}
               >
-                {PREVIEWS[tab]}
+                <span className="inline-flex items-center gap-1">
+                  {PREVIEWS[tab]}
+                  {hasWarn && (
+                    <>
+                      <CircleAlert aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
+                      <span className="sr-only">(has warnings)</span>
+                    </>
+                  )}
+                </span>
               </button>
-            ))}
+            );
+          })}
+        </div>
+        {activeWarnings.length > 0 && (
+          <div role="region" aria-labelledby="rules-preview-warnings" className="mb-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
+            <h3 id="rules-preview-warnings" className="mb-1 font-semibold">
+              {activeWarnings.length === 1 ? '1 thing to check' : `${activeWarnings.length} things to check`} for {PREVIEWS[activeTab]}
+            </h3>
+            <ul className="list-disc space-y-1 pl-4">
+              {activeWarnings.map((warning, i) => (
+                <li key={`${i}-${warning}`}>{warning}</li>
+              ))}
+            </ul>
           </div>
         )}
-        <pre tabIndex={0} className="mono max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-muted-foreground">
-          {previews[previewTab]}
+        <pre tabIndex={0} aria-label={`What ${PREVIEWS[activeTab]} receives`} className="mono max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-muted-foreground">
+          {previews[activeTab] ?? ''}
         </pre>
       </More>
     </div>

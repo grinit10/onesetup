@@ -15,6 +15,7 @@
  *   blocks that specific tab instead of taking down the whole app.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LiveRevision } from './live';
 import { track } from './posthog';
 import { Sidebar } from './components/Sidebar';
 import { Toast, type ToastState } from './components/Toast';
@@ -111,14 +112,23 @@ export function App() {
   /** Empty until a folder is chosen; the service then picks its own default. */
   const [workspace, setWorkspace] = useState<string>(() => localStorage.getItem(WORKSPACE_STORAGE_KEY) || '');
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  /** True while an action the user started (save, sync, delete...) is running. Disables action buttons. */
   const [busy, setBusy] = useState(false);
+  /** True while files are read because the user asked (Refresh, switching scope). Only spins the Refresh icon. */
+  const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  /** Bumped when files change on disk, so panels that load their own data re-read them. See `live.ts`. */
+  const [revision, setRevision] = useState(0);
   // Monotonic counter used to discard results from superseded load() calls.
   const latestRequest = useRef(0);
   /** Whether the open page has edits that are not saved yet. */
   const dirty = useRef(false);
+  /** Number of actions running now; external changes wait until they finish. */
+  const acting = useRef(0);
+  /** An external change arrived while the user was editing or an action ran; apply it afterwards. */
+  const pendingExternal = useRef(false);
 
   /**
    * Displays a toast banner in the bottom-right corner, stripping Electron's IPC wrapper prefix
@@ -133,14 +143,19 @@ export function App() {
   /**
    * Loads dashboard data and every tab's state for the active scope and workspace.
    * Individual page reads are wrapped so one broken config file does not prevent other pages from opening.
+   *
+   * A `silent` load follows a change on disk: it shows no spinner and no error toast, and keeps the
+   * current page if the read fails, so the window simply updates when it can.
    */
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
     const api = window.onesetupApi;
     latestRequest.current += 1;
     const request = latestRequest.current;
     const isLatest = () => request === latestRequest.current;
-    setBusy(true);
-    setLoadFailed(false);
+    if (!silent) {
+      setLoading(true);
+      setLoadFailed(false);
+    }
     try {
       const dashboard = await api.getDashboard({ scope, ...(workspace ? { workspace } : {}) });
       // Fall back to the main process's resolved workspace path when no folder has been chosen yet.
@@ -178,13 +193,13 @@ export function App() {
         backups,
         global: { mcpServers: globalMcp, skills: globalSkills, hooksAgents: globalHooksAgents },
       });
-      if (problems.size > 0) notify('error', [...problems].join(' '));
+      if (problems.size > 0 && !silent) notify('error', [...problems].join(' '));
     } catch (err) {
-      if (!isLatest()) return;
+      if (!isLatest() || silent) return;
       setLoadFailed(true);
       notify('error', errorText(err));
     } finally {
-      if (isLatest()) setBusy(false);
+      if (isLatest()) setLoading(false);
     }
   }, [scope, workspace, notify]);
 
@@ -198,9 +213,41 @@ export function App() {
   /** Reload what is selected now, also when that changed while an action was running. */
   const refresh = useCallback(() => latestLoad.current(), []);
 
+  /**
+   * Show a change made outside this window (the background watcher, the CLI, an editor).
+   * Never while the user has unsaved edits or an action is running: it waits, then runs once.
+   */
+  const applyExternalChange = useCallback(() => {
+    if (dirty.current || acting.current > 0) {
+      pendingExternal.current = true;
+      return;
+    }
+    pendingExternal.current = false;
+    void latestLoad.current({ silent: true });
+    setRevision((r) => r + 1);
+  }, []);
+
+  // Listen for file changes from the main process, and re-read when the user comes back to the
+  // window (agent config files outside the watched folders may have changed meanwhile).
+  useEffect(() => {
+    const unsubscribe = window.onesetupApi.onChanged(applyExternalChange);
+    let lastFocus = Date.now();
+    const onFocus = () => {
+      if (Date.now() - lastFocus < 3000) return;
+      lastFocus = Date.now();
+      applyExternalChange();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [applyExternalChange]);
+
   /** Run an action, say how it went, and show the new state. Resolves to false when it failed. */
   const act = async (work: () => Promise<Outcome>): Promise<boolean> => {
     let ok = true;
+    acting.current += 1;
     setBusy(true);
     try {
       const outcome = await work();
@@ -210,13 +257,28 @@ export function App() {
       ok = false;
       notify('error', errorText(err));
     }
-    await refresh();
+    try {
+      await refresh();
+    } finally {
+      acting.current -= 1;
+      if (acting.current === 0) {
+        setBusy(false);
+        // The reload above already showed the action's own changes; panels with their own data catch up here.
+        if (pendingExternal.current && !dirty.current) {
+          pendingExternal.current = false;
+          setRevision((r) => r + 1);
+        }
+      }
+    }
     return ok;
   };
 
   const setDirty = useCallback((value: boolean) => {
+    const wasDirty = dirty.current;
     dirty.current = value;
-  }, []);
+    // Edits were saved or discarded: show what changed on disk in the meantime.
+    if (wasDirty && !value && pendingExternal.current) queueMicrotask(applyExternalChange);
+  }, [applyExternalChange]);
   /** Confirms before navigating away when the active page has unsaved editor changes. */
   const mayLeave = () => !dirty.current || window.confirm('Discard your unsaved edits?');
   const selectTab = (tab: NavTab) => {
@@ -243,6 +305,15 @@ export function App() {
   // Only treat `loaded` as current if it matches the currently selected scope and workspace;
   // otherwise show the loading screen until the new snapshot finishes arriving.
   const current = loaded && loaded.scope === scope && (!workspace || loaded.workspace === workspace) ? loaded : null;
+  /** While another scope or project loads, keep the last page on screen (dimmed, not clickable) instead of a blank "Loading" screen. */
+  const stale = !current && loaded && !loadFailed ? loaded : null;
+
+  // Watch the files of the project on screen, so changes made elsewhere show up by themselves.
+  const watchedWorkspace = loaded?.workspace;
+  useEffect(() => {
+    // Live updates are a convenience: if watching fails, Refresh and window focus still work.
+    if (watchedWorkspace) void window.onesetupApi.watchWorkspace(watchedWorkspace).catch(() => undefined);
+  }, [watchedWorkspace]);
   const dashboard = current?.dashboard;
   const isSetUp = dashboard && (scope === 'workspace' ? dashboard.workspaceInitialized : dashboard.globalInitialized);
   const status = isSetUp ? { changes: dashboard.check.changes.length, conflicts: dashboard.check.conflicts.length, warnings: dashboard.check.warnings.length } : null;
@@ -349,6 +420,7 @@ export function App() {
             hasGlobalRules={Boolean(data.dashboard.inherited?.rulesChars)}
             initialContent={data.rules.content}
             previews={data.rules.previews}
+            warnings={data.rules.warnings}
             onDirtyChange={setDirty}
             onSaveAndSync={(content) =>
               act(async () => {
@@ -392,6 +464,7 @@ export function App() {
             hooks={data.hooksAgents.hooks}
             subagents={data.hooksAgents.subagents}
             inherited={inherit(data.global.hooksAgents)}
+            onDirtyChange={setDirty}
             onToggleHook={(id, enabled) =>
               act(async () => {
                 await api.toggleHook({ ...opts, id, enabled });
@@ -525,17 +598,24 @@ export function App() {
           onPickWorkspace={() => void pickWorkspace()}
           status={status}
           busy={busy}
+          loading={loading}
           onSync={() => void syncNow()}
           onRefresh={() => void refresh()}
           onShowConflicts={() => selectTab('overview')}
         />
 
-        <main className="flex-1 overflow-y-auto p-5">
-          {current ? (
-            renderPage(current)
-          ) : (
-            <Notice>{loadFailed ? 'This setup could not be loaded. Fix the problem, then choose Refresh.' : 'Loading your setup...'}</Notice>
-          )}
+        <main className="flex-1 overflow-y-auto p-5" aria-busy={loading}>
+          <LiveRevision.Provider value={revision}>
+            {current || stale ? (
+              // The same wrapper either way, so pages keep their state instead of remounting.
+              // `h-full` keeps pages that fill the window (Skills) the same height as before.
+              <div inert={!current} className={`h-full transition-opacity duration-150 motion-reduce:transition-none ${current ? '' : 'opacity-50'}`}>
+                {renderPage((current ?? stale)!)}
+              </div>
+            ) : (
+              <Notice>{loadFailed ? 'This setup could not be loaded. Fix the problem, then choose Refresh.' : 'Loading your setup...'}</Notice>
+            )}
+          </LiveRevision.Provider>
         </main>
       </div>
 

@@ -21,13 +21,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ALL_ADAPTERS } from '../adapters/index.js';
+import { filterInstructionsForClient, lintRenderedRules } from '../core/best-practices.js';
 import { isInitialized, loadMcpRegistry, skillsFolder } from '../core/canonical.js';
+import { parseFrontmatter } from '../core/frontmatter.js';
 import { errorMessage, isDirectory, isSameLocation, statOrNull } from '../core/fs-utils.js';
 import { git, isGitIgnored } from '../core/git.js';
 import { isObject, parseJsonObject, type JsonObject } from '../core/jsonc.js';
 import { importMcpEntry, isRemoteServer } from '../core/mcp.js';
 import { foldPath } from '../core/names.js';
-import { getClientPaths } from '../core/paths.js';
+import { getClientPaths, getScopedRulesDir } from '../core/paths.js';
 import { PROFILE_FILES, PROFILE_IDS } from '../core/profile.js';
 import { findKnownSecrets } from '../core/redact.js';
 import { getTomlServers, parseToml } from '../core/toml.js';
@@ -301,7 +303,7 @@ export function runAudit({
     }
   };
 
-  /** Scan a markdown, rule, skill, or hook script file for raw secrets, invisible characters, and unsafe commands. */
+  /** Scan a markdown, rule, skill, or hook script file for raw secrets, invisible characters, unsafe commands, and oversized skill descriptions. */
   const checkText = (s: ActiveScope, file: string): void =>
     inspect(file, (text) => {
       const name = path.basename(file);
@@ -310,8 +312,52 @@ export function runAudit({
       if (HIDDEN_TEXT.test(text.replace(/^\uFEFF/, ''))) {
         add('high', 'hidden-text', `${name} contains invisible characters that can hide instructions from you`, 'Open the file in an editor that shows invisible characters, and remove them.', file);
       }
+      if (name === 'SKILL.md') {
+        const desc = parseFrontmatter(text).meta.description;
+        if (typeof desc === 'string' && desc.length > 1024) {
+          add(
+            'low',
+            'skill-description-length',
+            `Skill "${path.basename(path.dirname(file))}" has a description over 1,024 characters`,
+            'Shorten the frontmatter description and move detailed instructions into the skill body.',
+            file
+          );
+        }
+      }
       if (/[\\/]hooks[\\/][^\\/]+$/.test(file)) checkCommand(`Hook script ${name}`, text, file);
     });
+
+  /** Check a canonical instructions/profile file for invalid or unclosed conditional directives. */
+  const checkDirectives = (file: string): void => {
+    if (!statOrNull(file)?.isFile()) return;
+    try {
+      const name = path.basename(file);
+      if (filterInstructionsForClient(fs.readFileSync(file, 'utf8'), 'claude-code').warnings.length > 0) {
+        add(
+          'low',
+          'invalid-directive',
+          `${name} has an invalid or unclosed onesetup conditional block`,
+          'Close every <!-- onesetup:only ... --> or <!-- onesetup:exclude ... --> block and check client IDs.',
+          file
+        );
+      }
+    } catch (err) {
+      unreadable.push(`${file}: ${errorMessage(err)}`);
+    }
+  };
+
+  /** Run client-specific best-practice checks (persona overrides and rule size limits) against one rule file. */
+  const checkClientRule = (client: ClientId, file: string | undefined): void => {
+    if (!file || !statOrNull(file)?.isFile()) return;
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const finding of lintRenderedRules({ clientId: client, text })) {
+        add(finding.severity, finding.rule, finding.title, finding.fix, file);
+      }
+    } catch (err) {
+      unreadable.push(`${file}: ${errorMessage(err)}`);
+    }
+  };
 
   let textFiles = 0;
   const seenDirs = new Set<string>();
@@ -344,12 +390,27 @@ export function runAudit({
       inspect(path.join(root, 'mcp.json'), () => {
         for (const [id, def] of Object.entries(loadMcpRegistry(root).servers)) checkServer(s, null, id, def, path.join(root, 'mcp.json'));
       });
-      for (const dir of ['hooks', 'skills', 'subagents', 'memory']) checkTextDir(s, dir === 'skills' ? skillsFolder(root) : path.join(root, dir));
+      for (const dir of ['hooks', 'rules', 'skills', 'subagents', 'memory']) checkTextDir(s, dir === 'skills' ? skillsFolder(root) : path.join(root, dir));
       if (s === 'global') {
-        for (const id of PROFILE_IDS) checkText(s, path.join(root, PROFILE_FILES[id]));
+        for (const id of PROFILE_IDS) {
+          const profileFile = path.join(root, PROFILE_FILES[id]);
+          checkText(s, profileFile);
+          checkDirectives(profileFile);
+        }
+      }
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue;
+        const upper = entry.name.toUpperCase();
+        if (upper === 'AGENTS.MD' || upper === 'README.MD') continue;
+        if (s === 'global' && PROFILE_IDS.some((id) => PROFILE_FILES[id].toUpperCase() === upper)) continue;
+        const customFile = path.join(root, entry.name);
+        checkText(s, customFile);
+        checkDirectives(customFile);
       }
     }
-    checkText(s, s === 'global' ? path.join(root, 'AGENTS.md') : paths.canonical.workspaceAgentsMd);
+    const agentsFile = s === 'global' ? path.join(root, 'AGENTS.md') : paths.canonical.workspaceAgentsMd;
+    checkText(s, agentsFile);
+    checkDirectives(agentsFile);
 
     for (const { id } of ALL_ADAPTERS) {
       const files: Record<string, string | undefined> = { ...paths[id][s] };
@@ -375,7 +436,20 @@ export function runAudit({
       }
       const { configToml } = files;
       if (configToml) inspect(configToml, (text) => checkCodexConfig(s, parseToml(text, configToml), configToml));
-      if (files.rules) checkText(s, files.rules);
+      if (files.rules) {
+        checkText(s, files.rules);
+        if (!isSameLocation(files.rules, paths.canonical.workspaceAgentsMd)) checkClientRule(id, files.rules);
+      }
+      const scopedRulesDir = getScopedRulesDir(paths, id, s, platform);
+      if (scopedRulesDir && isDirectory(scopedRulesDir)) {
+        for (const entry of fs.readdirSync(scopedRulesDir, { withFileTypes: true })) {
+          if (entry.isFile() && /\.(?:md|mdc)$/i.test(entry.name)) {
+            const full = path.join(scopedRulesDir, entry.name);
+            checkText(s, full);
+            if (!files.rules || !isSameLocation(full, files.rules)) checkClientRule(id, full);
+          }
+        }
+      }
       checkTextDir(s, files.skills);
       checkTextDir(s, files.agents);
     }

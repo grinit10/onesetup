@@ -28,6 +28,7 @@ import {
   atomicWriteFile,
   canMergeMarkdown,
   createScopePlan,
+  discoverCustomDocs,
   getClientPaths,
   changeContext,
   contextSwitchNames,
@@ -291,6 +292,23 @@ function getCanonicalRoot(opts: BaseServiceOpts): string {
   const workspace = opts.workspace || process.cwd();
   const paths = getClientPaths({ home, platform: opts.platform, env: opts.env, workspace });
   return opts.scope === 'workspace' ? paths.canonical.workspaceRoot : paths.canonical.globalRoot;
+}
+
+/**
+ * Folders whose contents the desktop window shows: the global `~/.agents/`, and for a workspace
+ * the repository folder (for `AGENTS.md`) and its `.agents/`.
+ *
+ * @example
+ * getChangeRoots({ workspace: '/repo' });
+ * // => { globalRoot: '/home/ada/.agents', workspace: '/repo', workspaceRoot: '/repo/.agents' }
+ */
+export function getChangeRoots(opts: BaseServiceOpts = {}): { globalRoot: string; workspace: string; workspaceRoot: string } {
+  const workspace = path.resolve(opts.workspace || process.cwd());
+  return {
+    globalRoot: getCanonicalRoot({ ...opts, scope: 'global' }),
+    workspace,
+    workspaceRoot: getCanonicalRoot({ ...opts, workspace, scope: 'workspace' }),
+  };
 }
 
 /**
@@ -1100,7 +1118,7 @@ export function restoreBackupFile(
 // Memory, the central profile (SOUL.md and the rest), and the background watcher
 
 /** Identifier for any editable global profile/memory document shown on the Memory & Profile page. */
-export type ProfileDocKind = ProfileDocId | 'memory';
+export type ProfileDocKind = ProfileDocId | 'memory' | (string & {});
 
 /**
  * User-configurable profile & shared memory settings stored in `~/.agents/config.json`.
@@ -1108,6 +1126,8 @@ export type ProfileDocKind = ProfileDocId | 'memory';
 export interface MemorySettings {
   /** The central documents that are added to every agent's instructions. */
   instructions: InstructionPart[];
+  /** Whether foreign agent identity lines are automatically stripped for persona-sensitive tools. */
+  sanitizePersona?: boolean;
   /** Keep the agents' memories in step with ~/.agents/memory/MEMORY.md. */
   sync: boolean;
   /** Per-client toggle showing which clients receive synced memory files. */
@@ -1161,23 +1181,51 @@ function globalRootOf(opts: BaseServiceOpts): string {
   return getCanonicalRoot({ ...opts, scope: 'global' });
 }
 
-/** Resolves the canonical file path for a `ProfileDocKind` inside `globalRoot`. */
+/** Resolves the canonical file path for a built-in or custom `ProfileDocKind` inside `globalRoot`. */
 function profileDocPath(globalRoot: string, id: ProfileDocKind): string {
-  return id === 'memory' ? path.join(globalRoot, 'memory', 'MEMORY.md') : path.join(globalRoot, PROFILE_FILES[id]);
+  if (id === 'memory') return path.join(globalRoot, 'memory', 'MEMORY.md');
+  if (Object.hasOwn(PROFILE_FILES, id)) return path.join(globalRoot, PROFILE_FILES[id as ProfileDocId]);
+  const match = discoverCustomDocs(globalRoot, 'global', null).find((d) => d.id === id);
+  return path.join(globalRoot, match ? match.file : `${id}.md`);
 }
 
-/** Ordered list of all profile/memory document IDs displayed on the Memory & Profile page. */
+/** Ordered list of built-in profile/memory document IDs displayed on the Memory & Profile page. */
 const PROFILE_DOC_IDS: readonly ProfileDocKind[] = [...PROFILE_IDS, 'memory'];
 
+/** Lists built-in plus discovered custom global doc IDs and their display metadata. */
+function allGlobalDocs(globalRoot: string): {
+  ids: string[];
+  partLabels: Record<InstructionPart, string>;
+  customDocs: ReturnType<typeof discoverCustomDocs>;
+} {
+  const customDocs = orElse(() => discoverCustomDocs(globalRoot, 'global', null), () => []);
+  const partLabels: Record<InstructionPart, string> = { ...PROFILE_LABELS };
+  for (const doc of customDocs) {
+    partLabels[doc.id] = `${doc.title} (${doc.file})`;
+  }
+  return {
+    ids: [...PROFILE_DOC_IDS, ...customDocs.map((d) => d.id)],
+    partLabels,
+    customDocs,
+  };
+}
+
 /** Reads and resolves `profile` and `memory` settings from `~/.agents/config.json`. */
-function readSettings(globalRoot: string): MemorySettings {
+function readSettings(globalRoot: string, customDocIds: readonly string[]): MemorySettings {
   const config = readJsonFile<OnesetupConfig>(getConfigPath(globalRoot), {});
-  const { profile, memory } = resolveSettings(config);
-  return { instructions: profile.instructions, sync: memory.sync, targets: memory.targets, watch: memory.watch };
+  const { profile, memory } = resolveSettings(config, customDocIds);
+  return {
+    instructions: profile.instructions,
+    sanitizePersona: profile.sanitizePersona !== false,
+    sync: memory.sync,
+    targets: memory.targets,
+    watch: memory.watch,
+  };
 }
 
 /**
- * Loads settings, central profile documents, memory inventory, and watcher status for the Memory & Profile page.
+ * Loads settings, central profile documents (built-in and custom `~/.agents/<name>.md`), memory
+ * inventory, and watcher status for the Memory & Profile page.
  */
 export function getMemoryPage(opts: BaseServiceOpts = {}): MemoryPageData {
   const home = opts.home || os.homedir();
@@ -1185,29 +1233,44 @@ export function getMemoryPage(opts: BaseServiceOpts = {}): MemoryPageData {
   const globalRoot = globalRootOf(opts);
   const watcher = getWatchStatus(common);
   const workspace = path.resolve(opts.workspace || process.cwd());
+  const { partLabels, customDocs } = allGlobalDocs(globalRoot);
+  const customDocIds = customDocs.map((d) => d.id);
+  const docs: ProfileDoc[] = [
+    ...PROFILE_DOC_IDS.map((id) => {
+      const filePath = profileDocPath(globalRoot, id);
+      const isBuiltin = Object.hasOwn(PROFILE_FILES, id);
+      return {
+        id,
+        label: id === 'memory' ? 'Shared memory' : PROFILE_LABELS[id as ProfileDocId],
+        path: filePath,
+        content: readTextIfFile(filePath) ?? (isBuiltin ? PROFILE_TEMPLATES[id as ProfileDocId] : ''),
+      };
+    }),
+    ...customDocs.map((doc) => {
+      const filePath = path.join(globalRoot, doc.file);
+      return {
+        id: doc.id,
+        label: `${doc.title} (${doc.file})`,
+        path: filePath,
+        content: readTextIfFile(filePath) ?? '',
+      };
+    }),
+  ];
   return {
     initialized: isInitialized(globalRoot),
     globalRoot,
     configPath: getConfigPath(globalRoot),
     // A broken config file still opens the page with the defaults; Home reports the problem.
     settings: orElse(
-      () => readSettings(globalRoot),
+      () => readSettings(globalRoot, customDocIds),
       () => {
-        const { profile, memory } = resolveSettings({});
-        return { instructions: profile.instructions, ...memory };
+        const { profile, memory } = resolveSettings({}, customDocIds);
+        return { instructions: profile.instructions, sanitizePersona: profile.sanitizePersona !== false, ...memory };
       }
     ),
-    partLabels: PROFILE_LABELS,
+    partLabels,
     targetLabels: MEMORY_TARGET_LABELS,
-    docs: PROFILE_DOC_IDS.map((id) => {
-      const filePath = profileDocPath(globalRoot, id);
-      return {
-        id,
-        label: id === 'memory' ? 'Shared memory' : PROFILE_LABELS[id],
-        path: filePath,
-        content: readTextIfFile(filePath) ?? (id === 'memory' ? '' : PROFILE_TEMPLATES[id]),
-      };
-    }),
+    docs,
     inventory: runMemory({ ...common, quiet: true }),
     watcher,
     workspaceWatched: watcher.workspaces.some((w) => path.resolve(w).toLowerCase() === workspace.toLowerCase()),
@@ -1230,8 +1293,9 @@ export function getMemoryPage(opts: BaseServiceOpts = {}): MemoryPageData {
 export function saveMemorySettings(opts: BaseServiceOpts & { settings: Partial<Omit<MemorySettings, 'watch'>> }): SyncResult {
   const globalRoot = globalRootOf(opts);
   if (!isInitialized(globalRoot)) throw new Error('Set up "All projects" first; the settings are kept there.');
-  const { instructions, sync, targets } = opts.settings;
-  if (instructions && !instructions.every((p) => (PROFILE_DOC_IDS as readonly string[]).includes(p))) {
+  const { instructions, sanitizePersona, sync, targets } = opts.settings;
+  const { ids: allowedIds } = allGlobalDocs(globalRoot);
+  if (instructions && !instructions.every((p) => allowedIds.includes(p))) {
     throw new Error('Unknown instruction part.');
   }
   if (targets && !Object.keys(targets).every((t) => (MEMORY_TARGETS as readonly string[]).includes(t))) {
@@ -1240,6 +1304,9 @@ export function saveMemorySettings(opts: BaseServiceOpts & { settings: Partial<O
   const configPath = getConfigPath(globalRoot);
   let text = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null;
   if (instructions) text = editJsonSection(text, configPath, { section: ['profile'], set: { instructions }, remove: [] });
+  if (sanitizePersona !== undefined) {
+    text = editJsonSection(text, configPath, { section: ['profile'], set: { sanitizePersona }, remove: [] });
+  }
   if (sync !== undefined) text = editJsonSection(text, configPath, { section: ['memory'], set: { sync }, remove: [] });
   if (targets) text = editJsonSection(text, configPath, { section: ['memory', 'targets'], set: targets, remove: [] });
   if (text !== null) atomicWriteFile(configPath, text);
@@ -1247,17 +1314,23 @@ export function saveMemorySettings(opts: BaseServiceOpts & { settings: Partial<O
 }
 
 /**
- * Saves `SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`, or shared `MEMORY.md`, then syncs it to every agent.
+ * Saves `SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`, shared `MEMORY.md`, or a custom
+ * `~/.agents/<name>.md` document, then syncs it to every agent.
  *
  * @example
  * saveProfileDoc({ id: 'user', content: '# User\n\nPrefer TypeScript.' });
  *
- * @throws {Error} If `opts.id` is unknown or global `~/.agents/` is not initialized.
+ * @throws {Error} If `opts.id` is unknown/unsafe or global `~/.agents/` is not initialized.
  */
 export function saveProfileDoc(opts: BaseServiceOpts & { id: ProfileDocKind; content: string }): SyncResult {
-  if (!PROFILE_DOC_IDS.includes(opts.id)) throw new Error(`Unknown document "${String(opts.id)}".`);
   const globalRoot = globalRootOf(opts);
   if (!isInitialized(globalRoot)) throw new Error('Set up "All projects" first; these documents are kept there.');
+  const isBuiltin = (PROFILE_DOC_IDS as readonly string[]).includes(opts.id);
+  if (!isBuiltin) {
+    if (!isSafeFileName(opts.id)) throw new Error(`Unknown document "${String(opts.id)}".`);
+    const customExists = discoverCustomDocs(globalRoot, 'global', null).some((d) => d.id === opts.id);
+    if (!customExists) throw new Error(`Unknown document "${String(opts.id)}".`);
+  }
   const filePath = profileDocPath(globalRoot, opts.id);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   atomicWriteFile(filePath, opts.content.endsWith('\n') ? opts.content : `${opts.content}\n`);

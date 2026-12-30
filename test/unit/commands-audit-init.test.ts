@@ -307,3 +307,19 @@ test('runInit covers global/workspace/all scopes, imports, merging, conflicts, g
 
   spawnMock.mock.restore();
 });
+
+test('runAudit reports oversized skill descriptions, invalid directives, persona overrides, and rule size limits', (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/onesetup.config.json', { clients: ['antigravity', 'claude-code', 'windsurf'] });
+  s.write('.agents/AGENTS.md', '# Global\n<!-- onesetup:only codex -->\nUnclosed.\n');
+  s.write('.agents/skills/verbose/SKILL.md', `---\nname: verbose\ndescription: "${'d'.repeat(1_050)}"\n---\n\nBody.\n`);
+  s.write('.gemini/GEMINI.md', 'You are Hermes Agent, an intelligent AI assistant created by Nous Research.\n');
+  s.write('code/repo/.windsurf/rules/agents.md', `---\ntrigger: always_on\n---\n\n${'x'.repeat(6_050)}\n`);
+  s.write('code/repo/.windsurf/rules/extra.md', `---\ntrigger: glob\nglobs:\n  - "**/*.ts"\n---\n\nShort rule.\n`);
+
+  const res = runAudit({ ...s.opts, scope: 'all', quiet: true });
+  assert.ok(res.findings.some((f) => f.rule === 'invalid-directive' && f.severity === 'low'));
+  assert.ok(res.findings.some((f) => f.rule === 'skill-description-length' && f.severity === 'low'));
+  assert.ok(res.findings.some((f) => f.rule === 'persona-override' && f.severity === 'medium'));
+  assert.ok(res.findings.some((f) => f.rule === 'rule-size-limit' && f.severity === 'medium'));
+});

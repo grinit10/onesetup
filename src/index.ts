@@ -69,16 +69,42 @@ export { runMemory } from './commands/memory.js';
 export {
   getWatchStatus,
   listWatchedWorkspaces,
+  recordGlobalVersion,
+  refreshAutostart,
   runWatchLoop,
   setWatchEnabled,
   setWatchedWorkspace,
   startBackgroundWatcher,
   stopBackgroundWatcher,
   syncEverything,
+  upgradeWatcher,
 } from './commands/watch.js';
 
-// Profile templates, cross-agent memory merging, and sync planning
-export { DEFAULT_INSTRUCTION_PARTS, MEMORY_TARGET_LABELS, MEMORY_TARGETS, PROFILE_FILES, PROFILE_IDS, PROFILE_LABELS, PROFILE_TEMPLATES } from './core/profile.js';
+// Profile templates, cross-agent memory merging, best practices, and sync planning
+export {
+  CLIENT_IDS,
+  CLIENT_SPECS,
+  detectForeignPersona,
+  filterInstructionsForClient,
+  lintRenderedRules,
+  matchesClientTarget,
+  parseClientList,
+  prepareInstructionsForClient,
+  resolveClientInstructionParts,
+  stripForeignPersona,
+} from './core/best-practices.js';
+export {
+  DEFAULT_INSTRUCTION_PARTS,
+  formatInlinedScopedRules,
+  humanizeDocTitle,
+  MEMORY_TARGET_LABELS,
+  MEMORY_TARGETS,
+  parseInstructionDoc,
+  PROFILE_FILES,
+  PROFILE_IDS,
+  PROFILE_LABELS,
+  PROFILE_TEMPLATES,
+} from './core/profile.js';
 export { entryKey, mergeMemory, parseMarkdown, renderMarkdown, sectionCodec } from './core/memory.js';
 export type { MemoryEntry } from './core/memory.js';
 export { createScopePlan, runSync } from './commands/sync.js';
@@ -89,8 +115,10 @@ export { detectInstalledClients, detectWorkspaceClients } from './core/detect.js
 export { canMergeMarkdown, parseFrontmatter, renderFrontmatter } from './core/frontmatter.js';
 export { atomicWriteFile, isDirectory, readTextIfFile, uniquePath } from './core/fs-utils.js';
 export { findExecutable } from './core/exec.js';
-export { getConfigPath, isInitialized, resolveSettings } from './core/canonical.js';
+export { discoverCustomDocs, getConfigPath, isInitialized, resolveSettings } from './core/canonical.js';
 export { editJsonSection, readJsonFile } from './core/jsonc.js';
+export { isDesktopInstalledCli, isGlobalNpmCli, isInstalledCli } from './core/global-cli.js';
+export { compareSemver, getVersion, isOlderVersion, parseSemver } from './core/version.js';
 export { isInside, isSafeFileName } from './core/names.js';
 export { getClientPaths, resolveClaudeDesktopConfig, resolveHermesHome, resolveOpenClaw } from './core/paths.js';
 

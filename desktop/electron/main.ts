@@ -27,9 +27,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as service from './service.js';
 import { reportDesktopAdoption, showDesktopAdoption, startDesktopAnalytics } from './adoption.js';
-import { isDirectory, isInside, listWatchedWorkspaces, runWatchLoop } from 'onesetup';
+import { isDirectory, isInside, listWatchedWorkspaces, runWatchLoop, upgradeWatcher } from 'onesetup';
 import { getTerminalCommand, installTerminalCommandWithContext, refreshTerminalCommand, removeTerminalCommand, type TerminalCommandStatus } from './terminal-command.js';
 import { flushLogs, log } from './logger.js';
+import { createChangeWatcher } from './change-watcher.js';
+
+/**
+ * Watches the open setup's folders and tells every window when they change, so the UI updates
+ * after the background watcher, the CLI, or an editor writes a file. See `change-watcher.ts`.
+ */
+const changeWatcher = createChangeWatcher({
+  onChange: () => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('onesetup:changed');
+    }
+  },
+});
+
+/** Points {@link changeWatcher} at the global setup and at `workspace`'s `AGENTS.md` and `.agents/`. */
+function watchWorkspace(workspace: string): void {
+  const roots = service.getChangeRoots({ workspace });
+  changeWatcher.setRoots([
+    { dir: roots.globalRoot, recursive: true },
+    { dir: roots.workspaceRoot, recursive: true },
+    { dir: roots.workspace, recursive: false, only: ['AGENTS.md'] },
+  ]);
+}
 
 /** Directory containing the compiled `main.js` file (`desktop/dist-electron`). */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -266,6 +289,13 @@ function registerIpc(): void {
     return picked;
   });
 
+  // The window says which project it shows; only an existing absolute folder is accepted.
+  handle('onesetup:watchWorkspace', (_e, workspace: unknown) => {
+    if (typeof workspace !== 'string' || !path.isAbsolute(workspace) || !isDirectory(workspace)) return false;
+    watchWorkspace(path.resolve(workspace));
+    return true;
+  });
+
   handle('onesetup:setTheme', (_e, theme: unknown) => {
     nativeTheme.themeSource = theme === 'light' || theme === 'dark' ? theme : 'system';
   });
@@ -409,6 +439,13 @@ app.whenReady().then(async () => {
   }
   await createMainWindow();
   log.info('main window loaded');
+  if (app.isPackaged && !isSmokeTest) {
+    // Restarting an older background watcher can wait a few seconds for it to exit,
+    // so it runs after the window is up instead of delaying the first paint.
+    void upgradeWatcher({ command: watcherCommand }).catch((err: unknown) => {
+      console.error('The background watcher could not be upgraded:', err);
+    });
+  }
 
   // macOS keeps apps alive when all windows close; clicking the dock icon recreates the window.
   app.on('activate', () => {
@@ -421,6 +458,7 @@ app.whenReady().then(async () => {
 // Send buffered PostHog log lines once before quitting, waiting at most a couple of seconds.
 let logsFlushed = false;
 app.on('before-quit', (event) => {
+  changeWatcher.close();
   if (logsFlushed) return;
   logsFlushed = true;
   event.preventDefault();

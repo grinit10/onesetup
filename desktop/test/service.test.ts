@@ -17,6 +17,7 @@ import {
   getHandoffAndMemory,
   getHooksAndSubagents,
   getMcpServers,
+  getMemoryPage,
   getRules,
   getSessions,
   getSkills,
@@ -31,6 +32,8 @@ import {
   restoreSnapshot,
   setContextSetting,
   saveMemoryFile,
+  saveMemorySettings,
+  saveProfileDoc,
   saveRules,
   saveSubagent,
   setAutoCapture,
@@ -145,12 +148,21 @@ test('restoring one file keeps its exact bytes', (t) => {
   assert.deepEqual(fs.readFileSync(targetPath), before);
 });
 
-test('the global Claude rules preview includes the profile that sync writes', (t) => {
-  const opts = { ...sandbox(t), scope: 'global' as const, clientsArg: 'claude-code' };
+test('global rules previews strip foreign persona lines across coding tools and match sync output', (t) => {
+  const opts = { ...sandbox(t), scope: 'global' as const, clientsArg: 'claude-code,antigravity' };
   initScope(opts);
-  fs.writeFileSync(path.join(opts.root, 'SOUL.md'), '# Soul\n\nKeep examples short.\n');
-  const preview = getRules(opts).previews.claude;
-  assert.match(preview, /Keep examples short/);
+  fs.writeFileSync(
+    path.join(opts.root, 'SOUL.md'),
+    '# Soul\n\nYou are Hermes Agent, an intelligent AI assistant created by Nous Research.\nKeep answers concise.\n'
+  );
+  const rules = getRules(opts);
+  const preview = rules.previews.claude;
+  assert.doesNotMatch(preview, /Hermes Agent/);
+  assert.match(preview, /Keep answers concise\./);
+  assert.deepEqual(rules.warnings.claude, []);
+  assert.doesNotMatch(rules.previews.antigravity, /Hermes Agent/);
+  assert.match(rules.previews.antigravity, /Keep answers concise\./);
+  assert.deepEqual(rules.warnings.antigravity, []);
   syncNow(opts);
   assert.equal(fs.readFileSync(path.join(opts.home, '.claude', 'CLAUDE.md'), 'utf8'), preview);
 });
@@ -584,4 +596,27 @@ test('every page still loads when folders and files are swapped', (t) => {
   assert.equal(getHandoffAndMemory(opts).handoff, '');
   assert.deepEqual(listBackups(opts), []);
   assert.throws(() => saveRules({ ...opts, content: '# New\n' }), /AGENTS\.md is a folder/);
+});
+
+test('getMemoryPage discovers custom global instruction docs and supports editing/toggling them', (t) => {
+  const opts = { ...sandbox(t), scope: 'global' as const, clientsArg: 'claude-code,antigravity' };
+  initScope(opts);
+  const keyJobPath = path.join(opts.root, 'key-job.md');
+  fs.writeFileSync(keyJobPath, '---\ntitle: Key Job\n---\nShip small verified changes.\n');
+
+  const page = getMemoryPage(opts);
+  const customDoc = page.docs.find((d) => d.id === 'key-job');
+  assert.ok(customDoc);
+  assert.equal(customDoc.path, keyJobPath);
+  assert.equal(page.partLabels['key-job'], 'Key Job (key-job.md)');
+  assert.ok(page.settings.instructions.includes('key-job'));
+
+  const syncRes = saveProfileDoc({ ...opts, id: 'key-job', content: '---\ntitle: Key Job\n---\nShip clean TypeScript.\n' });
+  assert.equal(syncRes.exitCode, 0);
+  assert.match(fs.readFileSync(path.join(opts.home, '.claude', 'CLAUDE.md'), 'utf8'), /Ship clean TypeScript\./);
+
+  saveMemorySettings({ ...opts, settings: { instructions: ['soul', 'user'] } });
+  assert.doesNotMatch(fs.readFileSync(path.join(opts.home, '.claude', 'CLAUDE.md'), 'utf8'), /Ship clean TypeScript\./);
+  assert.throws(() => saveProfileDoc({ ...opts, id: '../evil', content: 'nope' }), /Unknown document/);
+  assert.throws(() => saveProfileDoc({ ...opts, id: 'does-not-exist', content: 'nope' }), /Unknown document/);
 });

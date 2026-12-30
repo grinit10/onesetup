@@ -1,6 +1,6 @@
 {
   "name": "onesetup",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Continue unfinished work in another AI coding agent with one command, and keep one setup for all of them: Claude, Codex, Cursor, Antigravity, Copilot, OpenCode, and Devin.",
   "type": "module",
   "license": "MIT",
@@ -52,6 +52,8 @@
     "prepublishOnly": "npm run typecheck && npm run lint && npm test",
     "benchmark": "npm run build && node benchmark/run.mjs",
     "benchmark:existing": "npm run build && node benchmark/existing.mjs",
+    "check:upstream": "npm run build && node scripts/check-upstream-specs.mjs",
+    "check:upstream:offline": "npm run build && node scripts/check-upstream-specs.mjs --offline",
     "desktop:install": "npm --prefix desktop install",
     "desktop:dev": "npm run build && npm --prefix desktop run dev",
     "desktop:build": "npm run build && npm --prefix desktop run build",
