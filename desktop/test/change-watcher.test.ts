@@ -27,6 +27,8 @@ test('a burst of changes reports once, ignored files and other names do not repo
   const agents = path.join(tmp, '.agents');
   fs.mkdirSync(path.join(agents, '.state'), { recursive: true });
   fs.mkdirSync(path.join(agents, 'skills', 'a'), { recursive: true });
+  const lock = path.join(agents, '.state', 'watch.lock');
+  fs.writeFileSync(lock, '{}');
 
   let calls = 0;
   const watcher = createChangeWatcher({ onChange: () => (calls += 1), debounceMs: 80 });
@@ -38,7 +40,8 @@ test('a burst of changes reports once, ignored files and other names do not repo
   ]);
   await pause(100);
 
-  fs.writeFileSync(path.join(agents, '.state', 'watch.lock'), '{}');
+  const heartbeat = new Date();
+  fs.utimesSync(lock, heartbeat, heartbeat);
   fs.writeFileSync(path.join(tmp, 'README.md'), 'not watched');
   await pause(250);
   assert.equal(calls, 0, 'heartbeat and unrelated files do not reload');
