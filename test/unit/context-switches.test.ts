@@ -204,3 +204,82 @@ test('the shell runner refuses unknown programs, other clients\' extra commands,
   assert.match(version.stdout, /^git version /);
   assert.equal(run('claude-code', 'read', 'a.txt', '--', 'git', '--version').stdout, version.stdout);
 });
+
+test('auto-mode and per-agent switches persist, update only affected hooks, and report Codex approval state', async (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/context.json', { enabled: true, shell: false });
+  s.write('.claude/settings.json', {});
+  s.write('.codex/hooks.json', {});
+  await changeContext({ ...base, subcommand: 'on', clientsArg: 'claude-code,codex' }, s.opts);
+
+  const initial = readContextSettings(s.opts);
+  assert.equal(initial.autoMode, false);
+  const codexInitial = initial.clients.find((entry) => entry.client === 'codex')!;
+  assert.equal(codexInitial.detected, true);
+  assert.equal(codexInitial.enabled, true);
+  assert.equal(codexInitial.approval, 'needs-approval');
+  assert.match((await changeContext({ ...base, subcommand: 'status' }, s.opts)).lines.join('\n'), /run \/hooks in Codex to approve/);
+
+  s.write('.codex/config.toml', '[hooks.state."codex:PreToolUse:0"]\n');
+  assert.equal(readContextSettings(s.opts).clients.find((entry) => entry.client === 'codex')?.approval, 'needs-approval');
+
+  s.write('.codex/config.toml', '[hooks.state."codex:PreToolUse:0"]\ntrusted_hash = "sha256:abc"\n');
+  assert.equal(readContextSettings(s.opts).clients.find((entry) => entry.client === 'codex')?.approval, 'approved');
+
+  // auto-mode updates context.json and refreshes optimizer.mjs without disturbing other agents.
+  const autoOn = await changeContext({ ...base, subcommand: 'enable', value: 'auto-mode' }, s.opts);
+  assert.match(autoOn.lines.join('\n'), /Turned on: auto-mode/);
+  assert.equal(s.readJson('.agents/context.json').autoMode, true);
+  assert.equal(readContextSettings(s.opts).autoMode, true);
+  assert.match(s.read('.agents/hooks/onesetup-context/optimizer.mjs'), /config\.autoMode !== true/);
+
+  // Turning off one agent removes only that agent's hooks.
+  const codexOff = await changeContext({ ...base, subcommand: 'disable', value: 'codex' }, s.opts);
+  assert.match(codexOff.lines.join('\n'), /Turned off: codex/);
+  assert.equal((s.readJson('.agents/context.json').clients as Record<string, boolean>).codex, false);
+  assert.doesNotMatch(s.read('.codex/hooks.json'), /onesetup-context/);
+  assert.match(s.read('.claude/settings.json'), /claude-code-native\.mjs/);
+  assert.equal(readContextSettings(s.opts).clients.find((entry) => entry.client === 'codex')?.approval, null);
+
+  // Turning Codex back on re-registers its hooks and sets clients.codex back to true.
+  await changeContext({ ...base, subcommand: 'enable', value: 'codex' }, s.opts);
+  assert.equal((s.readJson('.agents/context.json').clients as Record<string, boolean>).codex, true);
+  assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
+
+  // Explicit `context on --clients codex` also re-enables a previously disabled agent.
+  await changeContext({ ...base, subcommand: 'disable', value: 'codex' }, s.opts);
+  assert.equal((s.readJson('.agents/context.json').clients as Record<string, boolean>).codex, false);
+  await changeContext({ ...base, subcommand: 'on', clientsArg: 'codex' }, s.opts);
+  assert.equal((s.readJson('.agents/context.json').clients as Record<string, boolean>).codex, true);
+  assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
+});
+
+test('disabling a feature and an agent together keeps the agent disabled', async (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/context.json', { enabled: true, shell: false });
+  s.write('.claude/settings.json', {});
+  s.write('.codex/hooks.json', {});
+  await changeContext({ ...base, subcommand: 'on', clientsArg: 'claude-code,codex' }, s.opts);
+
+  await changeContext({ ...base, subcommand: 'disable', value: 'native,codex' }, s.opts);
+  const saved = s.readJson('.agents/context.json');
+  assert.equal(saved.native, false);
+  assert.equal((saved.clients as Record<string, boolean>).codex, false);
+  assert.doesNotMatch(s.read('.claude/settings.json'), /claude-code-native\.mjs/);
+  assert.doesNotMatch(s.read('.codex/hooks.json'), /onesetup-context/);
+});
+
+test('context on auto-select includes manually enabled agents even when undetected', async (t) => {
+  const s = createSandbox(t);
+  const env = Object.fromEntries(Object.entries(s.opts.env).filter(([name]) => !/^path$/iu.test(name)));
+  const isolatedOpts = { ...s.opts, env: { ...env, PATH: '' } };
+  s.write('.agents/context.json', { enabled: true, clients: { cursor: true } });
+  let installCalls = 0;
+  const result = await changeContext(
+    { ...base, subcommand: 'on' },
+    isolatedOpts,
+    { installRtk: () => { installCalls += 1; return Promise.resolve(false); } },
+  );
+  assert.equal(installCalls, 1);
+  assert.doesNotMatch(result.lines.join('\n'), /No selected agents support context optimization/);
+});

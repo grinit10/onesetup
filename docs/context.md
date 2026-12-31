@@ -58,7 +58,8 @@ The Git display commands are plain `git status`, `git diff`, `git diff --stat`,
 and `git log --oneline` with an optional count from `-1` to `-99`.
 Use `git --no-pager diff` when you want the original diff output.
 Agent permission rules still apply, and a client may ask for confirmation
-on the rewritten command. Claude Code auto mode receives the original command.
+on the rewritten command. Claude Code auto mode receives the original command
+unless you opt in with `auto-mode`.
 If a client already has a user-level RTK rewrite hook, Onesetup skips registering
 its shell hook for that client.
 
@@ -68,16 +69,23 @@ its shell hook for that client.
 onesetup context disable tests build     # stop shortening test and build output
 onesetup context enable tests            # shorten test output again
 onesetup context disable native          # keep log previews and MCP folding off
+onesetup context enable auto-mode        # allow shell rewrites in Claude Code auto mode
+onesetup context disable codex           # remove Onesetup context hooks from Codex
 onesetup context disable commands        # turn every command group off
 onesetup context status                  # see what is on
 ```
 
-The names are `shell`, `native`, and `metrics`, plus the group names above.
+The names are `shell`, `native`, `metrics`, `auto-mode`, the agent IDs
+(`claude-code`, `codex`, `cursor`), and the group names above.
 `commands` stands for every group. A group change is read the next time an agent
-runs a command, so nothing needs a restart. Turning `shell`, `native`, or `metrics`
-on or off also updates the agents' hooks, so restart your agents afterwards.
+runs a command, so nothing needs a restart. Turning `auto-mode` on or off
+applies on the next Claude Code command (without returning an `allow` override
+to Claude Code's auto-mode classifier, which may still reject rewritten
+commands). Turning `shell`, `native`, `metrics`, or an agent on or off updates
+the agents' hooks, so restart affected agents afterwards.
 Add `--diff` to preview. In the desktop app, **Shorter tool output** on Home has the
-same switches.
+same switches, plus an **Install shell backend** button when RTK is missing and a
+Codex `/hooks` approval indicator with a **Copy /hooks** action.
 
 Claude Code log previews apply to whole-file reads. Use a Read offset and limit
 to get the original lines. A log passes through if its omitted section contains
@@ -97,13 +105,16 @@ The defaults after enabling are equivalent to:
   "shell": true,
   "native": true,
   "metrics": true,
+  "autoMode": false,
+  "clients": { "claude-code": true, "codex": true, "cursor": true },
   "minBytes": 8192,
   "logPreviewLines": 80,
   "commands": { "git": true, "github": true, "files": true, "tests": true, "build": true, "lint": true, "infra": true }
 }
 ```
 
-You can edit the file or use `onesetup context enable|disable`. A group left out of `commands` is on.
+You can edit the file or use `onesetup context enable|disable`. A group or agent
+left out of `commands` or `clients` is on, and `autoMode` defaults to `false`.
 Change `shell` or `native` to turn off one reducer. The minimum accepted
 `minBytes` is 4096 and the minimum preview length is 20 lines. Run
 `onesetup context on` to refresh the registered hooks after changing

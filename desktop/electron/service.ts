@@ -114,7 +114,8 @@ export function getContextSettings(opts: Pick<BaseServiceOpts, 'home' | 'platfor
 
 /**
  * Turns one context setting on or off. `name` is `enabled` for the main switch, or one of the names that
- * `onesetup context enable` accepts. Anything else is rejected before it reaches the settings file.
+ * `onesetup context enable` accepts (`shell`, `native`, `metrics`, `auto-mode`, agent IDs, or command groups).
+ * Anything else is rejected before it reaches the settings file.
  */
 export async function setContextSetting(
   opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> & { name: string; enabled: boolean },

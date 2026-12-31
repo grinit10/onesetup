@@ -263,7 +263,8 @@ function shellResult(client, input, version, config) {
   if (input?.hook_event_name !== event || !(cursor ? tool === 'Shell' : tool === 'Bash' || (client === 'claude-code' && tool === 'PowerShell'))) return null;
   const args = input.tool_input;
   if (client === 'codex' && !['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'].includes(input.permission_mode)) return null;
-  if (client === 'claude-code' && input.permission_mode === 'auto') return null;
+  const claudeAuto = client === 'claude-code' && input.permission_mode === 'auto';
+  if (claudeAuto && config.autoMode !== true) return null;
   let executable;
   const lookup = () => (executable ??= rtkExecutable(version) ?? null);
   const plan = planShell({ client, command: args?.command, config, platform: runtime.platform, executable: lookup });
@@ -279,7 +280,7 @@ function shellResult(client, input, version, config) {
   if (cursor) return { permission: 'allow', updated_input: updatedInput };
   return { hookSpecificOutput: {
     hookEventName: 'PreToolUse', updatedInput,
-    ...(plan.allow ? { permissionDecision: 'allow' } : {}),
+    ...(plan.allow && !claudeAuto ? { permissionDecision: 'allow' } : {}),
   } };
 }
 

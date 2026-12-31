@@ -23,6 +23,14 @@ export const CONTEXT_COMMAND_CATEGORIES: readonly ContextCommandCategory[] = [
 
 export type ContextCommandCategoryId = ContextCommandCategory['id'];
 
+/** The supported agents for user-level context optimization hooks. */
+export const CONTEXT_CLIENTS = ['claude-code', 'codex', 'cursor'] as const;
+export type ContextClient = (typeof CONTEXT_CLIENTS)[number];
+
+export function isContextClient(value: unknown): value is ContextClient {
+  return (CONTEXT_CLIENTS as readonly string[]).includes(value as string);
+}
+
 /** The separate parts of context optimization that can each be turned off. */
 export const CONTEXT_FEATURES = ['shell', 'native', 'metrics'] as const;
 export type ContextFeature = (typeof CONTEXT_FEATURES)[number];
@@ -43,5 +51,10 @@ export function isCategoryAvailable(id: ContextCommandCategoryId, platform: Node
 
 /** Every name that `onesetup context enable|disable` accepts. */
 export function contextSwitchNames(): string[] {
-  return [...CONTEXT_FEATURES, ...CONTEXT_COMMAND_CATEGORIES.map((category) => category.id)];
+  return [
+    ...CONTEXT_FEATURES,
+    ...CONTEXT_COMMAND_CATEGORIES.map((category) => category.id),
+    'auto-mode',
+    ...CONTEXT_CLIENTS,
+  ];
 }

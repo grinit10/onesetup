@@ -435,6 +435,15 @@ test('the shell hook ignores events it should not touch', (t) => {
   assert.equal(fire(h, 'claude-code', 'shell', { ...bash('git status'), hook_event_name: 'PostToolUse' }), null);
   assert.equal(fire(h, 'claude-code', 'shell', { ...bash('git status'), tool_name: 'Edit' }), null);
   assert.equal(fire(h, 'claude-code', 'shell', { ...bash('git status'), permission_mode: 'auto' }), null);
+  h.config({ enabled: true, autoMode: true });
+  h.answer = rewriting({ 'npm run build': { status: 0, stdout: 'rtk npm run build\n' } });
+  const autoGit = fire(h, 'claude-code', 'shell', { ...bash('git status'), permission_mode: 'auto' })!.hookSpecificOutput!;
+  assert.match((autoGit.updatedInput as { command: string }).command, /claude-code git status$/);
+  assert.equal(autoGit.permissionDecision, undefined, 'auto mode never receives an allow override');
+  const autoBuild = fire(h, 'claude-code', 'shell', { ...bash('npm run build'), permission_mode: 'auto' })!.hookSpecificOutput!;
+  assert.match((autoBuild.updatedInput as { command: string }).command, /claude-code npm run build$/);
+  assert.equal(autoBuild.permissionDecision, undefined, 'auto mode never bypasses Claude Code classifier');
+  h.config({ enabled: true });
   assert.equal(fire(h, 'claude-code', 'shell', null), null);
   assert.equal(fire(h, 'claude-code', 'shell', { ...bash('git status'), tool_input: undefined }), null);
   assert.equal(fire(h, 'codex', 'shell', { ...bash('git status'), permission_mode: 'something-new' }), null);

@@ -20,7 +20,7 @@
  *   points to the permanent `APPIMAGE` or `PORTABLE_EXECUTABLE_FILE` path instead.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -293,6 +293,12 @@ function registerIpc(): void {
   handle('onesetup:watchWorkspace', (_e, workspace: unknown) => {
     if (typeof workspace !== 'string' || !path.isAbsolute(workspace) || !isDirectory(workspace)) return false;
     watchWorkspace(path.resolve(workspace));
+    return true;
+  });
+
+  handle('onesetup:copyText', (_e, text: unknown) => {
+    if (typeof text !== 'string' || text.length === 0 || text.length > 2048) return false;
+    clipboard.writeText(text);
     return true;
   });
 

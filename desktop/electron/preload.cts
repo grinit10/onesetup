@@ -102,6 +102,7 @@ contextBridge.exposeInMainWorld('onesetupApi', {
 
   // Native OS window helpers
   pickWorkspaceFolder: () => invoke<string | null>('onesetup:pickWorkspaceFolder'),
+  copyText: (text: string) => invoke<boolean>('onesetup:copyText', text),
   setTheme: (theme: unknown) => invoke<void>('onesetup:setTheme', theme),
   openPathInExplorer: (targetPath: string) => invoke<void>('onesetup:openPathInExplorer', targetPath),
 

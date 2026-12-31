@@ -51,16 +51,64 @@ const TESTS = {
       const panel = await element('section[aria-labelledby="context-settings"]');
       const state = (label) => panel.querySelector('[role=switch][aria-label="' + label + '"]');
       await until(() => state('Test runners'), 'the settings load');
-      const before = { main: state('Shorter tool output').getAttribute('aria-checked'), tests: state('Test runners').getAttribute('aria-checked'), files: state('Files and search').disabled };
+      const before = {
+        main: state('Shorter tool output').getAttribute('aria-checked'),
+        auto: state('Claude Code auto mode').getAttribute('aria-checked'),
+        codex: state('Codex').getAttribute('aria-checked'),
+        cursor: state('Cursor').getAttribute('aria-checked'),
+        tests: state('Test runners').getAttribute('aria-checked'),
+        files: state('Files and search').disabled,
+        codexNotice: panel.textContent.includes('Needs one-time approval in Codex'),
+      };
+      await click('Copy /hooks');
+      const copied = panel.textContent.includes('Copied /hooks');
+      const copyCalls = testCalls.of('copyText');
       state('Test runners').click();
       await until(() => state('Test runners').getAttribute('aria-checked') === 'false', 'tests switch turns off');
+      state('Claude Code auto mode').click();
+      await until(() => state('Claude Code auto mode').getAttribute('aria-checked') === 'true', 'auto mode turns on');
+      state('Cursor').click();
+      await until(() => state('Cursor').getAttribute('aria-checked') === 'true', 'cursor turns on');
+      state('Codex').click();
+      await until(() => state('Codex').getAttribute('aria-checked') === 'false', 'codex turns off');
+      const codexNoticeAfter = panel.textContent.includes('Needs one-time approval in Codex');
       const calls = testCalls.of('setContextSetting');
       state('Shorter command output').click();
       await until(() => !panel.querySelector('section[aria-label="Command groups"]'), 'groups hide when shell is off');
       state('Shorter tool output').click();
       await until(() => !panel.querySelector('[aria-label="Parts"]'), 'parts hide when the main switch is off');
-      return { before, calls, off: panel.textContent.includes('Turned off') };`);
-    assert.deepEqual(result, { before: { main: 'true', tests: 'true', files: true }, calls: [{ name: 'tests', enabled: false }], off: true });
+      return { before, copied, copyCalls, codexNoticeAfter, calls, off: panel.textContent.includes('Turned off') };`);
+    assert.deepEqual(result, {
+      before: { main: 'true', auto: 'false', codex: 'true', cursor: 'false', tests: 'true', files: true, codexNotice: true },
+      copied: true,
+      copyCalls: ['/hooks'],
+      codexNoticeAfter: false,
+      calls: [
+        { name: 'tests', enabled: false },
+        { name: 'auto-mode', enabled: true },
+        { name: 'cursor', enabled: true },
+        { name: 'codex', enabled: false },
+      ],
+      off: true,
+    });
+  },
+  'Home offers one-click context setup actions when backend, tracking, or optimization is off': async (run) => {
+    const result = await run(`
+      testFiles.setContextState({ shellBackend: 'missing', emptySavings: true, enabled: true, metrics: false });
+      await click('Install shell backend');
+      await click('Resume tracking');
+      testFiles.setContextState({ emptySavings: true, enabled: false, metrics: true });
+      await click('Turn on savings');
+      await until(() => document.querySelector('[role=switch][aria-label="Shorter tool output"]')?.getAttribute('aria-checked') === 'true', 'settings card updates with savings card');
+      testFiles.setContextState({ emptySavings: false, enabled: true, metrics: false });
+      await click('Resume tracking');
+      return testCalls.of('setContextSetting');`);
+    assert.deepEqual(result, [
+      { name: 'enabled', enabled: true },
+      { name: 'metrics', enabled: true },
+      { name: 'enabled', enabled: true },
+      { name: 'metrics', enabled: true },
+    ]);
   },
   'New Subagent starts with an empty form': async (run) => {
     assert.equal(await run(`await click('Hooks'); await click('New subagent'); return (await element('input[placeholder="security-auditor"]')).value;`), '');

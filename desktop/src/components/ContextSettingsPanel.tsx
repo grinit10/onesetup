@@ -2,12 +2,14 @@
  * Settings card for automatic context optimization on the "All projects" Home page.
  *
  * One main switch turns the feature on or off for every agent. Below it, each part (shorter shell output, trimmed
- * long results, savings tracking) and each group of shell commands can be switched on or off on its own.
+ * long results, savings tracking, Claude Code auto mode), each supported agent's hooks, and each group of shell
+ * commands can be switched on or off on its own.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveRevision } from '../live';
-import type { ContextSettingsView } from 'onesetup';
-import { card, Switch } from './ui';
+import type { ContextClientView, ContextSettingsView } from 'onesetup';
+import { AGENT_NAMES } from '../words';
+import { card, secondaryButton, Switch } from './ui';
 
 type Part = { name: 'shell' | 'native' | 'metrics'; label: string; about: string };
 
@@ -17,11 +19,36 @@ const PARTS: Part[] = [
   { name: 'metrics', label: 'Savings tracking', about: 'Keeps local counts for the savings card below. Nothing leaves your computer.' },
 ];
 
-export function ContextSettingsPanel() {
+function agentHasPossibleHooks(entry: ContextClientView, settings: ContextSettingsView): boolean {
+  const hasShell = settings.shell && settings.shellBackend === 'ready';
+  if (entry.client === 'claude-code') return hasShell || settings.native;
+  if (entry.client === 'codex') return hasShell || settings.metrics;
+  return hasShell;
+}
+
+function agentStatus(entry: ContextClientView, settings: ContextSettingsView): string {
+  if (entry.hooks.length > 0) {
+    const approved = entry.approval === 'approved' ? ' · Approved in Codex' : '';
+    return `Hooks registered: ${entry.hooks.join(', ')}${approved}`;
+  }
+  if (!entry.enabled) return 'Turned off for this agent.';
+  if (entry.client === 'cursor' && settings.shell && settings.shellBackend === 'missing') {
+    return 'Waiting for shell backend to be installed.';
+  }
+  return entry.detected ? 'Installed, hooks not registered yet.' : 'Not detected on this computer.';
+}
+
+export function ContextSettingsPanel({ syncRevision = 0, onChanged }: { syncRevision?: number; onChanged?: () => void } = {}) {
   const [settings, setSettings] = useState<ContextSettingsView | null>(null);
   const revision = useLiveRevision();
   const [busy, setBusy] = useState(false);
+  const [copiedHooks, setCopiedHooks] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -30,19 +57,44 @@ export function ContextSettingsPanel() {
       (err: unknown) => { if (active) setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) }); },
     );
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, syncRevision]);
+
+  const clearCopied = () => {
+    if (copyTimer.current) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = null;
+    }
+    setCopiedHooks(false);
+  };
 
   const change = async (name: string, enabled: boolean, done: string) => {
     setBusy(true);
     setStatus(null);
+    if (name === 'codex' || name === 'enabled') clearCopied();
     try {
       const result = await window.onesetupApi.setContextSetting({ name, enabled });
       setSettings(result.settings);
       setStatus({ kind: 'info', text: done });
+      onChanged?.();
     } catch (err) {
       setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const copyCodexHooks = async () => {
+    clearCopied();
+    const ok = await window.onesetupApi.copyText('/hooks').catch(() => false);
+    if (ok) {
+      setCopiedHooks(true);
+      copyTimer.current = setTimeout(() => {
+        copyTimer.current = null;
+        setCopiedHooks(false);
+      }, 2500);
+      setStatus({ kind: 'info', text: 'Copied /hooks. Paste it in Codex to review and approve the hooks.' });
+    } else {
+      setStatus({ kind: 'info', text: 'Open Codex and run /hooks to review and approve the hooks.' });
     }
   };
 
@@ -82,7 +134,65 @@ export function ContextSettingsPanel() {
                 />
               </li>
             ))}
+            <li className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-foreground">Claude Code auto mode</p>
+                <p className="text-xs text-muted-foreground">
+                  Allow shorter shell output while Claude Code is in auto mode. Claude’s own classifier still decides approval and may reject rewritten commands.
+                </p>
+              </div>
+              <Switch
+                label="Claude Code auto mode"
+                checked={settings.autoMode}
+                disabled={busy}
+                onChange={(next) => void change('auto-mode', next, next ? 'Turned on for Claude Code auto mode. Applies on the next command.' : 'Turned off for Claude Code auto mode.')}
+              />
+            </li>
           </ul>
+          <section aria-label="Agents" className="border-t border-border/35 pt-3">
+            <h3 className="text-xs font-semibold text-foreground">Agents</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Choose which supported agents have Onesetup context hooks registered. Restart an agent after changing its hooks.
+            </p>
+            <ul className="mt-2 space-y-2">
+              {settings.clients.map((entry) => {
+                const label = AGENT_NAMES[entry.client];
+                const checked = agentHasPossibleHooks(entry, settings) ? entry.hooks.length > 0 : entry.enabled;
+                const message = (next: boolean) => {
+                  if (!next) return `Turned off ${label}. Restart it so it picks up the change.`;
+                  return entry.client === 'codex'
+                    ? 'Registered Codex hooks. Open Codex and run /hooks once to approve them.'
+                    : `Turned on ${label}. Restart it so it picks up the change.`;
+                };
+                return (
+                  <li key={entry.client} className="space-y-2">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-medium text-foreground">{label}</p>
+                        <p className="text-xs text-muted-foreground">{agentStatus(entry, settings)}</p>
+                      </div>
+                      <Switch
+                        label={label}
+                        checked={checked}
+                        disabled={busy}
+                        onChange={(next) => void change(entry.client, next, message(next))}
+                      />
+                    </div>
+                    {entry.client === 'codex' && entry.approval === 'needs-approval' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2">
+                        <p className="text-xs text-warning">
+                          Needs one-time approval in Codex: open Codex and run <code className="font-mono text-foreground">/hooks</code>.
+                        </p>
+                        <button type="button" className={secondaryButton} disabled={busy} onClick={() => void copyCodexHooks()}>
+                          {copiedHooks ? 'Copied /hooks' : 'Copy /hooks'}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
           {settings.shell && (
             <section aria-label="Command groups" className="border-t border-border/35 pt-3">
               <h3 className="text-xs font-semibold text-foreground">Which commands to shorten</h3>
@@ -90,7 +200,17 @@ export function ContextSettingsPanel() {
                 Claude Code can use every group. Codex and Cursor only shorten read-only git commands, so these switches don’t change them. A change applies to the next command, with no restart.
               </p>
               {settings.shellBackend === 'missing' && (
-                <p className="mt-1 text-xs text-warning">The shell program isn’t installed yet. Turn this switch off and on again, or run <code className="font-mono">onesetup context on</code>, to install it.</p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2">
+                  <p className="text-xs text-warning">The shell program isn’t installed yet.</p>
+                  <button
+                    type="button"
+                    className={secondaryButton}
+                    disabled={busy}
+                    onClick={() => void change('enabled', true, 'Installed shell backend and refreshed hooks. Restart your agents.')}
+                  >
+                    Install shell backend
+                  </button>
+                </div>
               )}
               <ul className="mt-2 space-y-2">
                 {settings.commands.map((group) => (
