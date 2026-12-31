@@ -544,7 +544,7 @@ export interface OnesetupApi {
   getContextSavings(): Promise<ContextSavingsReport>;
   /** Reads the main context-optimization switch, its parts, and which command groups are on. */
   getContextSettings(): Promise<ContextSettingsView>;
-  /** Turns one context setting on or off: `enabled` for the main switch, or `shell`, `native`, `metrics`, or a command group such as `tests`. */
+  /** Turns one context setting on or off: `enabled`, `shell`, `native`, `metrics`, `auto-mode`, an agent (`claude-code`, `codex`, `cursor`), or a command group such as `tests`. */
   setContextSetting(opts: { name: string; enabled: boolean }): Promise<{ settings: ContextSettingsView; messages: string[] }>;
   /** Reads overall setup status, detected clients, counts, and pending sync/doctor checks. */
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
@@ -679,6 +679,8 @@ export interface OnesetupApi {
   removeTerminalCommand(): Promise<TerminalCommandStatus>;
   /** Opens a native OS folder chooser dialog and returns the selected path, or `null` if cancelled. */
   pickWorkspaceFolder(): Promise<string | null>;
+  /** Copies a short plain-text string using the main-process clipboard. */
+  copyText(text: string): Promise<boolean>;
   /** Light or dark window frame; "system" follows the computer. */
   setTheme(theme: 'system' | 'light' | 'dark'): Promise<void>;
   /** Reveals a file or opens a folder in the OS file manager (Explorer / Finder). */

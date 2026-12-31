@@ -3,19 +3,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { CONTEXT_CLIENTS, getContextConfigPath, parseContextSettings, registeredContextHooks, writeContextPreference } from '../core/context.js';
 import {
-  CONTEXT_COMMAND_CATEGORIES, CONTEXT_FEATURES, contextSwitchNames, isContextCommandCategory, unavailableOnName, type ContextCommandCategoryId,
+  CONTEXT_COMMAND_CATEGORIES,
+  CONTEXT_FEATURES,
+  contextSwitchNames,
+  isContextClient,
+  isContextCommandCategory,
+  unavailableOnName,
+  type ContextClient,
+  type ContextCommandCategoryId,
 } from '../core/context-commands.js';
 import { installedRtk, installRtk, RTK_VERSION } from '../core/context-rtk.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { findExecutable } from '../core/exec.js';
 import { errorMessage, readTextIfFile } from '../core/fs-utils.js';
-import { editJsonSection, parseJsonObject } from '../core/jsonc.js';
+import { editJsonSection, isObject, parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import type { Plan } from '../core/plan.js';
-import type { CliOptions, PathResolveOptions } from '../types.js';
+import { parseToml } from '../core/toml.js';
+import type { ClientId, CliOptions, PathResolveOptions } from '../types.js';
 import { createScopePlan, planScope } from './sync.js';
-
-type ContextClient = (typeof CONTEXT_CLIENTS)[number];
 
 /** One command group as the CLI and the desktop app show it. */
 export interface ContextCommandGroupView {
@@ -30,18 +36,33 @@ export interface ContextCommandGroupView {
   unavailableOn: string | null;
 }
 
+/** Per-agent status shown in the CLI and the desktop app. */
+export interface ContextClientView {
+  client: ContextClient;
+  /** True when the agent is installed or on PATH. */
+  detected: boolean;
+  /** False when the user switched this agent off in `context.json`. */
+  enabled: boolean;
+  /** Hook modes currently registered in this agent's config file (`shell`, `native`, `usage`). */
+  hooks: string[];
+  /** Codex-only check for `[hooks.state]` trust entries in `~/.codex/config.toml`. */
+  approval: 'approved' | 'needs-approval' | null;
+}
+
 /** Everything the settings screen needs, read from `~/.agents/context.json` and the registered hooks. */
 export interface ContextSettingsView {
   enabled: boolean;
   shell: boolean;
   native: boolean;
   metrics: boolean;
+  /** Opt-in: allow shell command rewriting while Claude Code runs in auto mode. */
+  autoMode: boolean;
   /** `ONESETUP_CONTEXT_DISABLE=1` is set, so the hooks do nothing in this environment. */
   bypassed: boolean;
   /** Whether the RTK OSS program that shortens shell output is installed. */
   shellBackend: 'ready' | 'missing';
   commands: ContextCommandGroupView[];
-  clients: { client: ContextClient; hooks: string[] }[];
+  clients: ContextClientView[];
 }
 
 export type ContextChangeResult = { exitCode: number; lines: string[] };
@@ -52,6 +73,22 @@ export interface ContextDeps {
 }
 const REAL_DEPS: ContextDeps = { installRtk };
 
+function codexHookApproval(configTomlPath: string, hasHooks: boolean): 'approved' | 'needs-approval' | null {
+  if (!hasHooks) return null;
+  const raw = readTextIfFile(configTomlPath);
+  if (raw === null) return 'needs-approval';
+  try {
+    const parsed = parseToml(raw, configTomlPath);
+    if (isObject(parsed.hooks) && isObject(parsed.hooks.state) &&
+      Object.values(parsed.hooks.state).some((entry) => isObject(entry) && typeof entry.trusted_hash === 'string' && entry.trusted_hash.length > 0)) {
+      return 'approved';
+    }
+  } catch {
+    return 'needs-approval';
+  }
+  return 'needs-approval';
+}
+
 /** Read the current settings without changing anything. */
 export function readContextSettings(
   { home = os.homedir(), workspace = process.cwd(), platform = process.platform, env = process.env }: PathResolveOptions = {},
@@ -61,18 +98,30 @@ export function readContextSettings(
   const file = getContextConfigPath(root);
   const read = { read: readTextIfFile };
   const config = parseContextSettings(read.read(file), file);
+  const detectedClients = new Set(detectContextClients({ home, workspace, platform, env }));
   return {
     enabled: config.enabled === true,
     shell: config.shell !== false,
     native: config.native !== false,
     metrics: config.metrics !== false,
+    autoMode: config.autoMode === true,
     bypassed: env.ONESETUP_CONTEXT_DISABLE === '1',
     shellBackend: installedRtk(root, platform, process.arch, true) ? 'ready' : 'missing',
     commands: CONTEXT_COMMAND_CATEGORIES.map(({ id, label, description }) => {
       const unavailableOn = unavailableOnName(id, platform) ?? null;
       return { id, label, description, enabled: config.commands?.[id] !== false, available: unavailableOn === null, unavailableOn };
     }),
-    clients: CONTEXT_CLIENTS.map((client) => ({ client, hooks: registeredContextHooks({ paths, io: read }, client) })),
+    clients: CONTEXT_CLIENTS.map((client) => {
+      const hooks = registeredContextHooks({ paths, io: read }, client);
+      const approval = client === 'codex' ? codexHookApproval(paths.codex.global.configToml, hooks.length > 0) : null;
+      return {
+        client,
+        detected: detectedClients.has(client),
+        enabled: config.clients?.[client] !== false,
+        hooks,
+        approval,
+      };
+    }),
   };
 }
 
@@ -83,9 +132,11 @@ function statusLines(view: ContextSettingsView): string[] {
   lines.push(`  Shell filtering: ${shellFiltering}`);
   lines.push(`  Native result trimming: ${view.native ? 'on' : 'off'}`);
   lines.push(`  Savings tracking: ${view.metrics ? 'on' : 'off'}`);
+  lines.push(`  Claude Code auto mode: ${view.autoMode ? 'on' : 'off'}`);
   if (view.bypassed) lines.push('  Context hooks are bypassed in this environment.');
-  for (const { client, hooks } of view.clients) {
-    lines.push(`  ${client}: ${hooks.length ? hooks.join(', ') + ' hooks registered' : 'no Onesetup context hooks registered'}`);
+  for (const { client, hooks, approval } of view.clients) {
+    const suffix = approval === 'needs-approval' ? ' (run /hooks in Codex to approve)' : '';
+    lines.push(`  ${client}: ${hooks.length ? hooks.join(', ') + ' hooks registered' : 'no Onesetup context hooks registered'}${suffix}`);
   }
   lines.push('  Command groups (Claude Code uses all; Codex and Cursor use only git):');
   for (const group of view.commands) {
@@ -118,8 +169,17 @@ export async function runContext(
 /** Runs one context action and returns what to tell the user, so the CLI and desktop app share it. */
 export async function changeContext(
   opts: Pick<CliOptions, 'subcommand' | 'clientsArg' | 'dryRun' | 'diff' | 'scope'> & { value?: string },
+  pathOptions: PathResolveOptions = {},
+  deps: ContextDeps = REAL_DEPS,
+): Promise<ContextChangeResult> {
+  return changeContextInternal(opts, pathOptions, deps, false);
+}
+
+async function changeContextInternal(
+  opts: Pick<CliOptions, 'subcommand' | 'clientsArg' | 'dryRun' | 'diff' | 'scope'> & { value?: string },
   { home = os.homedir(), workspace = process.cwd(), platform = process.platform, env = process.env }: PathResolveOptions = {},
   deps: ContextDeps = REAL_DEPS,
+  preserveDisabledClients: boolean,
 ): Promise<ContextChangeResult> {
   const action = opts.subcommand || 'status';
   const lines: string[] = [];
@@ -141,11 +201,15 @@ export async function changeContext(
     const turnOn = action === 'enable';
     const patch: Record<string, unknown> = {};
     const commands: Record<string, boolean> = { ...config.commands };
+    const clients: Partial<Record<ContextClient, boolean>> = { ...config.clients };
     for (const name of names) {
       if ((CONTEXT_FEATURES as readonly string[]).includes(name)) patch[name] = turnOn;
+      else if (name === 'auto-mode') patch.autoMode = turnOn;
+      else if (isContextClient(name)) clients[name] = turnOn;
       else commands[name] = turnOn;
     }
-    if (names.some((name) => !(CONTEXT_FEATURES as readonly string[]).includes(name))) patch.commands = commands;
+    if (names.some((name) => isContextCommandCategory(name))) patch.commands = commands;
+    if (names.some((name) => isContextClient(name))) patch.clients = clients;
     const preview = opts.dryRun || opts.diff;
     const existing = read.read(file);
     const plan = createScopePlan({ scope: 'global', command: `context ${action}`, canonicalRoot: root, workspace, platform });
@@ -160,34 +224,83 @@ export async function changeContext(
       const where = isContextCommandCategory(name) ? unavailableOnName(name, platform) : undefined;
       if (where) lines.push(`  ${name} is saved but cannot run on ${where}: RTK needs the real Unix tools.`);
     }
-    const touchesHooks = names.some((name) => (CONTEXT_FEATURES as readonly string[]).includes(name));
+    const touchedFeatures = names.some((name) => (CONTEXT_FEATURES as readonly string[]).includes(name));
+    const touchedAutoMode = names.includes('auto-mode');
+    const touchedClients = names.filter(isContextClient);
+    const touchesHooks = touchedFeatures || touchedClients.length > 0;
     if (!config.enabled) {
       lines.push('  Context optimization itself is off. Run "onesetup context on" to use these settings.');
     } else if (touchesHooks && !preview) {
       // Turning something off only touches agents that have hooks. Turning something on also reaches detected agents,
       // because the last hook of an agent may be the one that was just turned off.
       const registered = CONTEXT_CLIENTS.filter((client) => registeredContextHooks({ paths, io: read }, client).length > 0);
-      const targets = turnOn ? CONTEXT_CLIENTS.filter((client) => registered.includes(client) || detectContextClients({ home, platform, env, workspace }).includes(client)) : registered;
+      const detected = turnOn && touchedFeatures ? detectContextClients({ home, platform, env, workspace }) : [];
+      const targetSet = new Set<ContextClient>(touchedClients);
+      if (touchedFeatures) {
+        for (const client of turnOn ? [...registered, ...detected] : registered) {
+          if (!turnOn || clients[client] !== false) targetSet.add(client);
+        }
+      }
+      const targets = CONTEXT_CLIENTS.filter((client) => targetSet.has(client));
       if (targets.length > 0) {
         try {
-          const refreshed = await changeContext({ ...opts, subcommand: 'on', clientsArg: targets.join(','), dryRun: false, diff: false }, { home, workspace, platform, env }, deps);
-          lines.push(...refreshed.lines.slice(1));
+          if (turnOn || touchedFeatures) {
+            const refreshed = await changeContextInternal(
+              { ...opts, subcommand: 'on', clientsArg: targets.join(','), dryRun: false, diff: false },
+              { home, workspace, platform, env },
+              deps,
+              true,
+            );
+            lines.push(...refreshed.lines.slice(1));
+          } else {
+            const { plan: clientPlan, warnings: clientWarnings } = planScope('global', {
+              home, platform, env, workspace, clientsArg: targets.join(','), contextClients: targets, check: false, adopt: false, command: 'context disable',
+            });
+            clientPlan.apply();
+            for (const warning of clientWarnings) lines.push(`  ${warning}`);
+            lines.push('  Restart the affected agents so they pick up the change.');
+          }
         } catch (error) {
           // The setting is already saved, so say so instead of leaving the user to guess.
           throw new Error(`Turned ${turnOn ? 'on' : 'off'}: ${names.join(', ')} (saved), but the agents' hooks could not be refreshed: ${error instanceof Error ? error.message : String(error)}\nRun "onesetup context on" to retry.`, { cause: error });
         }
       } else lines.push('  No agent has Onesetup context hooks yet. Run "onesetup context on" to register them.');
     } else if (touchesHooks) lines.push('  The agents\' hooks would also be refreshed.');
-    else if (!preview) lines.push('  Takes effect on the next command an agent runs. No restart needed.');
+    else if (touchedAutoMode && !preview) {
+      if (registeredContextHooks({ paths, io: read }, 'claude-code').length > 0) {
+        try {
+          const { plan: runtimePlan, warnings: runtimeWarnings } = planScope('global', {
+            home, platform, env, workspace, clientsArg: 'claude-code', contextClients: ['claude-code'], check: false, adopt: false, command: `context ${action}`,
+          });
+          runtimePlan.apply();
+          for (const warning of runtimeWarnings) lines.push(`  ${warning}`);
+          lines.push('  Takes effect on the next command Claude Code runs. No restart needed.');
+        } catch (error) {
+          throw new Error(`Turned ${turnOn ? 'on' : 'off'}: ${names.join(', ')} (saved), but the agents' hooks could not be refreshed: ${error instanceof Error ? error.message : String(error)}\nRun "onesetup context on" to retry.`, { cause: error });
+        }
+      } else {
+        lines.push('  Takes effect once Claude Code hooks are registered.');
+      }
+    } else if (!preview) lines.push('  Takes effect on the next command an agent runs. No restart needed.');
     return { exitCode: 0, lines };
   }
 
   const enable = action === 'on';
   const preview = opts.dryRun || opts.diff;
   const autoSelect = enable && (!opts.clientsArg || opts.clientsArg === 'auto');
-  const selection = autoSelect ? { clientsArg: '', contextClients: detectContextClients({ home, platform, env, workspace }) } : { clientsArg: opts.clientsArg };
+  const autoTargets = autoSelect
+    ? (() => {
+      const detected = detectContextClients({ home, platform, env, workspace });
+      return CONTEXT_CLIENTS.filter((client) => detected.includes(client) || config.clients?.[client] === true);
+    })()
+    : [];
+  const selection = autoSelect ? { clientsArg: '', contextClients: autoTargets } : { clientsArg: opts.clientsArg };
+  const reEnableContextClients = enable && !autoSelect && !preserveDisabledClients
+    ? opts.clientsArg.split(',').map((id) => id.trim()).filter((id): id is ClientId => isContextClient(id))
+    : undefined;
   const prepare = () => planScope('global', {
     home, platform, env, workspace, ...selection, check: false, adopt: false, command: `context ${action}`, contextEnabled: enable,
+    ...(reEnableContextClients?.length ? { reEnableContextClients } : {}),
   });
   let prepared = prepare();
   const needsShell = enable && config.shell !== false && prepared.adapters.length > 0 && !installedRtk(root, platform, process.arch, true);

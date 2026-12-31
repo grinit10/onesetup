@@ -53,9 +53,12 @@ export { runAutoCapture } from './commands/auto-capture.js';
 export { runDetect } from './commands/detect.js';
 export {
   changeContext, enableDefaultContext, readContextSettings,
-  type ContextChangeResult, type ContextCommandGroupView, type ContextSettingsView,
+  type ContextChangeResult, type ContextClientView, type ContextCommandGroupView, type ContextSettingsView,
 } from './commands/context.js';
-export { CONTEXT_COMMAND_CATEGORIES, contextSwitchNames, type ContextCommandCategory } from './core/context-commands.js';
+export {
+  CONTEXT_CLIENTS, CONTEXT_COMMAND_CATEGORIES, contextSwitchNames, isContextClient,
+  type ContextClient, type ContextCommandCategory,
+} from './core/context-commands.js';
 export { runDoctor } from './commands/doctor.js';
 export { runHandoff } from './commands/handoff.js';
 export { runInit } from './commands/init.js';

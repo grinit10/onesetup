@@ -77,13 +77,24 @@ test('desktop context settings change one switch at a time and reject names the 
   fs.writeFileSync(path.join(root, 'context.json'), '{"enabled":true,"shell":false,"minBytes":9000}');
   const opts = { home, env };
   const first = getContextSettings(opts);
-  assert.deepEqual([first.enabled, first.shell, first.native, first.metrics], [true, false, true, true]);
+  assert.deepEqual([first.enabled, first.shell, first.native, first.metrics, first.autoMode], [true, false, true, true, false]);
   assert.ok(first.commands.every((group) => group.enabled));
+  assert.deepEqual(first.clients.map((entry) => entry.client), ['claude-code', 'codex', 'cursor']);
+
+  const autoOn = await setContextSetting({ ...opts, name: 'auto-mode', enabled: true });
+  assert.equal(autoOn.settings.autoMode, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')).autoMode, true);
+
+  const codexOff = await setContextSetting({ ...opts, name: 'codex', enabled: false });
+  assert.equal(codexOff.settings.clients.find((entry) => entry.client === 'codex')?.enabled, false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')).clients.codex, false);
 
   const turnedOff = await setContextSetting({ ...opts, name: 'tests', enabled: false });
   assert.equal(turnedOff.settings.commands.find((group) => group.id === 'tests')?.enabled, false);
   assert.equal(turnedOff.settings.commands.find((group) => group.id === 'build')?.enabled, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')), { enabled: true, shell: false, minBytes: 9000, commands: { tests: false } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'context.json'), 'utf8')), {
+    enabled: true, shell: false, minBytes: 9000, autoMode: true, clients: { codex: false }, commands: { tests: false },
+  });
 
   const off = await setContextSetting({ ...opts, name: 'enabled', enabled: false });
   assert.equal(off.settings.enabled, false);

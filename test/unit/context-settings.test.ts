@@ -16,8 +16,8 @@ test('settings parsing accepts a missing file, a byte-order mark and every valid
   assert.deepEqual(parseContextSettings(null, 'context.json'), {});
   assert.deepEqual(parse('\uFEFF{"enabled":true}'), { enabled: true });
   assert.deepEqual(
-    parse({ enabled: true, shell: false, native: false, metrics: false, commands: { git: false }, minBytes: 4096, logPreviewLines: 20 }),
-    { enabled: true, shell: false, native: false, metrics: false, commands: { git: false }, minBytes: 4096, logPreviewLines: 20 },
+    parse({ enabled: true, shell: false, native: false, metrics: false, autoMode: true, clients: { codex: false, cursor: true }, commands: { git: false }, minBytes: 4096, logPreviewLines: 20 }),
+    { enabled: true, shell: false, native: false, metrics: false, autoMode: true, clients: { codex: false, cursor: true }, commands: { git: false }, minBytes: 4096, logPreviewLines: 20 },
   );
   assert.equal(getContextConfigPath('/root'), path.join('/root', 'context.json'));
 });
@@ -25,7 +25,10 @@ test('settings parsing accepts a missing file, a byte-order mark and every valid
 test('settings parsing explains what is wrong with the file', () => {
   assert.throws(() => parse('{ nope'), /Cannot use context\.json: expected valid JSON\./);
   for (const bad of ['[]', 'null', '5', '"text"']) assert.throws(() => parse(bad), /expected a JSON object/, bad);
-  for (const name of ['enabled', 'shell', 'native', 'metrics']) assert.throws(() => parse({ [name]: 'yes' }), new RegExp(`"${name}" must be true or false`));
+  for (const name of ['enabled', 'shell', 'native', 'metrics', 'autoMode']) assert.throws(() => parse({ [name]: 'yes' }), new RegExp(`"${name}" must be true or false`));
+  assert.throws(() => parse({ clients: ['codex'] }), /"clients" must be an object/);
+  assert.throws(() => parse({ clients: { gemini: false } }), /"clients\.gemini" is not a supported context agent/);
+  assert.throws(() => parse({ clients: { codex: 'no' } }), /"clients\.codex" must be true or false/);
   assert.throws(() => parse({ minBytes: 4095 }), /"minBytes" must be an integer of at least 4096/);
   assert.throws(() => parse({ minBytes: 5000.5 }), /"minBytes" must be an integer/);
   assert.throws(() => parse({ minBytes: '9000' }), /"minBytes" must be an integer/);

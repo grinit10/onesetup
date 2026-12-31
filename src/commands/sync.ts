@@ -98,6 +98,7 @@ export function planScope(
     clientsArg: string; check: boolean; adopt: boolean; command: string;
     contextEnabled?: boolean;
     contextClients?: readonly ClientId[];
+    reEnableContextClients?: readonly ClientId[];
   }
 ): ScopePlan {
   const { home, platform, env, workspace, clientsArg, check, adopt, command, contextEnabled } = options;
@@ -156,7 +157,7 @@ export function planScope(
     memory: { gemini: null },
   };
   if (scope === 'global') {
-    const contextHooks = planContext(ctx, adapters.map((a) => a.id), contextEnabled, !contextOnly);
+    const contextHooks = planContext(ctx, adapters.map((a) => a.id), contextEnabled, !contextOnly, options.reEnableContextClients);
     if (contextHooks === null) preserveContextHooks = true;
     else if (contextOnly) canonical.hooksManifest.hooks = contextHooks;
     else canonical.hooksManifest.hooks.push(...contextHooks);

@@ -102,6 +102,9 @@ function amount(part: SetupPart, own: number, shared: number | null): string {
 export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSyncNow, onMergeConflict, notify }: OverviewPageProps) {
   /** Whether the user has previously dismissed the "How Onesetup works" banner. */
   const [introSeen, setIntroSeen] = useState(() => localStorage.getItem(INTRO_KEY) !== null);
+  /** Shared revision bumped whenever either context card updates settings, so both refresh immediately. */
+  const [contextRev, setContextRev] = useState(0);
+  const bumpContext = () => setContextRev((value) => value + 1);
   /** Dry-run sync preview returned when the user clicks "Show the changes first". */
   const [preview, setPreview] = useState<SyncResult | null>(null);
   const { check, doctor, counts, inherited, configuredClients } = dashboard;
@@ -294,8 +297,8 @@ export function OverviewPage({ scope, dashboard, busy, onOpen, onInitScope, onSy
         </section>
       </div>
 
-      {scope === 'global' && <ContextSettingsPanel />}
-      {scope === 'global' && <ContextSavingsPanel />}
+      {scope === 'global' && <ContextSettingsPanel syncRevision={contextRev} onChanged={bumpContext} />}
+      {scope === 'global' && <ContextSavingsPanel syncRevision={contextRev} onChanged={bumpContext} />}
 
       {preview && check.changes.length > 0 && (
         <section aria-label="Changes" className={card}>

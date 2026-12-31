@@ -4,6 +4,14 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-31
+
+### Added
+- Opt-in `auto-mode` (`autoMode` in `context.json`) switch allowing shell command rewriting in Claude Code auto mode while omitting `permissionDecision: 'allow'` so Claude Code's classifier stays in control.
+- Per-agent context hook switches (`claude-code`, `codex`, `cursor`) in both `onesetup context enable|disable` and the desktop app's **Shorter tool output** panel.
+- Read-only Codex `/hooks` approval status in `onesetup context status` and the desktop app, with a **Copy /hooks** action routed through the Electron main-process clipboard.
+- One-click **Install shell backend**, **Turn on savings**, and **Resume tracking** actions in the desktop app when RTK is missing or savings collection is off.
+
 ## [0.3.4] - 2026-12-30
 
 ### Added

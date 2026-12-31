@@ -22,12 +22,20 @@ const conflicted = {
 let terminal = { installed: null, other: null, pathSetting: '/home/.zshrc', folder: '/home/.local/share/onesetup-cli' };
 let watcher = { running: false, pid: null, enabled: false, atLogin: false, lastSync: null, workspaces: [], logTail: [] };
 
-const context = { enabled: true, shell: true, native: true, metrics: true, groups: { git: true, github: true, files: true, tests: true, build: true, lint: true, infra: true } };
+const context = {
+  enabled: true, shell: true, native: true, metrics: true, autoMode: false, shellBackend: 'ready', emptySavings: false,
+  clients: {
+    'claude-code': { detected: true, enabled: true, hooks: ['shell', 'native'], approval: null },
+    codex: { detected: true, enabled: true, hooks: ['shell', 'usage'], approval: 'needs-approval' },
+    cursor: { detected: false, enabled: false, hooks: [], approval: null },
+  },
+  groups: { git: true, github: true, files: true, tests: true, build: true, lint: true, infra: true },
+};
 const groupInfo = [['git', 'Git'], ['github', 'GitHub and GitLab'], ['files', 'Files and search'], ['tests', 'Test runners'], ['build', 'Build and package tools'], ['lint', 'Linters and formatters'], ['infra', 'Containers, cloud and network']];
 const contextSettings = () => ({
-  enabled: context.enabled, shell: context.shell, native: context.native, metrics: context.metrics, bypassed: false, shellBackend: 'ready',
+  enabled: context.enabled, shell: context.shell, native: context.native, metrics: context.metrics, autoMode: context.autoMode, bypassed: false, shellBackend: context.shellBackend,
   commands: groupInfo.map(([id, label]) => ({ id, label, description: label, enabled: context.groups[id], available: id !== 'files', unavailableOn: id === 'files' ? 'Windows' : null })),
-  clients: [],
+  clients: Object.entries(context.clients).map(([client, state]) => ({ client, ...state })),
 });
 
 const api = {
@@ -50,8 +58,8 @@ const api = {
     configuredClients: [],
   }),
   getContextSavings: () => ({
-    enabled: true, collecting: true, days: 7,
-    agents: [
+    enabled: context.enabled, collecting: context.enabled && context.metrics, days: 7,
+    agents: context.emptySavings ? [] : [
       { client: 'claude-code', nativeBytesRemoved: 2000, shellEstimatedTokensSaved: 0, toolResults: 2, provider: null },
       { client: 'codex', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 1000, toolResults: 1,
         provider: { requests: 1, inputTokens: 950, outputTokens: 80, cachedInputTokens: 700 } },
@@ -59,11 +67,19 @@ const api = {
   }),
   getContextSettings: () => contextSettings(),
   setContextSetting: ({ name, enabled }) => {
-    if (name === 'enabled') context.enabled = enabled;
+    if (name === 'enabled') {
+      context.enabled = enabled;
+      if (enabled) context.shellBackend = 'ready';
+    } else if (name === 'auto-mode') context.autoMode = enabled;
     else if (['shell', 'native', 'metrics'].includes(name)) context[name] = enabled;
-    else context.groups[name] = enabled;
+    else if (Object.hasOwn(context.clients, name)) {
+      context.clients[name].enabled = enabled;
+      context.clients[name].hooks = enabled ? (name === 'claude-code' ? ['shell', 'native'] : name === 'codex' ? ['shell', 'usage'] : ['shell']) : [];
+      if (name === 'codex') context.clients[name].approval = enabled ? 'needs-approval' : null;
+    } else context.groups[name] = enabled;
     return { settings: contextSettings(), messages: [] };
   },
+  copyText: () => true,
   syncNow: () => pending,
   mergeTextConflict: () => ({ resolved: true, warnings: [] }),
   openPathInExplorer: () => undefined,
@@ -165,6 +181,10 @@ contextBridge.exposeInMainWorld('onesetupApi', {
 contextBridge.exposeInMainWorld('testFiles', {
   changeRules: (text) => {
     rulesText = text;
+    for (const listener of changeListeners) listener();
+  },
+  setContextState: (patch) => {
+    Object.assign(context, patch);
     for (const listener of changeListeners) listener();
   },
 });
