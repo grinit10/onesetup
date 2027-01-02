@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "node .agents/hooks/guard-dangerous-git.mjs",
+        "powershell": "node .agents/hooks/guard-dangerous-git.mjs",
+        "timeoutSec": 10
+      }
+    ],
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "node .agents/hooks/session-memory-inject.mjs",
+        "powershell": "node .agents/hooks/session-memory-inject.mjs",
+        "timeoutSec": 10
+      }
+    ]
+  },
+  "version": 1
+}
