@@ -292,3 +292,63 @@ export function updateCodexConfigToml(args: {
   }
   return next;
 }
+
+/**
+ * Surgically flips `[features] hooks = false` (or top-level `features.hooks = false`) to `true`
+ * inside Codex's `config.toml` while leaving every other setting and comment intact.
+ * Returns `null` when hooks are not explicitly disabled.
+ */
+export function enableCodexHooksFeature(existingToml: string, filePath: string): string | null {
+  const bom = existingToml.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const body = bom ? existingToml.slice(1) : existingToml;
+  const before = parseToml(body, filePath);
+  if (!(isObject(before.features) && before.features.hooks === false)) return null;
+
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const lines = normalizeEol(body).split('\n');
+  const headers = findHeaders(lines);
+  let replaced = false;
+
+  const featuresIndex = headers.findIndex((h) => h.keys.length === 1 && h.keys[0] === 'features');
+  if (featuresIndex >= 0) {
+    const start = headers[featuresIndex]!.line + 1;
+    const end = headers[featuresIndex + 1]?.line ?? lines.length;
+    for (let i = start; i < end; i += 1) {
+      const nextLine = lines[i]!.replace(/^(\s*hooks\s*=\s*)false(\s*(?:#.*)?)$/, '$1true$2');
+      if (nextLine !== lines[i]) {
+        lines[i] = nextLine;
+        replaced = true;
+        break;
+      }
+    }
+  }
+  if (!replaced) {
+    const rootEnd = headers[0]?.line ?? lines.length;
+    for (let i = 0; i < rootEnd; i += 1) {
+      const nextLine = lines[i]!.replace(/^(\s*features\.hooks\s*=\s*)false(\s*(?:#.*)?)$/, '$1true$2');
+      if (nextLine !== lines[i]) {
+        lines[i] = nextLine;
+        replaced = true;
+        break;
+      }
+    }
+  }
+
+  const next = bom + lines.join(eol);
+  const expected: JsonObject = { ...before, features: { ...before.features, hooks: true } };
+  let after: JsonObject | null = null;
+  if (replaced) {
+    try {
+      after = parseToml(next, filePath);
+    } catch {
+      // Reported below with the same refusal message.
+    }
+  }
+  if (!replaced || !after || !deepEqual(after, expected)) {
+    throw new Error(
+      `Refusing to write ${filePath}: Onesetup could not enable [features] hooks without changing other settings. ` +
+        'Set hooks = true under [features] in config.toml and run the command again.'
+    );
+  }
+  return next;
+}

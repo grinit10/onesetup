@@ -68,6 +68,8 @@ test('desktop context savings use recent local counters and omit malformed recor
     { client: 'codex', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0,
       provider: { inputTokens: 1200, outputTokens: 100, cachedInputTokens: 250, requests: 1 } },
     { client: 'cursor', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0, provider: null },
+    { client: 'antigravity', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0, provider: null },
+    { client: 'copilot', nativeBytesRemoved: 0, shellEstimatedTokensSaved: 0, toolResults: 0, provider: null },
   ]);
 });
 
@@ -79,7 +81,7 @@ test('desktop context settings change one switch at a time and reject names the 
   const first = getContextSettings(opts);
   assert.deepEqual([first.enabled, first.shell, first.native, first.metrics, first.autoMode], [true, false, true, true, false]);
   assert.ok(first.commands.every((group) => group.enabled));
-  assert.deepEqual(first.clients.map((entry) => entry.client), ['claude-code', 'codex', 'cursor']);
+  assert.deepEqual(first.clients.map((entry) => entry.client), ['claude-code', 'codex', 'cursor', 'antigravity', 'copilot']);
 
   const autoOn = await setContextSetting({ ...opts, name: 'auto-mode', enabled: true });
   assert.equal(autoOn.settings.autoMode, true);

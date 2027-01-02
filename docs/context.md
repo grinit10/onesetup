@@ -1,8 +1,9 @@
 # Automatic context optimization
 
 Global npm installs and the desktop app's **Install command** turn on context
-optimization and local savings tracking for detected Claude Code, Codex, and
-Cursor installations. The hooks need Node.js 20 or later on the agent's PATH.
+optimization and local savings tracking for detected Claude Code, Codex,
+Cursor, Antigravity, and GitHub Copilot installations. The hooks need Node.js
+20 or later on the agent's PATH.
 If npm skips install scripts, a command such as `onesetup context status`
 completes setup on first use. If a client config prevents registration, a later
 global CLI invocation retries that client. Local dependency installs and `npx`
@@ -13,17 +14,21 @@ onesetup context status
 ```
 
 Restart any running agents after setup. In Codex, run `/hooks` to review and
-trust the Onesetup hooks. If you install another supported agent later, run
+trust the Onesetup hooks (or click **Open Codex to approve** in the desktop app).
+If you install another supported agent later, run
 `onesetup context on` to register hooks for detected supported agents. Your
 global sync targets still control which agents receive shared configuration. Use
-`onesetup context on --clients claude-code,codex,cursor` to select agents
-explicitly. `--diff` previews local changes without downloading RTK OSS.
+`onesetup context on --clients claude-code,codex,cursor,antigravity,copilot` to
+select agents explicitly. `--diff` previews local changes without downloading
+RTK OSS.
 
 | Client | Shell filtering | Native tool results | Hook reference |
 | --- | --- | --- | --- |
-| Claude Code | Plain commands from every group below, in Bash or PowerShell | Long `.log` reads and repetitive plain-text MCP results | [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
-| Codex | Read-only Git display commands in the Bash tool | — | [Codex hooks and trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) |
+| Claude Code | Plain commands (and a single leading `cd <dir> &&`) from every group below, in Bash or PowerShell | Long `.log` reads and repetitive plain-text MCP results | [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
+| Codex | Read-only Git display commands in `Bash`, `exec_command`, or `shell` (including a single leading `cd <dir> &&` on POSIX) | — | [Codex hooks and trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) |
 | Cursor | Read-only Git display commands in the Shell tool through `preToolUse` | — | [Cursor hooks](https://cursor.com/docs/agent/hooks) |
+| Antigravity | Read-only Git display commands in `run_command` through `PreToolUse` (`overwrite.CommandLine`) | — | Antigravity hooks |
+| GitHub Copilot | Read-only Git display commands in `bash`, `powershell`, `shell`, or `run_in_terminal` through `preToolUse` (`modifiedArgs`) | — | [GitHub Copilot hooks](https://docs.github.com/en/copilot) |
 
 ## What gets shortened
 
@@ -44,15 +49,17 @@ For each plain command that Claude Code is about to run, Onesetup asks RTK how
 it would rewrite it. RTK checks your Claude Code permission rules first. A deny
 rule means no rewrite. An allow rule that covers the command lets it run without
 a prompt, and anything else is left to Claude Code, which asks as it would
-have. A command is never rewritten when it has a pipe, a redirect, `&&`, a
-variable, a glob, a backslash, or any other shell syntax, or when a flag asks
-for output a program will read, such as `--json`, `--porcelain`, `--format`, or
-`-o json`. `find -delete` and `-exec`, and `rg --pre`, are also left alone. A
-quoted word is kept exactly, so `grep "two words" src` still works.
+have. a command is never rewritten when it has a pipe, a redirect, shell chaining
+(other than one plain leading `cd <dir> &&` on POSIX shells, which is never
+auto-allowed for Claude Code), a variable, a glob, a backslash, or any other
+shell syntax, or when a flag asks for output a program will read, such as
+`--json`, `--porcelain`, `--format`, or `-o json`. `find -delete` and `-exec`,
+and `rg --pre`, are also left alone. A quoted word is kept exactly, so
+`grep "two words" src` still works.
 
-Onesetup can't confirm that Codex and Cursor ask you before running a rewritten
-command, so they get only the Git display commands below. These only read the
-repository.
+Onesetup can't confirm that Codex, Cursor, Antigravity, and GitHub Copilot ask
+you before running a rewritten command, so they get only the Git display
+commands below. These only read the repository.
 
 The Git display commands are plain `git status`, `git diff`, `git diff --stat`,
 and `git log --oneline` with an optional count from `-1` to `-99`.
@@ -76,7 +83,8 @@ onesetup context status                  # see what is on
 ```
 
 The names are `shell`, `native`, `metrics`, `auto-mode`, the agent IDs
-(`claude-code`, `codex`, `cursor`), and the group names above.
+(`claude-code`, `codex`, `cursor`, `antigravity`, `copilot`), and the group
+names above.
 `commands` stands for every group. A group change is read the next time an agent
 runs a command, so nothing needs a restart. Turning `auto-mode` on or off
 applies on the next Claude Code command (without returning an `allow` override
@@ -84,8 +92,11 @@ to Claude Code's auto-mode classifier, which may still reject rewritten
 commands). Turning `shell`, `native`, `metrics`, or an agent on or off updates
 the agents' hooks, so restart affected agents afterwards.
 Add `--diff` to preview. In the desktop app, **Shorter tool output** on Home has the
-same switches, plus an **Install shell backend** button when RTK is missing and a
-Codex `/hooks` approval indicator with a **Copy /hooks** action.
+same switches, plus an **Install shell backend** button when RTK is missing, an
+**Enable hooks in Codex** button if `[features] hooks = false` is set in Codex's
+config, and a Codex `/hooks` approval indicator with **Open Codex to approve**,
+**Copy /hooks**, and **Check approval** actions. The desktop window watches
+`~/.codex/config.toml` and refreshes automatically once you approve `/hooks`.
 
 Claude Code log previews apply to whole-file reads. Use a Read offset and limit
 to get the original lines. A log passes through if its omitted section contains
@@ -106,7 +117,7 @@ The defaults after enabling are equivalent to:
   "native": true,
   "metrics": true,
   "autoMode": false,
-  "clients": { "claude-code": true, "codex": true, "cursor": true },
+  "clients": { "claude-code": true, "codex": true, "cursor": true, "antigravity": true, "copilot": true },
   "minBytes": 8192,
   "logPreviewLines": 80,
   "commands": { "git": true, "github": true, "files": true, "tests": true, "build": true, "lint": true, "infra": true }
@@ -131,9 +142,11 @@ settings and preserves the context hook entries while it applies other changes.
 
 Open **Home** under **All projects** to see the last seven days of tool output
 removed by agent. Onesetup measures the bytes removed from native results and
-estimates one input token per four bytes. Shell estimates come from RTK OSS and
-require write access to its local tracking database. The **Provider-reported
-usage** section shows input, cached input, and output tokens for completed Codex
+estimates one input token per four bytes. Shell estimates come from RTK OSS
+(including oversized outputs over RTK's ~30k-character headline cap, read from
+`rtk gain --daily --history --format json` without double-counting) and require
+write access to its local tracking database. The **Provider-reported usage**
+section shows input, cached input, and output tokens for completed Codex
 requests that report counts to the trusted `PostModelRequest` hook.
 [Codex model-request hooks](https://learn.chatgpt.com/docs/hooks#premodelrequest-and-postmodelrequest)
 

@@ -24,7 +24,7 @@ export const CONTEXT_COMMAND_CATEGORIES: readonly ContextCommandCategory[] = [
 export type ContextCommandCategoryId = ContextCommandCategory['id'];
 
 /** The supported agents for user-level context optimization hooks. */
-export const CONTEXT_CLIENTS = ['claude-code', 'codex', 'cursor'] as const;
+export const CONTEXT_CLIENTS = ['claude-code', 'codex', 'cursor', 'antigravity', 'copilot'] as const;
 export type ContextClient = (typeof CONTEXT_CLIENTS)[number];
 
 export function isContextClient(value: unknown): value is ContextClient {

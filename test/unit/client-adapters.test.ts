@@ -53,16 +53,11 @@ for (const adapter of ALL_ADAPTERS) {
     assert.ok(ctx.io.apply().backupDir);
     const imported = adapter.importExisting?.({ paths: ctx.paths, ignoredDirs: new Set() });
     assert.ok(imported);
-    if (adapter.id === 'copilot') {
-      assert.deepEqual(imported.mcpServers, {});
-      assert.equal(recorded.mcp, undefined);
-    } else {
-      assert.deepEqual(recorded.mcp, ['probe']);
-      const server = imported.mcpServers.probe;
-      assert.ok(server && server.transport === 'stdio');
-      assert.equal(server.command, 'fixture-server');
-      assert.deepEqual(server.args, ['--probe']);
-    }
+    assert.deepEqual(recorded.mcp, ['probe']);
+    const server = imported.mcpServers.probe;
+    assert.ok(server && server.transport === 'stdio');
+    assert.equal(server.command, 'fixture-server');
+    assert.deepEqual(server.args, ['--probe']);
     for (const file of Object.values(adapter.profileFiles?.(ctx.paths) ?? {})) {
       assert.ok(path.relative(s.home, file) && !path.relative(s.home, file).startsWith('..'));
     }

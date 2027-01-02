@@ -708,3 +708,78 @@ test('run as a real hook, the entry point reads standard input and writes standa
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout, '{}', 'no RTK is installed, so Cursor gets an empty answer');
 });
+
+test('leading cd <dir> && <cmd> is safely rewritten on POSIX shells, never auto-allowed for Claude Code, and skipped on PowerShell', (t) => {
+  const h = harness(t);
+  h.fakeRtk();
+  h.answer = rewriting({ 'npm run build': { status: 0, stdout: 'rtk npm run build\n' } });
+
+  const claude = fire(h, 'claude-code', 'shell', bash('cd /c/Projects/app && npm run build'))!.hookSpecificOutput!;
+  assert.equal(claude.permissionDecision, undefined, 'leading cd prevents auto-allow even if RTK returned exit 0');
+  assert.match((claude.updatedInput as { command: string }).command, /^cd \/c\/Projects\/app && \/usr\/bin\/node .* claude-code npm run build$/);
+
+  const codex = fire(h, 'codex', 'shell', bash("cd '/c/My App' && git status"))!.hookSpecificOutput!;
+  assert.equal(codex.permissionDecision, 'allow');
+  assert.match((codex.updatedInput as { command: string }).command, /^cd '\/c\/My App' && \/usr\/bin\/node .* codex git status$/);
+
+  // PowerShell 5.1 does not support `&&`.
+  assert.equal(fire(h, 'claude-code', 'shell', { ...bash('cd /c/Projects/app && npm run build'), tool_name: 'PowerShell' }), null);
+
+  // Hostile or unsupported `cd` prefixes are ignored.
+  for (const hostile of [
+    'cd - && git status',
+    'cd C:\\Projects\\app && git status',
+    'cd $HOME && git status',
+    'cd /tmp && git status && rm -rf /',
+    'cd /tmp && ls | head',
+    'cd /tmp; git status',
+  ]) {
+    assert.equal(fire(h, 'claude-code', 'shell', bash(hostile)), null, hostile);
+  }
+});
+
+test('Antigravity, Copilot, and Codex Windows shell tools emit each client\'s native hook schema', (t) => {
+  const h = harness(t);
+  h.fakeRtk();
+
+  const agyPayload = { hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } };
+  const agyOut = fire(h, 'antigravity', 'shell', agyPayload) as { decision: string; overwrite: { CommandLine: string } };
+  assert.deepEqual(Object.keys(agyOut).sort(), ['decision', 'overwrite']);
+  assert.equal(agyOut.decision, 'allow');
+  assert.match(agyOut.overwrite.CommandLine, /^\/usr\/bin\/node .*shell-runner\.mjs antigravity git status$/);
+  // Antigravity gets `{}` for no-op so protojson never complains.
+  assert.deepEqual(fire(h, 'antigravity', 'shell', { ...agyPayload, toolCall: { name: 'view_file', args: {} } }), {});
+  assert.deepEqual(fire(h, 'antigravity', 'shell', { ...agyPayload, toolCall: { name: 'run_command', args: { CommandLine: 'npm run build' } } }), {});
+
+  const copilotStr = fire(h, 'copilot', 'shell', { toolName: 'bash', toolArgs: JSON.stringify({ command: 'git diff --stat', extra: 1 }) }) as {
+    permissionDecision: string; modifiedArgs: { command: string; extra: number };
+  };
+  assert.equal(copilotStr.permissionDecision, 'allow');
+  assert.equal(copilotStr.modifiedArgs.extra, 1);
+  assert.match(copilotStr.modifiedArgs.command, /^\/usr\/bin\/node .*shell-runner\.mjs copilot git diff --stat$/);
+
+  const copilotObj = fire(h, 'copilot', 'shell', { toolName: 'run_in_terminal', toolArgs: { command: 'git status' } }) as {
+    permissionDecision: string; modifiedArgs: { command: string };
+  };
+  assert.equal(copilotObj.permissionDecision, 'allow');
+  assert.match(copilotObj.modifiedArgs.command, /copilot git status$/);
+
+  // Copilot no-ops return silent empty output.
+  assert.equal(fire(h, 'copilot', 'shell', { toolName: 'bash', toolArgs: '{broken' }), null);
+  assert.equal(fire(h, 'copilot', 'shell', { toolName: 'edit', toolArgs: '{}' }), null);
+  assert.equal(fire(h, 'copilot', 'shell', { toolName: 'bash', toolArgs: JSON.stringify({ command: 'npm run build' }) }), null);
+
+  // Codex exec_command/shell with `cmd` and `command`.
+  const codexExec = fire(h, 'codex', 'shell', {
+    hook_event_name: 'PreToolUse', tool_name: 'exec_command', permission_mode: 'default', tool_input: { cmd: 'git status', workdir: '.' },
+  })!.hookSpecificOutput!;
+  assert.equal(codexExec.permissionDecision, 'allow');
+  assert.match((codexExec.updatedInput as { cmd: string }).cmd, /codex git status$/);
+  assert.equal((codexExec.updatedInput as { workdir: string }).workdir, '.');
+
+  const codexShell = fire(h, 'codex', 'shell', {
+    hook_event_name: 'PreToolUse', tool_name: 'shell', permission_mode: 'default', tool_input: { command: 'git log --oneline -5' },
+  })!.hookSpecificOutput!;
+  assert.equal(codexShell.permissionDecision, 'allow');
+  assert.match((codexShell.updatedInput as { command: string }).command, /codex git log --oneline -5$/);
+});

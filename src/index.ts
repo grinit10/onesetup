@@ -117,7 +117,7 @@ export { assertResolvesInside } from './core/plan.js';
 export { detectInstalledClients, detectWorkspaceClients } from './core/detect.js';
 export { canMergeMarkdown, parseFrontmatter, renderFrontmatter } from './core/frontmatter.js';
 export { atomicWriteFile, isDirectory, readTextIfFile, uniquePath } from './core/fs-utils.js';
-export { findExecutable } from './core/exec.js';
+export { findExecutable, openTerminal } from './core/exec.js';
 export { discoverCustomDocs, getConfigPath, isInitialized, resolveSettings } from './core/canonical.js';
 export { editJsonSection, readJsonFile } from './core/jsonc.js';
 export { isDesktopInstalledCli, isGlobalNpmCli, isInstalledCli } from './core/global-cli.js';

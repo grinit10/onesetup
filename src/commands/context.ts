@@ -19,7 +19,7 @@ import { errorMessage, readTextIfFile } from '../core/fs-utils.js';
 import { editJsonSection, isObject, parseJsonObject } from '../core/jsonc.js';
 import { getClientPaths } from '../core/paths.js';
 import type { Plan } from '../core/plan.js';
-import { parseToml } from '../core/toml.js';
+import { enableCodexHooksFeature, parseToml } from '../core/toml.js';
 import type { ClientId, CliOptions, PathResolveOptions } from '../types.js';
 import { createScopePlan, planScope } from './sync.js';
 
@@ -45,8 +45,8 @@ export interface ContextClientView {
   enabled: boolean;
   /** Hook modes currently registered in this agent's config file (`shell`, `native`, `usage`). */
   hooks: string[];
-  /** Codex-only check for `[hooks.state]` trust entries in `~/.codex/config.toml`. */
-  approval: 'approved' | 'needs-approval' | null;
+  /** Codex-only check for `[features] hooks` and `[hooks.state]` trust entries in `~/.codex/config.toml`. */
+  approval: 'approved' | 'needs-approval' | 'feature-disabled' | null;
 }
 
 /** Everything the settings screen needs, read from `~/.agents/context.json` and the registered hooks. */
@@ -73,12 +73,13 @@ export interface ContextDeps {
 }
 const REAL_DEPS: ContextDeps = { installRtk };
 
-function codexHookApproval(configTomlPath: string, hasHooks: boolean): 'approved' | 'needs-approval' | null {
+function codexHookApproval(configTomlPath: string, hasHooks: boolean): 'approved' | 'needs-approval' | 'feature-disabled' | null {
   if (!hasHooks) return null;
   const raw = readTextIfFile(configTomlPath);
   if (raw === null) return 'needs-approval';
   try {
     const parsed = parseToml(raw, configTomlPath);
+    if (isObject(parsed.features) && parsed.features.hooks === false) return 'feature-disabled';
     if (isObject(parsed.hooks) && isObject(parsed.hooks.state) &&
       Object.values(parsed.hooks.state).some((entry) => isObject(entry) && typeof entry.trusted_hash === 'string' && entry.trusted_hash.length > 0)) {
       return 'approved';
@@ -135,10 +136,14 @@ function statusLines(view: ContextSettingsView): string[] {
   lines.push(`  Claude Code auto mode: ${view.autoMode ? 'on' : 'off'}`);
   if (view.bypassed) lines.push('  Context hooks are bypassed in this environment.');
   for (const { client, hooks, approval } of view.clients) {
-    const suffix = approval === 'needs-approval' ? ' (run /hooks in Codex to approve)' : '';
+    const suffix = approval === 'feature-disabled'
+      ? ' (enable [features] hooks in ~/.codex/config.toml)'
+      : approval === 'needs-approval'
+        ? ' (run /hooks in Codex to approve)'
+        : '';
     lines.push(`  ${client}: ${hooks.length ? hooks.join(', ') + ' hooks registered' : 'no Onesetup context hooks registered'}${suffix}`);
   }
-  lines.push('  Command groups (Claude Code uses all; Codex and Cursor use only git):');
+  lines.push('  Command groups (Claude Code uses all; other agents use only git):');
   for (const group of view.commands) {
     const state = group.unavailableOn !== null ? `unavailable on ${group.unavailableOn}` : group.enabled ? 'on' : 'off';
     lines.push(`    ${group.id.padEnd(7)} ${state.padEnd(24)} ${group.description}`);
@@ -309,6 +314,14 @@ async function changeContextInternal(
     else lines.push(`RTK OSS has no pinned build for ${platform}/${process.arch}. Only native result hooks are available.`);
   }
   const { plan, warnings, adapters } = prepared;
+  if (enable && !preview && adapters.includes('codex')) {
+    const configTomlPath = paths.codex.global.configToml;
+    const rawToml = plan.read(configTomlPath);
+    if (rawToml !== null) {
+      const updatedToml = enableCodexHooksFeature(rawToml, configTomlPath);
+      if (updatedToml !== null) plan.writeText(configTomlPath, updatedToml, 'Codex global config.toml [features] hooks');
+    }
+  }
   writePendingSetup(plan, pendingSetupPath(root), []);
   if (!preview) plan.apply();
   lines.push(preview ? `Previewing context ${action}.` : `Context optimization is ${enable ? 'on' : 'off'}.`);
@@ -320,7 +333,7 @@ async function changeContextInternal(
   }
   if (needsShell && preview) lines.push(`  Enabling would install the pinned RTK OSS ${RTK_VERSION} build where available and add the shell hooks.`);
   if (enable && !preview) {
-    if (adapters.length === 0) lines.push('  No selected agents support context optimization. Select Claude Code, Codex, or Cursor with --clients.');
+    if (adapters.length === 0) lines.push('  No selected agents support context optimization. Select Claude Code, Codex, Cursor, Antigravity, or GitHub Copilot with --clients.');
     else lines.push('  Restart your agents. Codex users can review and trust the hook through /hooks.');
   }
   return { exitCode: 0, lines };
@@ -330,6 +343,8 @@ const CONTEXT_EXECUTABLES = {
   'claude-code': ['claude'],
   codex: ['codex'],
   cursor: ['cursor', 'cursor-agent'],
+  antigravity: ['agy', 'antigravity'],
+  copilot: ['copilot'],
 } as const;
 
 function detectContextClients(options: Required<PathResolveOptions>): ContextClient[] {

@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_WORKSPACE_CLIENTS, resolveSelectedAdapters } from '../adapters/index.js';
 import { isInitialized, loadCanonicalRoot } from '../core/canonical.js';
-import { CONTEXT_CLIENTS, isContextHookCommand, planContext } from '../core/context.js';
+import { CONTEXT_CLIENTS, isContextHookCommand, isContextHookId, planContext } from '../core/context.js';
 import { detectInstalledClients } from '../core/detect.js';
 import { errorMessage, isSameLocation, normalizeEol, sha256 } from '../core/fs-utils.js';
 import { planGlobalMemory } from '../core/memory-sync.js';
@@ -114,7 +114,10 @@ export function planScope(
   const prevState = loadManagedState(statePath);
 
   const requestedClients = disableContext
-    ? CONTEXT_CLIENTS.filter((client) => ownedBy(prevState, client).hookCommands.some(isContextHookCommand))
+    ? CONTEXT_CLIENTS.filter((client) => {
+      const owned = ownedBy(prevState, client);
+      return owned.hookCommands.some(isContextHookCommand) || owned.hooks.some(isContextHookId);
+    })
     : contextOnly ? options.contextClients : undefined;
   const adapters = resolveSelectedAdapters({
     clientsArg: disableContext ? '' : clientsArg,
@@ -139,14 +142,33 @@ export function planScope(
     io: plan,
     owned: (client) => {
       const owned = ownedBy(prevState, client);
-      if (contextOnly) return { ...owned, hooks: [], hookCommands: owned.hookCommands.filter(isContextHookCommand) };
-      if (preserveContextHooks) return { ...owned, hookCommands: owned.hookCommands.filter((command) => !isContextHookCommand(command)) };
+      if (contextOnly) {
+        return {
+          ...owned,
+          hooks: owned.hooks.filter(isContextHookId),
+          hookCommands: owned.hookCommands.filter(isContextHookCommand),
+        };
+      }
+      if (preserveContextHooks) {
+        return {
+          ...owned,
+          hooks: owned.hooks.filter((id) => !isContextHookId(id)),
+          hookCommands: owned.hookCommands.filter((command) => !isContextHookCommand(command)),
+        };
+      }
       return owned;
     },
     record: (client, patch) => {
-      if ((contextOnly || preserveContextHooks) && patch.hookCommands) {
-        const preserved = ownedBy(prevState, client).hookCommands.filter((command) => isContextHookCommand(command) === preserveContextHooks);
-        patch = { ...patch, hookCommands: [...preserved, ...patch.hookCommands] };
+      if (contextOnly || preserveContextHooks) {
+        const prev = ownedBy(prevState, client);
+        if (patch.hookCommands) {
+          const preserved = prev.hookCommands.filter((command) => isContextHookCommand(command) === preserveContextHooks);
+          patch = { ...patch, hookCommands: [...preserved, ...patch.hookCommands] };
+        }
+        if (patch.hooks) {
+          const preserved = prev.hooks.filter((id) => isContextHookId(id) === preserveContextHooks);
+          patch = { ...patch, hooks: [...preserved, ...patch.hooks] };
+        }
       }
       nextClients[client] = { ...nextClients[client]!, ...patch };
     },

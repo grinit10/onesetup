@@ -88,7 +88,7 @@ export function isGitIgnored(cwd: string, filePath: string): boolean {
 const OFTEN_LINKED = [
   ...['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.mcp.json', '.windsurfrules', 'opencode.json'],
   ...['.agents', '.agents/skills', '.agents/subagents', '.claude', '.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills', '.codex', '.codex/config.toml'],
-  ...['.cursor', '.cursor/mcp.json', '.gemini', '.gemini/settings.json', '.github/copilot-instructions.md', '.vscode/mcp.json'],
+  ...['.cursor', '.cursor/mcp.json', '.gemini', '.gemini/settings.json', '.github/copilot-instructions.md', '.github/hooks', '.github/agents', '.vscode/mcp.json'],
 ];
 
 /**

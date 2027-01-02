@@ -1,6 +1,6 @@
 # Onesetup
 
-**One setup for every AI coding agent. Switch agents mid-task without losing a thing.**
+**Share one setup across 12 AI coding tools and pick up where you left off when you switch.**
 
 [![CI](https://github.com/grinit10/onesetup/actions/workflows/ci.yml/badge.svg)](https://github.com/grinit10/onesetup/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -31,7 +31,24 @@ We test Onesetup against other sync and handoff tools in public, reproducible [b
 
 ## Get started
 
-You need [Node.js 20 or later](https://nodejs.org/) and Git.
+**Install the CLI** with [Node.js 20 or later](https://nodejs.org/):
+
+```bash
+npm install -g https://github.com/grinit10/onesetup/releases/download/v0.3.4/onesetup-0.3.4.tgz
+```
+
+**Try a handoff.** If you hit a Claude Code usage limit mid-task, preview what Codex would receive from a recent Claude Code session in that project. This leaves your configuration untouched and keeps Codex closed.
+
+```bash
+onesetup switch codex --from claude-code --dry-run
+```
+
+When the handoff looks right, run `onesetup switch codex --from claude-code` to continue in Codex. See [handoff requirements and options](#continue-a-task-in-another-agent).
+
+If you prefer a GUI, get a desktop installer from the [latest GitHub release](https://github.com/grinit10/onesetup/releases/latest).
+
+<details>
+<summary>Build from source with Git</summary>
 
 **Desktop app** (Windows, macOS, Linux; experimental):
 
@@ -56,7 +73,9 @@ npm install -g .       # make "onesetup" available everywhere
 onesetup detect        # list the agents Onesetup found on your computer
 ```
 
-**Your first two minutes:**
+</details>
+
+**Share your setup across agents:**
 
 ```bash
 onesetup init --import        # create ~/.agents/, importing what your agents already have
@@ -127,7 +146,7 @@ onesetup sync                 # apply it to every agent
 
 | Feature | What you get |
 | :--- | :--- |
-| **Shorter command output** | Long output from Git, test runners, build tools, linters, containers, and cloud CLIs is trimmed before it fills your agent's context, using [RTK OSS](./docs/context.md). On by default for Claude Code, Codex, and Cursor. |
+| **Shorter command output** | Long output from Git, test runners, build tools, linters, containers, and cloud CLIs is trimmed before it fills your agent's context, using [RTK OSS](./docs/context.md). On by default for Claude Code, Codex, Cursor, Antigravity, and GitHub Copilot. |
 | **Smarter tool results** | Claude Code gets previews of long logs and folded repeated lines in MCP results, and errors and warnings always pass through. |
 | **Your choice of what to trim** | Turn any part or any of 7 command groups on or off: `onesetup context disable tests`. |
 | **Savings you can see** | Seven days of savings per agent on desktop **Home**, with Codex's real token usage shown separately. |
@@ -273,7 +292,7 @@ Every option is in the [command reference](./docs/commands.md).
 | Codex | ✓ | ✓ | ✓ | ✓ | from and to |
 | Cursor | ✓ | ✓ | ✓ | ✓ | from and to |
 | Antigravity | ✓ | ✓ | ✓ | ✓ | from and to |
-| GitHub Copilot | ✓ | ✓ | ✓ | | from and to |
+| GitHub Copilot | ✓ | ✓ | ✓ | ✓ | from and to |
 | Hermes | ✓ | ✓ | ✓ | | from and to |
 | Devin | ✓ | ✓ | ✓ | | to |
 | OpenCode | ✓ | ✓ | ✓ | | to |

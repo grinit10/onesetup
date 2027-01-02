@@ -14,6 +14,8 @@ import type { PathResolveOptions } from '../types.js';
 type ContextClient = (typeof CONTEXT_CLIENTS)[number];
 const DAYS = 7;
 const MAX_RECORD_BYTES = 1024 * 1024;
+/** RTK OSS v1.3.0 excludes commands above its ~30k-char cap from `summary`/`daily`, counting them in `summary.oversized_excluded`. */
+const RTK_HEADLINE_INPUT_CAP_TOKENS = 7_500;
 const exec = promisify(execFile);
 
 export interface ContextProviderUsage {
@@ -93,15 +95,16 @@ async function shellRecords(rtk: string, dir: string, dates: string[], row: Cont
       const stat = lstatOrNull(database + suffix);
       if (stat && !stat.isFile()) return;
     }
-    const { stdout } = await exec(rtk, ['gain', '--daily', '--format', 'json'], {
+    const { stdout } = await exec(rtk, ['gain', '--daily', '--history', '--format', 'json'], {
       cwd: dir,
       env: { ...env, RTK_DB_PATH: database, RTK_SUPPRESS_HOOK_WARNING: '1', RTK_TELEMETRY_DISABLED: '1' },
       timeout: 4_000,
-      maxBuffer: 512 * 1024,
+      maxBuffer: 1024 * 1024,
       windowsHide: true,
     });
     const result: unknown = JSON.parse(stdout);
     if (!isObject(result) || !Array.isArray(result.daily)) return;
+    const dateSet = new Set(dates);
     const remaining = new Set(dates);
     let netTokensSaved = 0;
     for (const entry of result.daily as unknown[]) {
@@ -110,6 +113,28 @@ async function shellRecords(rtk: string, dir: string, dates: string[], row: Cont
       remaining.delete(entry.date);
       row.toolResults += entry.commands;
       netTokensSaved += entry.input_tokens - entry.output_tokens;
+    }
+    const oversizedExcluded = isObject(result.summary) && count(result.summary.oversized_excluded) ? result.summary.oversized_excluded : 0;
+    if (oversizedExcluded > 0 && Array.isArray(result.commands)) {
+      const seen = new Set<string>();
+      let oversizedIncluded = 0;
+      for (const entry of result.commands as unknown[]) {
+        if (oversizedIncluded >= oversizedExcluded) break;
+        if (!isObject(entry) || typeof entry.timestamp !== 'string' || !count(entry.input_tokens) || !count(entry.output_tokens)) continue;
+        // Strictly above the headline cap so we never double-count commands already aggregated in `daily`.
+        if (entry.input_tokens <= RTK_HEADLINE_INPUT_CAP_TOKENS) continue;
+        if (!dateSet.has(entry.timestamp.slice(0, 10))) continue;
+        const key = count(entry.id)
+          ? `id:${entry.id}`
+          : typeof entry.invocation_id === 'string' && entry.invocation_id
+            ? `inv:${entry.invocation_id}`
+            : '';
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        oversizedIncluded += 1;
+        row.toolResults += 1;
+        netTokensSaved += entry.input_tokens - entry.output_tokens;
+      }
     }
     row.shellEstimatedTokensSaved = Math.max(0, netTokensSaved);
   } catch {

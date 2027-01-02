@@ -220,6 +220,10 @@ test('auto-mode and per-agent switches persist, update only affected hooks, and 
   assert.equal(codexInitial.approval, 'needs-approval');
   assert.match((await changeContext({ ...base, subcommand: 'status' }, s.opts)).lines.join('\n'), /run \/hooks in Codex to approve/);
 
+  s.write('.codex/config.toml', '[features]\nhooks = false\n');
+  assert.equal(readContextSettings(s.opts).clients.find((entry) => entry.client === 'codex')?.approval, 'feature-disabled');
+  assert.match((await changeContext({ ...base, subcommand: 'status' }, s.opts)).lines.join('\n'), /enable \[features\] hooks/);
+
   s.write('.codex/config.toml', '[hooks.state."codex:PreToolUse:0"]\n');
   assert.equal(readContextSettings(s.opts).clients.find((entry) => entry.client === 'codex')?.approval, 'needs-approval');
 
@@ -241,10 +245,12 @@ test('auto-mode and per-agent switches persist, update only affected hooks, and 
   assert.match(s.read('.claude/settings.json'), /claude-code-native\.mjs/);
   assert.equal(readContextSettings(s.opts).clients.find((entry) => entry.client === 'codex')?.approval, null);
 
-  // Turning Codex back on re-registers its hooks and sets clients.codex back to true.
+  // Turning Codex back on re-registers its hooks, sets clients.codex back to true, and flips [features] hooks = false to true.
+  s.write('.codex/config.toml', '# keep me\nmodel = "gpt-5"\n\n[features]\nhooks = false # disabled earlier\n');
   await changeContext({ ...base, subcommand: 'enable', value: 'codex' }, s.opts);
   assert.equal((s.readJson('.agents/context.json').clients as Record<string, boolean>).codex, true);
   assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
+  assert.equal(s.read('.codex/config.toml'), '# keep me\nmodel = "gpt-5"\n\n[features]\nhooks = true # disabled earlier\n');
 
   // Explicit `context on --clients codex` also re-enables a previously disabled agent.
   await changeContext({ ...base, subcommand: 'disable', value: 'codex' }, s.opts);

@@ -379,12 +379,18 @@ export function getClientPaths({
     },
     copilot: {
       global: {
+        rules: p.join(copilotHome, 'copilot-instructions.md'),
         skills: p.join(copilotHome, 'skills'),
+        mcp: p.join(copilotHome, 'mcp-config.json'),
+        hooks: p.join(copilotHome, 'hooks', 'onesetup.json'),
+        agents: p.join(copilotHome, 'agents'),
       },
       workspace: {
         rules: p.join(ws, '.github', 'copilot-instructions.md'),
         skills: p.join(ws, '.github', 'skills'),
         mcp: p.join(ws, '.vscode', 'mcp.json'),
+        hooks: p.join(ws, '.github', 'hooks', 'onesetup.json'),
+        agents: p.join(ws, '.github', 'agents'),
       },
     },
     'gemini-cli': {

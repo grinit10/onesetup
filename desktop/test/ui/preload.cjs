@@ -28,6 +28,8 @@ const context = {
     'claude-code': { detected: true, enabled: true, hooks: ['shell', 'native'], approval: null },
     codex: { detected: true, enabled: true, hooks: ['shell', 'usage'], approval: 'needs-approval' },
     cursor: { detected: false, enabled: false, hooks: [], approval: null },
+    antigravity: { detected: true, enabled: true, hooks: ['shell'], approval: null },
+    copilot: { detected: true, enabled: true, hooks: ['shell'], approval: null },
   },
   groups: { git: true, github: true, files: true, tests: true, build: true, lint: true, infra: true },
 };
@@ -80,6 +82,7 @@ const api = {
     return { settings: contextSettings(), messages: [] };
   },
   copyText: () => true,
+  openCodexForHooks: () => ({ copied: true, launched: 'cli' }),
   syncNow: () => pending,
   mergeTextConflict: () => ({ resolved: true, warnings: [] }),
   openPathInExplorer: () => undefined,

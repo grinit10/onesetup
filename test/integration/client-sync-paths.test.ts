@@ -85,7 +85,22 @@ for (const platform of platforms) {
     for (const folder of ['.gemini/config/skills', '.claude/skills', '.codex/skills', '.cursor/skills', '.copilot/skills', '.config/opencode/skills', `${hermes}/skills`, `${repo}/.agents/skills`, `${repo}/.claude/skills`, `${repo}/.cursor/skills`, `${repo}/.github/skills`]) {
       assert.ok(s.exists(`${folder}/agent-handoff/SKILL.md`), folder);
     }
-    for (const file of ['.gemini/config/hooks.json', '.claude/settings.json', '.codex/hooks.json', '.cursor/hooks.json', '.gemini/config/plugins/onesetup-agents/agents/code-reviewer.md', '.claude/agents/code-reviewer.md', '.codex/agents/code-reviewer.toml', '.cursor/agents/code-reviewer.md']) {
+    for (const file of [
+      '.gemini/config/hooks.json',
+      '.claude/settings.json',
+      '.codex/hooks.json',
+      '.cursor/hooks.json',
+      '.copilot/hooks/onesetup.json',
+      '.copilot/copilot-instructions.md',
+      '.copilot/mcp-config.json',
+      '.gemini/config/plugins/onesetup-agents/agents/code-reviewer.md',
+      '.claude/agents/code-reviewer.md',
+      '.codex/agents/code-reviewer.toml',
+      '.cursor/agents/code-reviewer.md',
+      '.copilot/agents/code-reviewer.agent.md',
+      `${repo}/.github/hooks/onesetup.json`,
+      `${repo}/.github/agents/code-reviewer.agent.md`,
+    ]) {
       assert.ok(s.exists(file), file);
     }
     assert.equal(runSync({ ...options, scope: 'all', check: true }).exitCode, 0);
@@ -108,7 +123,7 @@ test('sync and auto-detection honor Codex, Claude Code and Copilot custom homes'
   runInit({ ...options, clientsArg: 'auto', importExisting: false, watch: false });
   s.write('.agents/mcp.json', registry);
   assert.deepEqual(runSync(options).conflicts, []);
-  for (const file of ['custom-codex/AGENTS.md', 'custom-codex/hooks.json', 'custom-codex/skills/agent-handoff/SKILL.md', 'custom-claude/CLAUDE.md', 'custom-claude/settings.json', 'custom-claude/skills/agent-handoff/SKILL.md', 'custom-copilot/skills/agent-handoff/SKILL.md']) {
+  for (const file of ['custom-codex/AGENTS.md', 'custom-codex/hooks.json', 'custom-codex/skills/agent-handoff/SKILL.md', 'custom-claude/CLAUDE.md', 'custom-claude/settings.json', 'custom-claude/skills/agent-handoff/SKILL.md', 'custom-copilot/copilot-instructions.md', 'custom-copilot/mcp-config.json', 'custom-copilot/hooks/onesetup.json', 'custom-copilot/skills/agent-handoff/SKILL.md']) {
     assert.ok(s.exists(file), file);
   }
   assert.match(s.read('custom-codex/config.toml'), /sync-probe/);

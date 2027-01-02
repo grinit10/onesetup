@@ -167,7 +167,7 @@ const WORKSPACE_MARKERS: Partial<Record<ClientId, string[]>> = {
   cursor: ['.cursor', '.cursorrules'],
   windsurf: ['.windsurf', '.windsurfrules'],
   devin: ['.devin'],
-  copilot: ['.github/copilot-instructions.md', '.github/instructions', '.github/skills', '.vscode/mcp.json'],
+  copilot: ['.github/copilot-instructions.md', '.github/instructions', '.github/skills', '.github/hooks', '.github/agents', '.vscode/mcp.json'],
   'gemini-cli': ['GEMINI.md', '.gemini'],
   opencode: ['opencode.json', 'opencode.jsonc', '.opencode'],
   hermes: ['.hermes.md', 'HERMES.md', '.hermes'],

@@ -251,12 +251,12 @@ export function runAudit({
     }
   };
 
-  /** Every `command` in a hooks section, whatever shape the client uses. */
+  /** Every `command`, `bash`, or `powershell` entry in a hooks section, whatever shape the client uses. */
   const checkHooks = (value: unknown, file: string): void => {
     if (Array.isArray(value)) value.forEach((v) => checkHooks(v, file));
     if (!isObject(value)) return;
     for (const [key, v] of Object.entries(value)) {
-      if (key !== 'command' || typeof v !== 'string') {
+      if ((key !== 'command' && key !== 'bash' && key !== 'powershell') || typeof v !== 'string') {
         checkHooks(v, file);
         continue;
       }
@@ -417,7 +417,7 @@ export function runAudit({
       const json = (file: string | undefined, look: (doc: JsonObject, file: string) => void): void => {
         if (file) inspect(file, (text) => look(parseJsonObject(text, file), file));
       };
-      const serverKey = id === 'opencode' ? 'mcp' : id === 'copilot' ? 'servers' : 'mcpServers';
+      const serverKey = id === 'opencode' ? 'mcp' : id === 'copilot' && s === 'workspace' ? 'servers' : 'mcpServers';
       json(files.mcp, (doc, file) => checkServers(s, id, doc[serverKey], file));
       if (id === 'hermes' && files.config) {
         inspect(files.config, (text) => checkServers(s, id, readYamlSection(text, files.config!, ['mcp_servers']), files.config!));

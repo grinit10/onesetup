@@ -28,11 +28,15 @@ function agentHasPossibleHooks(entry: ContextClientView, settings: ContextSettin
 
 function agentStatus(entry: ContextClientView, settings: ContextSettingsView): string {
   if (entry.hooks.length > 0) {
-    const approved = entry.approval === 'approved' ? ' · Approved in Codex' : '';
-    return `Hooks registered: ${entry.hooks.join(', ')}${approved}`;
+    const suffix = entry.approval === 'approved'
+      ? ' · Approved in Codex'
+      : entry.approval === 'feature-disabled'
+        ? ' · Hooks feature disabled in Codex'
+        : '';
+    return `Hooks registered: ${entry.hooks.join(', ')}${suffix}`;
   }
   if (!entry.enabled) return 'Turned off for this agent.';
-  if (entry.client === 'cursor' && settings.shell && settings.shellBackend === 'missing') {
+  if (entry.client !== 'claude-code' && entry.client !== 'codex' && settings.shell && settings.shellBackend === 'missing') {
     return 'Waiting for shell backend to be installed.';
   }
   return entry.detected ? 'Installed, hooks not registered yet.' : 'Not detected on this computer.';
@@ -52,11 +56,18 @@ export function ContextSettingsPanel({ syncRevision = 0, onChanged }: { syncRevi
 
   useEffect(() => {
     let active = true;
-    void window.onesetupApi.getContextSettings().then(
-      (result) => { if (active) setSettings(result); },
-      (err: unknown) => { if (active) setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) }); },
-    );
-    return () => { active = false; };
+    const load = () => {
+      void window.onesetupApi.getContextSettings().then(
+        (result) => { if (active) setSettings(result); },
+        (err: unknown) => { if (active) setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) }); },
+      );
+    };
+    load();
+    window.addEventListener('focus', load);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', load);
+    };
   }, [revision, syncRevision]);
 
   const clearCopied = () => {
@@ -76,6 +87,55 @@ export function ContextSettingsPanel({ syncRevision = 0, onChanged }: { syncRevi
       setSettings(result.settings);
       setStatus({ kind: 'info', text: done });
       onChanged?.();
+    } catch (err) {
+      setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openCodexHooks = async () => {
+    clearCopied();
+    setBusy(true);
+    setStatus(null);
+    try {
+      const result = await window.onesetupApi.openCodexForHooks();
+      if (result.copied) {
+        setCopiedHooks(true);
+        copyTimer.current = setTimeout(() => {
+          copyTimer.current = null;
+          setCopiedHooks(false);
+        }, 2500);
+      }
+      if (result.launched === 'cli') {
+        setStatus({ kind: 'info', text: 'Opened Codex CLI and copied /hooks. Paste it there and approve the hooks.' });
+      } else if (result.launched === 'app') {
+        setStatus({ kind: 'info', text: 'Opened Codex app and copied /hooks. Paste it there and approve the hooks.' });
+      } else {
+        setStatus({ kind: 'info', text: 'Copied /hooks. Open Codex, paste /hooks, and approve the hooks.' });
+      }
+    } catch (err) {
+      setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const checkCodexApproval = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const next = await window.onesetupApi.getContextSettings();
+      setSettings(next);
+      onChanged?.();
+      const codex = next.clients.find((entry) => entry.client === 'codex');
+      if (codex?.approval === 'approved') {
+        setStatus({ kind: 'info', text: 'Codex hooks are approved and ready.' });
+      } else if (codex?.approval === 'feature-disabled') {
+        setStatus({ kind: 'error', text: 'Codex hooks are turned off in config.toml. Click “Enable hooks in Codex” to turn them on.' });
+      } else if (codex?.approval === 'needs-approval') {
+        setStatus({ kind: 'info', text: 'Still waiting for approval in Codex. Run /hooks in Codex and confirm.' });
+      }
     } catch (err) {
       setStatus({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -178,14 +238,37 @@ export function ContextSettingsPanel({ syncRevision = 0, onChanged }: { syncRevi
                         onChange={(next) => void change(entry.client, next, message(next))}
                       />
                     </div>
+                    {entry.client === 'codex' && entry.approval === 'feature-disabled' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2">
+                        <p className="text-xs text-warning">
+                          Hooks are turned off in Codex’s config (<code className="font-mono text-foreground">[features] hooks = false</code>).
+                        </p>
+                        <button
+                          type="button"
+                          className={secondaryButton}
+                          disabled={busy}
+                          onClick={() => void change('codex', true, 'Enabled [features] hooks in Codex. Open Codex and run /hooks once to approve them.')}
+                        >
+                          Enable hooks in Codex
+                        </button>
+                      </div>
+                    )}
                     {entry.client === 'codex' && entry.approval === 'needs-approval' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2">
                         <p className="text-xs text-warning">
                           Needs one-time approval in Codex: open Codex and run <code className="font-mono text-foreground">/hooks</code>.
                         </p>
-                        <button type="button" className={secondaryButton} disabled={busy} onClick={() => void copyCodexHooks()}>
-                          {copiedHooks ? 'Copied /hooks' : 'Copy /hooks'}
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" className={secondaryButton} disabled={busy} onClick={() => void openCodexHooks()}>
+                            Open Codex to approve
+                          </button>
+                          <button type="button" className={secondaryButton} disabled={busy} onClick={() => void copyCodexHooks()}>
+                            {copiedHooks ? 'Copied /hooks' : 'Copy /hooks'}
+                          </button>
+                          <button type="button" className={secondaryButton} disabled={busy} onClick={() => void checkCodexApproval()}>
+                            Check approval
+                          </button>
+                        </div>
                       </div>
                     )}
                   </li>
@@ -197,7 +280,7 @@ export function ContextSettingsPanel({ syncRevision = 0, onChanged }: { syncRevi
             <section aria-label="Command groups" className="border-t border-border/35 pt-3">
               <h3 className="text-xs font-semibold text-foreground">Which commands to shorten</h3>
               <p className="mt-1 text-xs text-muted-foreground">
-                Claude Code can use every group. Codex and Cursor only shorten read-only git commands, so these switches don’t change them. A change applies to the next command, with no restart.
+                Claude Code can use every group. Other agents only shorten read-only git commands, so these switches don’t change them. A change applies to the next command, with no restart.
               </p>
               {settings.shellBackend === 'missing' && (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2">

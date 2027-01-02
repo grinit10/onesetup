@@ -71,7 +71,9 @@ These steps are for whoever publishes Onesetup builds.
 
 Every CLI and desktop usage count is one PostHog event, `onesetup_adoption`, with the properties `feature`, `surface` (`cli` or `desktop`), `version`, and `os`. Its distinct ID is the installation ID. Detailed events from inside the desktop window use the same ID and carry `surface: desktop`.
 
-- Installations: unique users of `onesetup_adoption`, broken down by `surface`. Someone who uses both desktop and CLI counts once in each. People who turned counts off, or run only in CI, are not included.
+- Raw installation IDs are distinct IDs seen in `onesetup_adoption`. Deduplicate across surfaces for an overall total.
+- For every traction report and installation goal, exclude known internal, development and test IDs and probable CI IDs from external installation counts. Exclude the entire ID, including later events. On 30 December 2026, five Windows/macOS/Linux groups emitted paired `first-run` and `init` events during CI runs around 03:08, 03:15, 03:20, 03:25–03:26 and 03:30 UTC. Treat those 15 IDs as probable CI. Check future clusters against workflow timing and platform patterns.
+- Report unattributed IDs separately from confirmed external installations. A lone `init` or Windows event is insufficient to classify an ID as a test or an external installation.
 - Feature use: `onesetup_adoption` broken down by `feature`.
 - Countries: break down by the GeoIP country property.
 
