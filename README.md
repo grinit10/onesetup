@@ -34,7 +34,7 @@ We test Onesetup against other sync and handoff tools in public, reproducible [b
 **Install the CLI** with [Node.js 20 or later](https://nodejs.org/):
 
 ```bash
-npm install -g https://github.com/grinit10/onesetup/releases/download/v0.3.4/onesetup-0.3.4.tgz
+npm install -g https://github.com/grinit10/onesetup/releases/download/v0.3.6/onesetup-0.3.6.tgz
 ```
 
 **Try a handoff.** If you hit a Claude Code usage limit mid-task, preview what Codex would receive from a recent Claude Code session in that project. This leaves your configuration untouched and keeps Codex closed.

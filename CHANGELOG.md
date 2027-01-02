@@ -4,6 +4,8 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.6] - 2027-01-02
+
 ### Added
 - Context optimization now includes **Antigravity** (`run_command` / `PreToolUse` with strict protojson `overwrite`) and **GitHub Copilot** (`preToolUse` with `modifiedArgs`), plus Codex Windows shell tool matchers (`exec_command` and `shell`).
 - Safe single leading `cd <dir> && <cmd>` prefix handling in the context optimizer on POSIX shells (never auto-allowed for Claude Code, skipped on PowerShell).
