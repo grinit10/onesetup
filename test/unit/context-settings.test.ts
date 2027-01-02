@@ -43,7 +43,7 @@ test('hook detection recognises only the commands Onesetup generated, whatever s
   const shell = 'node "C:/x/.agents/hooks/onesetup-context/claude-code-shell.mjs"';
   const native = 'node "C:/x/.agents/hooks/onesetup-context/claude-code-native.mjs"';
 
-  assert.deepEqual(registered(), [[], [], []], 'no host files at all');
+  assert.deepEqual(registered(), [[], [], [], [], []], 'no host files at all');
   s.write('.claude/settings.json', { hooks: 'not an object' });
   assert.deepEqual(registered()[0], []);
   s.write('.claude/settings.json', {
@@ -56,8 +56,27 @@ test('hook detection recognises only the commands Onesetup generated, whatever s
   s.write('.claude/settings.json', { hooks: { PreToolUse: [{ hooks: [{ command: 'node "C:/x/hooks/user-hook.mjs"' }] }] } });
   assert.deepEqual(registered()[0], []);
 
-  assert.deepEqual(Object.keys(contextHookFiles(paths)), ['claude-code', 'codex', 'cursor']);
+  const agyShell = 'node "C:/x/.agents/hooks/onesetup-context/antigravity-shell.mjs"';
+  s.write('.gemini/config/hooks.json', {
+    'onesetup-context-antigravity-shell': { enabled: true, PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: agyShell }] }] },
+  });
+  assert.deepEqual(registered()[3], ['shell']);
+  s.write('.gemini/config/hooks.json', {
+    'onesetup-context-antigravity-shell': { enabled: false, PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: agyShell }] }] },
+  });
+  assert.deepEqual(registered()[3], []);
+
+  const copilotShell = 'node "C:/x/.agents/hooks/onesetup-context/copilot-shell.mjs"';
+  s.write('.copilot/hooks/onesetup.json', {
+    version: 1,
+    hooks: { preToolUse: [{ type: 'command', bash: copilotShell, powershell: copilotShell, timeoutSec: 3 }] },
+  });
+  assert.deepEqual(registered()[4], ['shell']);
+
+  assert.deepEqual(Object.keys(contextHookFiles(paths)), ['claude-code', 'codex', 'cursor', 'antigravity', 'copilot']);
   assert.ok(isContextHookCommand(`${native}`));
+  assert.ok(isContextHookCommand(`${agyShell}`));
+  assert.ok(isContextHookCommand(`${copilotShell}`));
   assert.equal(isContextHookCommand('node "C:/x/hooks/user-hook.mjs"'), false);
 });
 
@@ -126,4 +145,36 @@ test('an ordinary sync does nothing for context while it is off, and installs ho
   assert.match(s.read('.codex/hooks.json'), /codex-usage\.mjs/);
   assert.doesNotMatch(s.read('.claude/settings.json'), /claude-code-shell\.mjs/);
   assert.equal(fs.existsSync(path.join(s.home, '.agents', 'hooks', 'onesetup-context', 'shell-runner.mjs')), false, 'the runner is only written when a shell hook exists');
+});
+
+test('context off removes Antigravity context hook IDs while preserving user hooks in global hooks.json', (t) => {
+  const s = createSandbox(t);
+  installFakeRtk(s);
+  s.write('.agents/hooks.manifest.json', {
+    version: 1,
+    hooks: [{ id: 'user-guard', event: 'PreToolUse', toolCategory: 'shell', script: 'hooks/user-guard.mjs' }],
+  });
+  s.write('.agents/hooks/user-guard.mjs', '// user hook\n');
+  s.write('.agents/onesetup.config.json', { clients: ['antigravity'] });
+  s.write('.agents/AGENTS.md', '# Global');
+  planScope('global', base(s, 'antigravity')).plan.apply();
+  planScope('global', { ...base(s, 'antigravity'), contextEnabled: true }).plan.apply();
+  const withContext = s.readJson('.gemini/config/hooks.json');
+  assert.ok('user-guard' in withContext);
+  assert.ok('onesetup-context-antigravity-shell' in withContext);
+
+  // Turning context off removes only the context hook ID, keeping user-guard intact.
+  planScope('global', { ...base(s, 'antigravity'), contextEnabled: false }).plan.apply();
+  const afterOff = s.readJson('.gemini/config/hooks.json');
+  assert.ok('user-guard' in afterOff);
+  assert.equal('onesetup-context-antigravity-shell' in afterOff, false);
+
+  // Re-enabling context and running an ordinary sync with invalid context.json preserves both.
+  planScope('global', { ...base(s, 'antigravity'), contextEnabled: true }).plan.apply();
+  s.write('.agents/context.json', { enabled: true, minBytes: 1 });
+  const ordinary = planScope('global', base(s, 'antigravity'));
+  ordinary.plan.apply();
+  const afterInvalid = s.readJson('.gemini/config/hooks.json');
+  assert.ok('user-guard' in afterInvalid);
+  assert.ok('onesetup-context-antigravity-shell' in afterInvalid);
 });

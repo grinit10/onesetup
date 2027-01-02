@@ -60,9 +60,15 @@ const TESTS = {
         files: state('Files and search').disabled,
         codexNotice: panel.textContent.includes('Needs one-time approval in Codex'),
       };
+      await click('Open Codex to approve');
+      const openedCodex = panel.textContent.includes('Opened Codex CLI and copied /hooks');
+      await click('Check approval');
+      const stillWaiting = panel.textContent.includes('Still waiting for approval in Codex');
       await click('Copy /hooks');
       const copied = panel.textContent.includes('Copied /hooks');
       const copyCalls = testCalls.of('copyText');
+      const antigravity = Boolean(state('Antigravity'));
+      const copilot = Boolean(state('GitHub Copilot'));
       state('Test runners').click();
       await until(() => state('Test runners').getAttribute('aria-checked') === 'false', 'tests switch turns off');
       state('Claude Code auto mode').click();
@@ -77,11 +83,15 @@ const TESTS = {
       await until(() => !panel.querySelector('section[aria-label="Command groups"]'), 'groups hide when shell is off');
       state('Shorter tool output').click();
       await until(() => !panel.querySelector('[aria-label="Parts"]'), 'parts hide when the main switch is off');
-      return { before, copied, copyCalls, codexNoticeAfter, calls, off: panel.textContent.includes('Turned off') };`);
+      return { before, openedCodex, stillWaiting, copied, copyCalls, antigravity, copilot, codexNoticeAfter, calls, off: panel.textContent.includes('Turned off') };`);
     assert.deepEqual(result, {
       before: { main: 'true', auto: 'false', codex: 'true', cursor: 'false', tests: 'true', files: true, codexNotice: true },
+      openedCodex: true,
+      stillWaiting: true,
       copied: true,
       copyCalls: ['/hooks'],
+      antigravity: true,
+      copilot: true,
       codexNoticeAfter: false,
       calls: [
         { name: 'tests', enabled: false },

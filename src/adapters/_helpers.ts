@@ -457,7 +457,7 @@ export function importMcpEntries(client: ClientId, entries: JsonObject): Record<
  * @param ctx - Active sync context.
  * @param client - Client ID used for labels, ownership checks, and state recording.
  * @param dir - Folder where this client looks for subagent files.
- * @param extension - File extension expected by the client (`'.md'` or `'.toml'`).
+ * @param extension - File extension expected by the client (`'.md'`, `'.toml'`, or `'.agent.md'`).
  * @param render - Function that turns a `SubagentDef` into the client's file format.
  * @param options - Optional directory ownership settings.
  * @param options.exclusiveDir - Set to `true` when the folder belongs solely to Onesetup (such as Antigravity's plugin `agents/` folder), so existing files there don't trigger hand-written conflicts.
@@ -466,7 +466,7 @@ export function syncAgents(
   ctx: SyncContext,
   client: ClientId,
   dir: string,
-  extension: '.md' | '.toml',
+  extension: '.md' | '.toml' | '.agent.md',
   render: (agent: SubagentDef) => string,
   { exclusiveDir = false }: { exclusiveDir?: boolean } = {}
 ): void {
@@ -786,7 +786,8 @@ export function workspaceHookCommand(script: string): string {
 function splitManaged(entry: unknown, isManaged: (command: unknown) => boolean): { managed: unknown; rest: unknown } {
   if (!isObject(entry)) return { managed: undefined, rest: entry };
   if (!Array.isArray(entry.hooks)) {
-    return isManaged(entry.command) ? { managed: entry, rest: undefined } : { managed: undefined, rest: entry };
+    const owned = isManaged(entry.command) || isManaged(entry.bash) || isManaged(entry.powershell);
+    return owned ? { managed: entry, rest: undefined } : { managed: undefined, rest: entry };
   }
   const handlers: unknown[] = entry.hooks;
   const ours = handlers.filter((h) => isObject(h) && isManaged(h.command));

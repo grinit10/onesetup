@@ -45,3 +45,4 @@ docs/manual-testing-*.md
 .claude/skills/
 .cursor/skills/
 .github/skills/
+.agents/skills/prospecting/*

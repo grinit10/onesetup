@@ -4,6 +4,18 @@ All notable changes to Onesetup are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.6] - 2027-01-02
+
+### Added
+- Context optimization now includes **Antigravity** (`run_command` / `PreToolUse` with strict protojson `overwrite`) and **GitHub Copilot** (`preToolUse` with `modifiedArgs`), plus Codex Windows shell tool matchers (`exec_command` and `shell`).
+- Safe single leading `cd <dir> && <cmd>` prefix handling in the context optimizer on POSIX shells (never auto-allowed for Claude Code, skipped on PowerShell).
+- Full **GitHub Copilot** adapter support across both global (`~/.copilot/copilot-instructions.md`, `skills/`, `mcp-config.json`, `hooks/onesetup.json`, `agents/*.agent.md`) and workspace (`.github/hooks/onesetup.json`, `.github/agents/*.agent.md`) scopes, with `bash`/`powershell` hook parsing in `audit` and context hook detection.
+- Desktop Codex hook management: detects and surgically re-enables `[features] hooks = false` in `~/.codex/config.toml` (without forging `[hooks.state]` trust hashes), adds **Enable hooks in Codex**, **Open Codex to approve**, and **Check approval** buttons, and live-watches `~/.codex/config.toml` + window focus to refresh approval status automatically.
+
+### Fixed
+- Context savings now include oversized RTK OSS v1.3.0 outputs excluded from `rtk gain --daily`'s ~30k-char headline cap by reading `--daily --history --format json` and adding only entries strictly above 7,500 input tokens within the last 7 days without double-counting.
+- Antigravity context hook IDs are now preserved and pruned accurately alongside user-defined hooks during `context on/off` and invalid-config ordinary syncs.
+
 ## [0.3.5] - 2026-12-31
 
 ### Added

@@ -173,7 +173,13 @@ export function getRulesPreview({ scope = 'global', ...options }: PathResolveOpt
   })();
 
   const cursor = buildPreview('cursor', rules, sanitizePersona, renderCursorRules);
-  const copilot = buildPreview('copilot', rules, sanitizePersona, renderCopilotRules);
+  const copilot = (() => {
+    if (scope === 'workspace') {
+      return buildPreview('copilot', rules, sanitizePersona, renderCopilotRules);
+    }
+    const g = globalPrepared('copilot');
+    return finishPrebuilt('copilot', g.body, g.warnings, (t) => renderRules(GLOBAL_RULES_HEADER, t));
+  })();
   const windsurf = buildPreview('windsurf', rules, sanitizePersona, renderWindsurfRules);
 
   const antigravity = (() => {

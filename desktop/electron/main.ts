@@ -44,13 +44,14 @@ const changeWatcher = createChangeWatcher({
   },
 });
 
-/** Points {@link changeWatcher} at the global setup and at `workspace`'s `AGENTS.md` and `.agents/`. */
+/** Points {@link changeWatcher} at the global setup, `workspace`'s `AGENTS.md` and `.agents/`, and `~/.codex/config.toml`. */
 function watchWorkspace(workspace: string): void {
   const roots = service.getChangeRoots({ workspace });
   changeWatcher.setRoots([
     { dir: roots.globalRoot, recursive: true },
     { dir: roots.workspaceRoot, recursive: true },
     { dir: roots.workspace, recursive: false, only: ['AGENTS.md'] },
+    ...(isDirectory(roots.codexConfigDir) ? [{ dir: roots.codexConfigDir, recursive: false, only: [roots.codexConfigFile] }] : []),
   ]);
 }
 
@@ -202,6 +203,10 @@ function registerIpc(): void {
   handle('onesetup:getContextSavings', () => service.getContextSavings());
   handle('onesetup:getContextSettings', () => service.getContextSettings());
   handle('onesetup:setContextSetting', (_e, opts) => service.setContextSetting({ name: String(opts?.name), enabled: opts?.enabled }));
+  handle('onesetup:openCodexForHooks', () => {
+    clipboard.writeText('/hooks');
+    return { copied: true, ...service.openCodexForHooks() };
+  });
   handle('onesetup:syncNow', (_e, opts) => {
     const result = service.syncNow(sanitizeOpts(opts));
     if (!opts?.dryRun && result.exitCode === 0) reportDesktopAdoption('sync');

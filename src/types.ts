@@ -645,12 +645,18 @@ export interface ClientPathsMap {
   /** GitHub Copilot CLI/VS Code global and workspace paths. */
   copilot: {
     global: {
+      rules: string;
       skills: string;
+      mcp: string;
+      hooks: string;
+      agents: string;
     };
     workspace: {
       rules: string;
       skills: string;
       mcp: string;
+      hooks: string;
+      agents: string;
     };
   };
   /** Google Gemini CLI global and workspace paths. */

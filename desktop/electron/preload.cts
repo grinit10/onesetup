@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('onesetupApi', {
   getContextSavings: () => invoke('onesetup:getContextSavings'),
   getContextSettings: () => invoke('onesetup:getContextSettings'),
   setContextSetting: (opts: unknown) => invoke('onesetup:setContextSetting', opts),
+  openCodexForHooks: () => invoke<{ copied: boolean; launched: 'cli' | 'app' | 'none' }>('onesetup:openCodexForHooks'),
   syncNow: (opts: unknown) => invoke('onesetup:syncNow', opts),
   mergeTextConflict: (opts: unknown) => invoke('onesetup:mergeTextConflict', opts),
   initScope: (opts: unknown) => invoke('onesetup:initScope', opts),

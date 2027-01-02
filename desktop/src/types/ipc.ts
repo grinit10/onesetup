@@ -544,8 +544,10 @@ export interface OnesetupApi {
   getContextSavings(): Promise<ContextSavingsReport>;
   /** Reads the main context-optimization switch, its parts, and which command groups are on. */
   getContextSettings(): Promise<ContextSettingsView>;
-  /** Turns one context setting on or off: `enabled`, `shell`, `native`, `metrics`, `auto-mode`, an agent (`claude-code`, `codex`, `cursor`), or a command group such as `tests`. */
+  /** Turns one context setting on or off: `enabled`, `shell`, `native`, `metrics`, `auto-mode`, an agent (`claude-code`, `codex`, `cursor`, `antigravity`, `copilot`), or a command group such as `tests`. */
   setContextSetting(opts: { name: string; enabled: boolean }): Promise<{ settings: ContextSettingsView; messages: string[] }>;
+  /** Copies `/hooks` and opens Codex CLI or Desktop so the user can review and approve Onesetup's hooks. */
+  openCodexForHooks(): Promise<{ copied: boolean; launched: 'cli' | 'app' | 'none' }>;
   /** Reads overall setup status, detected clients, counts, and pending sync/doctor checks. */
   getDashboard(opts: BaseOpts): Promise<DashboardData>;
   /** Applies (or previews with `dryRun: true`) canonical configuration to agent config files. */

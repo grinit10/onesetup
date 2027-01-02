@@ -82,7 +82,7 @@ test('global init --import, sync, idempotent check, MCP removal, and doctor pres
     assert.equal(checkRes.exitCode, 0);
     assert.equal(checkRes.inSync, true);
 
-    const docRes = runDoctor({ home: fakeHome, env, quiet: true });
+    const docRes = runDoctor({ home: fakeHome, workspace: fakeHome, env, quiet: true });
     assert.equal(docRes.ok, true);
 
     const mcpPath = path.join(fakeHome, '.agents', 'mcp.json');

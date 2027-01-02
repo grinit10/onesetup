@@ -256,18 +256,24 @@ test('global CLI setup enables savings for detected agents without initializing 
   fs.writeFileSync(backend.executable, fixture, { mode: 0o700 });
   fs.writeFileSync(backend.digest, `${RTK_DIGEST_HEADER}\n${sha256(fixture)}\n`);
   fs.writeFileSync(backend.license, 'test fixture');
-  for (const directory of [path.dirname(paths['claude-code'].global.settings), path.dirname(paths.codex.global.hooks), path.dirname(paths.cursor.global.hooks)]) {
+  for (const directory of [
+    path.dirname(paths['claude-code'].global.settings),
+    path.dirname(paths.codex.global.hooks),
+    path.dirname(paths.cursor.global.hooks),
+    path.dirname(paths.antigravity.global.hooks),
+    path.dirname(paths.copilot.global.skills),
+  ]) {
     fs.mkdirSync(directory, { recursive: true });
   }
   const hooks = () => CONTEXT_CLIENTS.map((client) => registeredContextHooks({ paths, io: { read: readTextIfFile } }, client));
   assert.deepEqual(await enableDefaultContext(options), []);
   assert.equal(parseContextSettings(readTextIfFile(settings), settings).enabled, true);
   assert.equal((await getContextSavings(options)).collecting, true);
-  assert.deepEqual(hooks(), [['shell', 'native'], ['shell', 'usage'], ['shell']]);
+  assert.deepEqual(hooks(), [['shell', 'native'], ['shell', 'usage'], ['shell'], ['shell'], ['shell']]);
   assert.equal(isInitialized(root), false);
   assert.equal(fs.existsSync(paths.codex.global.configToml), false);
   assert.deepEqual(await enableDefaultContext(options), []);
-  assert.deepEqual(hooks(), [['shell', 'native'], ['shell', 'usage'], ['shell']]);
+  assert.deepEqual(hooks(), [['shell', 'native'], ['shell', 'usage'], ['shell'], ['shell'], ['shell']]);
 
   // Both first use and a reinstall must honor an opt-out, even before optimization has run.
   const off = { subcommand: 'off', clientsArg: '', dryRun: false, diff: false, scope: 'global' } as const;

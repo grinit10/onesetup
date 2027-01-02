@@ -119,6 +119,10 @@ function syncPlugin(ctx: SyncContext, pluginDir: string, description: string): v
   syncAgents(ctx, 'antigravity', path.join(pluginDir, 'agents'), '.md', renderAgent, { exclusiveDir: true });
 }
 
+function syncGlobalHooks(ctx: SyncContext): void {
+  syncHooks(ctx, ctx.paths.antigravity.global.hooks, (script) => globalHookCommand(ctx, script), 'Antigravity global hooks.json');
+}
+
 /**
  * Antigravity client adapter for Onesetup.
  * Manages global `GEMINI.md` (with memories preserved), global skills, global/workspace MCP servers,
@@ -128,6 +132,7 @@ export const antigravityAdapter: ClientAdapter = {
   id: 'antigravity',
   label: 'Antigravity',
   capabilities: { rules: true, skills: true, mcp: true, hooks: true, subagents: true, global: true, workspace: true },
+  syncGlobalHooks,
 
   /** Syncs global `GEMINI.md`, global skills, `mcp_config.json`, `hooks.json`, and subagent plugin. */
   syncGlobal(ctx: SyncContext): void {
@@ -139,7 +144,7 @@ export const antigravityAdapter: ClientAdapter = {
     });
     syncSkillsDirectory(ctx, 'antigravity', p.skills);
     syncMcpJson(ctx, 'antigravity', p.mcp, 'mcpServers', 'Antigravity global mcp_config.json');
-    syncHooks(ctx, p.hooks, (script) => globalHookCommand(ctx, script), 'Antigravity global hooks.json');
+    syncGlobalHooks(ctx);
     const activeAgents = ctx.canonical.subagents.filter((a) => matchesClientTarget(a, 'antigravity'));
     if (activeAgents.length > 0 || ctx.owned('antigravity').agents.length > 0) {
       syncPlugin(ctx, p.pluginDir, 'Managed by Onesetup from ~/.agents/subagents');

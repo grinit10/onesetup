@@ -49,7 +49,7 @@ test('the report is empty and not collecting until context optimization is switc
   assert.equal((await report(s)).collecting, false);
   assert.equal((await report(s)).enabled, true);
 });
-const CLIENTS = ['claude-code', 'codex', 'cursor'];
+const CLIENTS = ['claude-code', 'codex', 'cursor', 'antigravity', 'copilot'];
 
 test('private counters add up only well-formed rows from the last seven days', async (t) => {
   const s = createSandbox(t);
@@ -147,4 +147,52 @@ test('the backend report adds up commands and net tokens saved for the days in r
   fs.rmdirSync(path.join(savings, 'claude-code.db-wal'));
   fs.writeFileSync(path.join(savings, 'claude-code.db-shm'), '');
   assert.equal((await agent(s, 'claude-code')).shellEstimatedTokensSaved, 80, 'side files that are plain files are fine');
+});
+
+test('oversized commands excluded from RTK daily totals are still counted without double-counting', { timeout: 60_000 }, async (t) => {
+  const s = createSandbox(t);
+  s.write('.agents/context.json', { enabled: true });
+  const savings = installFakeBackend(s, {
+    summary: { oversized_excluded: 3 },
+    daily: [
+      { date: DAY, commands: 1, input_tokens: 1000, output_tokens: 400 },
+    ],
+    commands: [
+      // Headline-eligible (<= 7500) — already counted in `daily`, must NOT be double-counted.
+      { id: 1, timestamp: `${DAY}T10:00:00Z`, invocation_id: 'inv-1', input_tokens: 1000, output_tokens: 400 },
+      // Exactly at the cap (7500) — still headline-eligible, must NOT be double-counted.
+      { id: 2, timestamp: `${DAY}T10:01:00Z`, invocation_id: 'inv-2', input_tokens: 7500, output_tokens: 2000 },
+      // Oversized within 7 days — MUST be added.
+      { id: 3, timestamp: `${DAY}T11:00:00Z`, invocation_id: 'inv-3', input_tokens: 24228, output_tokens: 8315 },
+      // Duplicate id — must NOT be double-counted.
+      { id: 3, timestamp: `${DAY}T11:00:00Z`, invocation_id: 'inv-3', input_tokens: 24228, output_tokens: 8315 },
+      // Oversized within 7 days with a different invocation_id and no numeric id — MUST be added.
+      { timestamp: '2026-07-04T09:00:00Z', invocation_id: 'inv-4', input_tokens: 18711, output_tokens: 8236 },
+      // Too old (8th day back) — ignored.
+      { id: 5, timestamp: '2026-07-03T09:00:00Z', invocation_id: 'inv-5', input_tokens: 20000, output_tokens: 5000 },
+      // Malformed entries — ignored.
+      { id: 6, timestamp: 123, input_tokens: 20000, output_tokens: 5000 },
+      { id: 7, timestamp: `${DAY}T11:05:00Z`, input_tokens: 'many', output_tokens: 5000 },
+      null,
+      // Third oversized entry — added.
+      { id: 8, timestamp: `${DAY}T11:10:00Z`, invocation_id: 'inv-8', input_tokens: 10000, output_tokens: 9000 },
+      // Fourth oversized entry exceeds summary.oversized_excluded (3) — ignored.
+      { id: 9, timestamp: `${DAY}T11:15:00Z`, invocation_id: 'inv-9', input_tokens: 10000, output_tokens: 1000 },
+    ],
+  });
+  const row = await agent(s, 'claude-code');
+  assert.equal(row.toolResults, 4);
+  assert.equal(row.shellEstimatedTokensSaved, (1000 - 400) + (24228 - 8315) + (18711 - 8236) + (10000 - 9000));
+
+  // Oversized command that grew output does not make shellEstimatedTokensSaved negative.
+  fs.writeFileSync(path.join(savings, 'gain.json'), JSON.stringify({
+    summary: { oversized_excluded: 1 },
+    daily: [],
+    commands: [
+      { id: 1, timestamp: `${DAY}T12:00:00Z`, invocation_id: 'grow-1', input_tokens: 8000, output_tokens: 12000 },
+    ],
+  }));
+  const grew = await agent(s, 'claude-code');
+  assert.equal(grew.toolResults, 1);
+  assert.equal(grew.shellEstimatedTokensSaved, 0);
 });

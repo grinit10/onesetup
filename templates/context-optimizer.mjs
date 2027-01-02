@@ -20,7 +20,7 @@ export function useRuntime(overrides) {
   Object.assign(runtime, overrides);
 }
 const maxPayload = 4 * 1024 * 1024;
-const clients = ['claude-code', 'codex', 'cursor'];
+const clients = ['claude-code', 'codex', 'cursor', 'antigravity', 'copilot'];
 
 function settings() {
   return JSON.parse(fs.readFileSync(path.join(runtime.root, 'context.json'), 'utf8').replace(/^\uFEFF/u, ''));
@@ -184,24 +184,54 @@ function askRtk(executable, command) {
 }
 
 /**
+ * Splits a single leading `cd <dir> && <cmd>` prefix when `<dir>` is a plain directory path with no
+ * backslashes or flags. Returns null for anything else so complex shell commands stay untouched.
+ */
+function splitLeadingCd(raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 400) return null;
+  const match = /^[ \t]*cd[ \t]+((?:[A-Za-z0-9_./:-]+|'[\u0020-\u007e]+?'|"[\u0020-\u007e]+?"))[ \t]*&&[ \t]*(.+)$/u.exec(raw);
+  if (!match) return null;
+  const [, dirPart, rest] = match;
+  const cdTokens = parseSimpleCommand(`cd ${dirPart}`);
+  if (!cdTokens || cdTokens.length !== 2 || cdTokens[0] !== 'cd') return null;
+  const dir = cdTokens[1];
+  if (dir.startsWith('-') || dir.includes('\\')) return null;
+  return { cwdPrefix: dir, rest };
+}
+
+/**
  * Decide whether to rewrite one command. Returns the RTK arguments, the original words, and whether to approve it.
- * Codex and Cursor only get the read-only git display commands above, because their hooks cannot defer to the user's
- * approval rules. Claude Code gets every group, because RTK checks the user's permission rules before it rewrites.
+ * Non-Claude clients only get the read-only git display commands above, because their hooks cannot defer to the
+ * user's approval rules. Claude Code gets every group, because RTK checks the user's permission rules before it rewrites.
  */
 export function planShell({ client, command, config, platform, executable, ask = askRtk }) {
-  const tokens = parseSimpleCommand(command);
-  if (!tokens || !FIRST_WORDS.has(tokens[0])) return null;
-  const git = gitArguments(command);
-  if (git) return categoryEnabled(config, 'git', platform) ? { args: git, original: git, category: 'git', allow: client !== 'claude-code' } : null;
+  let cwdPrefix;
+  let effectiveCommand = command;
+  let tokens = parseSimpleCommand(command);
+  if (!tokens) {
+    const split = splitLeadingCd(command);
+    if (!split) return null;
+    tokens = parseSimpleCommand(split.rest);
+    if (!tokens) return null;
+    cwdPrefix = split.cwdPrefix;
+    effectiveCommand = split.rest;
+  }
+  if (!FIRST_WORDS.has(tokens[0])) return null;
+  const git = gitArguments(effectiveCommand);
+  if (git) {
+    if (!categoryEnabled(config, 'git', platform)) return null;
+    return { args: git, original: git, category: 'git', allow: client !== 'claude-code', ...(cwdPrefix ? { cwdPrefix } : {}) };
+  }
   if (client !== 'claude-code') return null;
   if (wantsMachineOutput(tokens.slice(1))) return null;
   const exe = executable();
-  const answer = exe ? ask(exe, command) : null;
+  const answer = exe ? ask(exe, effectiveCommand) : null;
   const rewritten = answer ? parseSimpleCommand(answer.text) : null;
   if (!rewritten || rewritten.length < 2 || rewritten[0] !== 'rtk') return null;
   const category = CATEGORY_OF[rewritten[1]];
   if (!category || !categoryEnabled(config, category, platform)) return null;
-  return { args: rewritten.slice(1), original: tokens, category, allow: answer.status === 0 };
+  // Never auto-allow Claude Code when a leading `cd` was present because RTK's rule check only saw `effectiveCommand`.
+  return { args: rewritten.slice(1), original: tokens, category, allow: !cwdPrefix && answer.status === 0, ...(cwdPrefix ? { cwdPrefix } : {}) };
 }
 
 const STRICT_WORD = /^[A-Za-z0-9_./:@+=,-]+$/u;
@@ -255,29 +285,78 @@ export function runShell(version, client, rawArgs) {
   process.exitCode = result.status ?? 1;
 }
 
-/** Rewrite only plain single commands. Shell operators and machine-readable flags stay raw. */
-function shellResult(client, input, version, config) {
+/** Extract tool input metadata and platform shell mode for one client's pre-tool hook payload. */
+function readShellInvocation(client, input, config) {
+  if (!input || typeof input !== 'object') return null;
+  const hasBashShellEnv = /(?:ba|z|fi)sh(?:\.exe)?$/iu.test(process.env.SHELL ?? '');
+  if (client === 'antigravity') {
+    const toolCall = input.toolCall;
+    if (input.hookEventName !== 'PreToolUse' || toolCall?.name !== 'run_command') return null;
+    const args = toolCall.args;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+    return { args, command: args.CommandLine, cmdKey: 'CommandLine', powershell: runtime.platform === 'win32', claudeAuto: false };
+  }
+  if (client === 'copilot') {
+    if (typeof input.toolName !== 'string' || !/^(?:bash|powershell|shell|run_in_terminal)$/iu.test(input.toolName)) return null;
+    let args = input.toolArgs;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { return null; }
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+    const lower = input.toolName.toLowerCase();
+    const powershell = lower === 'powershell' || (runtime.platform === 'win32' && lower !== 'bash' && !hasBashShellEnv);
+    return { args, command: args.command, cmdKey: 'command', powershell, claudeAuto: false };
+  }
   const cursor = client === 'cursor';
   const event = cursor ? 'preToolUse' : 'PreToolUse';
-  const tool = input?.tool_name;
-  if (input?.hook_event_name !== event || !(cursor ? tool === 'Shell' : tool === 'Bash' || (client === 'claude-code' && tool === 'PowerShell'))) return null;
-  const args = input.tool_input;
-  if (client === 'codex' && !['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'].includes(input.permission_mode)) return null;
-  const claudeAuto = client === 'claude-code' && input.permission_mode === 'auto';
+  const tool = input.tool_name;
+  if (input.hook_event_name !== event) return null;
+  if (cursor) {
+    if (tool !== 'Shell') return null;
+    const args = input.tool_input;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+    return { args, command: args.command, cmdKey: 'command', powershell: runtime.platform === 'win32' && !hasBashShellEnv, claudeAuto: false };
+  }
+  if (client === 'codex') {
+    if (tool !== 'Bash' && tool !== 'exec_command' && tool !== 'shell') return null;
+    if (!['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'].includes(input.permission_mode)) return null;
+    const args = input.tool_input;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+    const cmdKey = typeof args.command === 'string' ? 'command' : typeof args.cmd === 'string' ? 'cmd' : null;
+    if (!cmdKey) return null;
+    return { args, command: args[cmdKey], cmdKey, powershell: runtime.platform === 'win32' && !hasBashShellEnv, claudeAuto: false };
+  }
+  if (tool !== 'Bash' && tool !== 'PowerShell') return null;
+  const claudeAuto = input.permission_mode === 'auto';
   if (claudeAuto && config.autoMode !== true) return null;
+  const args = input.tool_input;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+  return { args, command: args.command, cmdKey: 'command', powershell: tool === 'PowerShell', claudeAuto };
+}
+
+/** Rewrite only plain single commands (or a single leading `cd <dir> &&`). Shell operators and machine-readable flags stay raw. */
+function shellResult(client, input, version, config) {
+  const invocation = readShellInvocation(client, input, config);
+  if (!invocation) return null;
+  const { args, command, cmdKey, powershell, claudeAuto } = invocation;
   let executable;
   const lookup = () => (executable ??= rtkExecutable(version) ?? null);
-  const plan = planShell({ client, command: args?.command, config, platform: runtime.platform, executable: lookup });
+  const plan = planShell({ client, command, config, platform: runtime.platform, executable: lookup });
   if (!plan || !lookup()) return null;
-  const powershell = tool === 'PowerShell' || (runtime.platform === 'win32' && client !== 'claude-code' && !/(?:ba|z|fi)sh(?:\.exe)?$/iu.test(process.env.SHELL ?? ''));
+  // Windows PowerShell 5.1 does not support `&&`.
+  if (plan.cwdPrefix && powershell) return null;
   const node = quotePath(runtime.execPath, powershell);
   const runner = quotePath(fileURLToPath(new URL('./shell-runner.mjs', import.meta.url)), powershell);
   if (!node || !runner) return null;
   const invoke = powershell && node.startsWith("'") ? '& ' : '';
   const words = (list) => list.map((word) => quoteArgument(word, powershell)).join(' ');
   const same = plan.args.join(' ') === plan.original.join(' ');
-  const updatedInput = { ...args, command: `${invoke}${node} ${runner} ${client} ${words(plan.args)}${same ? '' : ` -- ${words(plan.original)}`}` };
-  if (cursor) return { permission: 'allow', updated_input: updatedInput };
+  const prefix = plan.cwdPrefix ? `cd ${quoteArgument(plan.cwdPrefix, false)} && ` : '';
+  const rewrittenCommand = `${prefix}${invoke}${node} ${runner} ${client} ${words(plan.args)}${same ? '' : ` -- ${words(plan.original)}`}`;
+  if (client === 'antigravity') return { decision: 'allow', overwrite: { CommandLine: rewrittenCommand } };
+  const updatedInput = { ...args, [cmdKey]: rewrittenCommand };
+  if (client === 'copilot') return { permissionDecision: 'allow', modifiedArgs: updatedInput };
+  if (client === 'cursor') return { permission: 'allow', updated_input: updatedInput };
   return { hookSpecificOutput: {
     hookEventName: 'PreToolUse', updatedInput,
     ...(plan.allow && !claudeAuto ? { permissionDecision: 'allow' } : {}),
@@ -379,5 +458,5 @@ export function runOptimizer(client, event, rtkVersion) {
   } catch {
     // Any unsupported payload, stale settings, or missing backend leaves the client's tool call alone.
   }
-  if (result || client === 'cursor') runtime.write(JSON.stringify(result ?? {}));
+  if (result || client === 'cursor' || client === 'antigravity') runtime.write(JSON.stringify(result ?? {}));
 }

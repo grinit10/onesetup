@@ -20,8 +20,10 @@ const RUNTIME = `${DIRECTORY}/optimizer.mjs`;
 
 const ENTRIES = [
   { client: 'claude-code', mode: 'shell', event: 'PreToolUse', matcher: '^Bash$|^PowerShell$' },
-  { client: 'codex', mode: 'shell', event: 'PreToolUse', matcher: '^Bash$' },
+  { client: 'codex', mode: 'shell', event: 'PreToolUse', matcher: '^Bash$|^exec_command$|^shell$' },
   { client: 'cursor', mode: 'shell', event: 'PreToolUse', matcher: '^Shell$' },
+  { client: 'antigravity', mode: 'shell', event: 'PreToolUse', matcher: 'run_command' },
+  { client: 'copilot', mode: 'shell', event: 'PreToolUse', matcher: undefined },
   { client: 'claude-code', mode: 'native', event: 'PostToolUse', matcher: '^Read$|^mcp__' },
   { client: 'codex', mode: 'usage', event: 'PostModelRequest', matcher: undefined },
 ] as const;
@@ -32,6 +34,10 @@ function entryScript(entry: typeof ENTRIES[number]): string {
 
 export function isContextHookCommand(command: string): boolean {
   return ENTRIES.some((entry) => command.endsWith(`/${entryScript(entry)}"`));
+}
+
+export function isContextHookId(id: string): boolean {
+  return ENTRIES.some((entry) => id === `onesetup-context-${entry.client}-${entry.mode}`);
 }
 
 export function getContextConfigPath(root: string): string {
@@ -87,23 +93,41 @@ export function parseContextSettings(raw: string | null, file: string): ContextS
   return parsed;
 }
 
-/** Returns the three host files we inspect for installed context hooks. */
+/** Returns the host files we inspect for installed context hooks. */
 export function contextHookFiles(paths: SyncContext['paths']) {
   return {
     'claude-code': paths['claude-code'].global.settings,
     codex: paths.codex.global.hooks,
     cursor: paths.cursor.global.hooks,
+    antigravity: paths.antigravity.global.hooks,
+    copilot: paths.copilot.global.hooks,
   };
 }
 
-function hookCommands(text: string | null, file: string): string[] {
-  const hooks = parseJsonObject(text, file).hooks;
-  if (!isObject(hooks)) return [];
-  return Object.values(hooks).flatMap((list) => Array.isArray(list) ? list.flatMap((group: unknown) => {
+function extractEntryCommands(list: unknown[], includeShellFields: boolean): string[] {
+  return list.flatMap((group: unknown) => {
     if (!isObject(group)) return [];
     const entries: unknown[] = Array.isArray(group.hooks) ? group.hooks : [group];
-    return entries.flatMap((entry) => isObject(entry) && typeof entry.command === 'string' ? [entry.command] : []);
-  }) : []);
+    return entries.flatMap((entry) => {
+      if (!isObject(entry)) return [];
+      const keys = includeShellFields ? ['command', 'bash', 'powershell'] : ['command'];
+      return keys.flatMap((key) => typeof entry[key] === 'string' ? [entry[key]] : []);
+    });
+  });
+}
+
+function hookCommands(text: string | null, file: string, client: ContextClient): string[] {
+  const doc = parseJsonObject(text, file);
+  if (client === 'antigravity') {
+    return Object.values(doc).flatMap((spec) => {
+      if (!isObject(spec) || spec.enabled === false) return [];
+      return Object.values(spec).flatMap((list) => Array.isArray(list) ? extractEntryCommands(list, false) : []);
+    });
+  }
+  const hooks = doc.hooks;
+  if (!isObject(hooks)) return [];
+  const includeShellFields = client === 'copilot';
+  return Object.values(hooks).flatMap((list) => Array.isArray(list) ? extractEntryCommands(list, includeShellFields) : []);
 }
 
 export function registeredContextHooks(
@@ -111,7 +135,7 @@ export function registeredContextHooks(
   client: typeof CONTEXT_CLIENTS[number],
 ) {
   const file = contextHookFiles(ctx.paths)[client];
-  const commands = hookCommands(ctx.io.read(file), file);
+  const commands = hookCommands(ctx.io.read(file), file, client);
   return ENTRIES.filter((entry) => entry.client === client && commands.some((command) =>
     command.includes(`/${entryScript(entry)}"`))).map((entry) => entry.mode);
 }
@@ -169,7 +193,7 @@ export function planContext(
     if (entry.mode === 'shell') {
       if (!rtk) continue;
       const hookFile = files[entry.client];
-      if (hookCommands(ctx.io.read(hookFile), hookFile).some((command) => /(?:^|[/\\\s"'])rtk(?:\.exe)?["']?\s+hook\b|rtk-rewrite\b/iu.test(command))) {
+      if (hookCommands(ctx.io.read(hookFile), hookFile, entry.client).some((command) => /(?:^|[/\\\s"'])rtk(?:\.exe)?["']?\s+hook\b|rtk-rewrite\b/iu.test(command))) {
         ctx.warnings.push(`${entry.client}: found an existing RTK hook; skipped Onesetup shell filtering for this client.`);
         continue;
       }

@@ -21,8 +21,8 @@ Clients change their formats. If one no longer matches this page, please open a 
 | | Workspace | `.windsurf/rules/agents.md` | — | — | — |
 | **`devin`** | Global | **macOS/Linux**: `~/.config/devin/AGENTS.md`<br>**Windows**: `%APPDATA%\devin\AGENTS.md` | `~/.agents/skills/` (native) | `mcp_config.json` in the same folder (`mcpServers`) | — |
 | | Workspace | `AGENTS.md` (native) | `.agents/skills/` (native) | `.devin/mcp_config.json` (`mcpServers`) | — |
-| **`copilot`** | Global | — | `~/.copilot/skills/` | — | — |
-| | Workspace | `.github/copilot-instructions.md` | `.github/skills/` | `.vscode/mcp.json` (`servers`) | — |
+| **`copilot`** | Global | `~/.copilot/copilot-instructions.md` | `~/.copilot/skills/` | `~/.copilot/mcp-config.json` (`mcpServers`) | `~/.copilot/hooks/onesetup.json`<br>`~/.copilot/agents/*.agent.md` |
+| | Workspace | `.github/copilot-instructions.md` | `.github/skills/` | `.vscode/mcp.json` (`servers`) | `.github/hooks/onesetup.json`<br>`.github/agents/*.agent.md` |
 | **`gemini-cli`** (legacy) | Global | `~/.gemini/GEMINI.md` | — | `~/.gemini/settings.json` (`mcpServers`) | — |
 | | Workspace | `GEMINI.md` | — | — | — |
 | **`opencode`** | Global | — | `~/.config/opencode/skills/` | `~/.config/opencode/opencode.json` (`mcp`) | — |
@@ -39,7 +39,7 @@ On Linux, `$XDG_CONFIG_HOME` is used instead of `~/.config` when it is set. Open
 
 `CODEX_HOME` overrides the global Codex paths. `CLAUDE_CONFIG_DIR` overrides the Claude Code directory, including the location of `.claude.json` when set. Repository paths stay relative to the repository.
 
-`COPILOT_HOME` overrides the personal Copilot CLI skill directory. The adapter's MCP output targets VS Code.
+`COPILOT_HOME` overrides the global Copilot CLI directory (rules, skills, `mcp-config.json`, hooks, and `.agent.md` agents). Workspace MCP output targets VS Code (`.vscode/mcp.json`).
 
 `gemini-cli` and `antigravity` share `~/.gemini/GEMINI.md` by default. With `GEMINI_CLI_HOME` set, Gemini CLI uses the `.gemini/` folder inside that directory. Antigravity continues to use its default location.
 
@@ -76,8 +76,8 @@ A blank means the agent is not synced for that yet. [How each is translated](./a
 ## Context optimization
 
 Global npm installs and **Install command** in the desktop app register
-user-level context hooks for detected Claude Code, Codex, and Cursor installations.
-Codex users review and trust the hooks before they run.
+user-level context hooks for detected Claude Code, Codex, Cursor, Antigravity,
+and GitHub Copilot installations. Codex users review and trust the hooks before they run.
 [Context optimization setup and coverage](./context.md)
 
 ## How a repository's clients are chosen

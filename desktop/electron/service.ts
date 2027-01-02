@@ -29,7 +29,9 @@ import {
   canMergeMarkdown,
   createScopePlan,
   discoverCustomDocs,
+  findExecutable,
   getClientPaths,
+  hasDesktopApp,
   changeContext,
   contextSwitchNames,
   getContextSavings as readContextSavings,
@@ -38,6 +40,8 @@ import {
   isInside,
   listSwitchTargets,
   isSafeFileName,
+  openDesktopApp,
+  openTerminal,
   parseFrontmatter,
   readContextSettings,
   readBackupManifest,
@@ -110,6 +114,28 @@ export function getContextSavings(opts: Pick<BaseServiceOpts, 'home' | 'platform
 /** Reads which context optimization parts and command groups are on. Context settings are user-level only. */
 export function getContextSettings(opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> = {}) {
   return readContextSettings({ ...opts, workspace: opts.home ?? os.homedir() });
+}
+
+const CODEX_APP = { label: 'Codex', scheme: 'codex', macName: 'Codex' } as const;
+
+/**
+ * Opens Codex CLI (in a new terminal window) or the Codex desktop app so the user can run `/hooks`
+ * and approve the Onesetup hooks natively.
+ */
+export function openCodexForHooks(opts: Pick<BaseServiceOpts, 'home' | 'platform' | 'env'> = {}): { launched: 'cli' | 'app' | 'none' } {
+  const home = opts.home ?? os.homedir();
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const codexExe = findExecutable('codex', env, home);
+  if (codexExe) {
+    openTerminal({ file: codexExe, args: [], cwd: home }, env);
+    return { launched: 'cli' };
+  }
+  if (hasDesktopApp(CODEX_APP, { home, platform })) {
+    openDesktopApp(CODEX_APP, platform);
+    return { launched: 'app' };
+  }
+  return { launched: 'none' };
 }
 
 /**
@@ -303,12 +329,24 @@ function getCanonicalRoot(opts: BaseServiceOpts): string {
  * getChangeRoots({ workspace: '/repo' });
  * // => { globalRoot: '/home/ada/.agents', workspace: '/repo', workspaceRoot: '/repo/.agents' }
  */
-export function getChangeRoots(opts: BaseServiceOpts = {}): { globalRoot: string; workspace: string; workspaceRoot: string } {
+export function getChangeRoots(opts: BaseServiceOpts = {}): {
+  globalRoot: string;
+  workspace: string;
+  workspaceRoot: string;
+  codexConfigDir: string;
+  codexConfigFile: string;
+} {
+  const home = opts.home ?? os.homedir();
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
   const workspace = path.resolve(opts.workspace || process.cwd());
+  const paths = getClientPaths({ home, platform, env, workspace });
   return {
     globalRoot: getCanonicalRoot({ ...opts, scope: 'global' }),
     workspace,
     workspaceRoot: getCanonicalRoot({ ...opts, workspace, scope: 'workspace' }),
+    codexConfigDir: path.dirname(paths.codex.global.configToml),
+    codexConfigFile: path.basename(paths.codex.global.configToml),
   };
 }
 
